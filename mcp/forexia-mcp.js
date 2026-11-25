@@ -127,7 +127,7 @@ async function bridge(method, p, body) {
   if (!token) fail('Passerelle MT5 non configurée : définissez FOREXIA_BRIDGE_TOKEN (code d\'appairage affiché par la passerelle).');
   let res;
   try {
-    res = await fetch(BRIDGE + p, { method: method, headers: Object.assign({ 'X-Forexia-Token': token }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined });
+    res = await fetch(BRIDGE + p, { method: method, headers: Object.assign({ 'X-Forexia-Token': token, 'Accept-Encoding': 'identity' }, body ? { 'Content-Type': 'application/json' } : {}), body: body ? JSON.stringify(body) : undefined });
   } catch (e) { fail('Passerelle MT5 injoignable sur ' + BRIDGE + ' : lancez demarrer-passerelle.bat sur le PC.'); }
   if (res.status === 401) fail('Code d\'appairage refusé par la passerelle (FOREXIA_BRIDGE_TOKEN).');
   return res.json();
