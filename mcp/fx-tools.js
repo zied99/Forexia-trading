@@ -86,6 +86,9 @@ module.exports = function fxTools(ctx) {
     const m = { pair: e.pair || c.pair, source: c.source || (/simul/i.test(e.data || '') ? 'synthetic' : /MT5/.test(e.data || '') ? 'broker' : 'online'), capital: Number(c.capital || e.capital) || 10000,
       leverage: Number(c.leverage || e.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, estimateWicks: c.estimateWicks !== false, commissionPerLot: Number(c.commission || c.commissionPerLot) || 0 };
     if (c.spreadPips != null && c.spreadPips !== '') m.spreadPips = Number(c.spreadPips);
+    // Le mode de spread n'etait pas enregistre : une simulation lancee avec « reel + X pips » ou « spread fixe »
+    // etait rechargee au spread reel, et build_fx / vary_batch rendaient les chiffres d'un autre reglage.
+    if (b.spreadMode || c.spreadMode) m.spreadMode = b.spreadMode || c.spreadMode;
     // La taille de position vaut pour TOUTES les sources : avant, un lot fixe etait perdu hors courtier
     // et la simulation rechargee repassait en taille proportionnelle, d'ou des chiffres faux dans build_fx et vary_batch.
     const sizing = b.sizing || c.sizing, lots = Number(b.lots || c.fixedLots) || 0, risk = Number(b.risk || c.riskPct) || 0, maxLots = Number(b.maxLots || c.maxLots) || 0;
@@ -113,10 +116,10 @@ module.exports = function fxTools(ctx) {
       rules: [strat.longEntry, strat.longExit, strat.shortEntry, strat.shortExit, strat.stopLossPips, strat.takeProfitPips].concat(TM.map((f) => strat[f] || 0)).join('|'),
       strategy: Object.assign({}, strat), source: 'mcp',
       config: { pair: h.pair, leverage: se.leverage, capital: se.capital, exposurePct: m.exposurePct || 100, spreadPips: se.spreadPips, period: 'custom', dateFrom: dayOf(bars[st]), dateTo: dayOf(bars[bars.length - 1]),
-        source: h.source, estimateWicks: m.estimateWicks !== false, commission: m.commissionPerLot || 0, csvPath: m.csvPath,
+        source: h.source, estimateWicks: m.estimateWicks !== false, commission: m.commissionPerLot || 0, csvPath: m.csvPath, spreadMode: m.spreadMode || 'real',
         sizing: m.sizing || 'backtest', fixedLots: m.fixedLots, riskPct: m.riskPct, maxLots: m.maxLots, maxSpreadPips: m.maxSpreadPips, intrabar: m.intrabar !== false,
         withdraw: { on: !!(w.pct > 0 || w.mode === 'periodic'), mode: w.mode || 'threshold', pct: w.pct, share: w.share, when: w.when, every: w.every, days: w.days, type: w.type, value: w.value },
-        broker: h.broker ? { symbol: h.symbol, tf: h.timeframe, sizing: m.sizing || 'backtest', lots: m.fixedLots, risk: m.riskPct, maxLots: m.maxLots, maxSpread: m.maxSpreadPips, intrabar: m.intrabar !== false } : undefined },
+        broker: h.broker ? { symbol: h.symbol, tf: h.timeframe, sizing: m.sizing || 'backtest', lots: m.fixedLots, risk: m.riskPct, maxLots: m.maxLots, maxSpread: m.maxSpreadPips, intrabar: m.intrabar !== false, spreadMode: m.spreadMode || 'real' } : undefined },
     };
     e.key = at + '|' + e.name + '|' + Math.random().toString(36).slice(2, 7);
     return e;
