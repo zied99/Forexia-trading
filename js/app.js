@@ -19,16 +19,44 @@
   // ---------- Toutes les données dans la base : passerelle (base SQLite sur votre PC) et compte en ligne ----------
   // Chaque donnée gardée dans le navigateur est aussi enregistrée dans la base dès qu'elle change, et récupérée
   // à la connexion (la version la plus récente l'emporte ; à la première connexion d'un appareil, les listes sont réunies).
-  const SYNC_KEYS = ['forexia.fx', 'forexia.batches', 'forexia.eras', 'forexia.events', 'forexia.wdPresets', 'forexia.wdResults', 'forexia.drawings', 'forexia.lastRun'];
+  const SYNC_KEYS = ['forexia.stratVersions', 'forexia.agentGuide', 'forexia.fx', 'forexia.batches', 'forexia.eras', 'forexia.events', 'forexia.wdPresets', 'forexia.wdResults', 'forexia.drawings', 'forexia.lastRun'];
   const SYNC_META = 'forexia.syncMeta';
   const syncMeta = () => { try { return JSON.parse(localStorage.getItem(SYNC_META)) || {}; } catch (e) { return {}; } };
   let syncMuted = false, syncTimer = null, kvOldBridge = false;
   const syncDirty = new Set();
+  // Le navigateur n'est qu'une copie : chaque donnée de Forexia est gardée en mémoire pendant la session et envoyée à
+  // la base. Si le stockage du navigateur est plein, l'écriture n'échoue pas : la donnée reste en mémoire et dans la
+  // base, et sa vieille copie est retirée du navigateur (elle sera reprise de la base au prochain chargement).
+  const lsMem = new Map();
+  let lsFullKeys = new Set();
+  const isQuota = (e) => /quota|exceed|full/i.test((e && (e.name + ' ' + e.message)) || '');
   (function watchStorage() {
-    const P = Storage.prototype, set = P.setItem, rem = P.removeItem;
-    P.setItem = function (k, v) { set.call(this, k, v); if (!syncMuted && SYNC_KEYS.includes(k) && this === window.localStorage) kvDirty(k); };
-    P.removeItem = function (k) { rem.call(this, k); if (!syncMuted && SYNC_KEYS.includes(k) && this === window.localStorage) kvDirty(k); };
+    const P = Storage.prototype, set = P.setItem, get = P.getItem, rem = P.removeItem;
+    const ours = (st, k) => st === window.localStorage && String(k).startsWith('forexia.');
+    P.setItem = function (k, v) {
+      if (!ours(this, k)) return set.call(this, k, v);
+      v = String(v); lsMem.set(k, v);
+      try { set.call(this, k, v); lsFullKeys.delete(k); }
+      catch (e) {
+        if (!isQuota(e)) throw e;
+        try { rem.call(this, k); } catch (x) { /* ignoré */ }
+        lsFullKeys.add(k); storageFullNotice();
+      }
+      if (!syncMuted && SYNC_KEYS.includes(k)) kvDirty(k);
+    };
+    P.getItem = function (k) { return ours(this, k) && lsMem.has(k) ? lsMem.get(k) : get.call(this, k); };
+    P.removeItem = function (k) { if (ours(this, k)) { lsMem.delete(k); lsFullKeys.delete(k); } rem.call(this, k); if (!syncMuted && SYNC_KEYS.includes(k) && this === window.localStorage) kvDirty(k); };
   })();
+  /** Stockage du navigateur plein : sans base connectée, les nouvelles données seraient perdues au rechargement. */
+  let storageNoticeAt = 0;
+  function storageFullNotice() {
+    setTimeout(() => {
+      if (typeof dbOn !== 'undefined' && (dbOn || cloudOn())) return; // tout est dans la base : rien à signaler
+      if (Date.now() - storageNoticeAt < 60000) return;
+      storageNoticeAt = Date.now();
+      toast('Stockage du navigateur plein et aucune base connectée : vos dernières données ne sont gardées que jusqu\'à la fermeture de la page. Connectez la base (bouton « Base de données » : passerelle MT5, ou compte en ligne) pour tout y garder.', false);
+    }, 2500); // après le message de l'action en cours
+  }
   function kvDirty(k) {
     const m = syncMeta(); m[k] = new Date().toISOString();
     try { localStorage.setItem(SYNC_META, JSON.stringify(m)); } catch (e) { /* ignoré */ }
@@ -84,14 +112,15 @@
         const d = l == null ? r.data : kvUnion(l, r.data);
         kvWrite(k, d, r.updatedAt || new Date().toISOString()); changed = true;
         if (JSON.stringify(d) !== JSON.stringify(r.data)) { const at = new Date().toISOString(); kvWrite(k, d, at); out.push({ key: k, data: d, updatedAt: at }); }
-      } else if ((r.updatedAt || '') > lAt) { kvWrite(k, r.data, r.updatedAt); changed = true; }
+      } else if ((r.updatedAt || '') > lAt || (l == null && r.data != null)) { kvWrite(k, r.data, r.updatedAt); changed = true; }
       else if (lAt > (r.updatedAt || '')) out.push({ key: k, data: l, updatedAt: lAt });
     }
     if (out.length) await push(out);
     if (changed) kvRefreshUi();
   }
   function kvRefreshUi() {
-    try { updateFxCount(); refreshWdPresetPick(); updateBatchCount(); } catch (e) { /* ignoré */ }
+    try { updateFxCount(); refreshWdPresetPick(); updateBatchCount(); updateAgBtn(); } catch (e) { /* ignoré */ }
+    if (!$('agModal').hidden && !$('agModal').contains(document.activeElement)) openAgent();
     if (!$('fxModal').hidden) openFx();
     if (!$('evalModal').hidden) renderEvaluation();
   }
@@ -108,6 +137,9 @@
     await kvSync(Object.keys(kv).map((k) => ({ key: k, data: kv[k].data, updatedAt: kv[k].updatedAt })), kvToCloud);
   }
 
+  /** Écrit une donnée de Forexia (mémoire + navigateur si possible + base) : réussit toujours. */
+  function lsSet(key, text) { localStorage.setItem(key, text); return true; }
+  function lsFullToast() { storageFullNotice(); }
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const frDate = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(d); return m ? m[3] + '/' + m[2] + '/' + m[1] + m[4] : d; };
   const shortDate = (d) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d); return m ? ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'][+m[2] - 1] + ' ' + m[1].slice(2) : d; };
@@ -2241,8 +2273,8 @@
     improveHtml = '<div class="imp-proposal"><p><b>Correction de l\'analyseur :</b> ' + esc(text) + (lev ? ' (levier 1:' + lev + ')' : '') + '</p>' +
       '<p class="val ' + (better * 2 >= after.length ? 'ok' : 'ko') + '">' + better + ' simulation' + (better > 1 ? 's' : '') + ' sur ' + after.length + ' meilleure' + (better > 1 ? 's' : '') + ' :</p><ul class="imp-list">' + after.map(row).join('') + '</ul>' +
       '<p>Ajouter cette correction à la stratégie ?</p>' +
-      '<div class="row buttons"><button type="button" class="primary small" id="manToCurrent">Ajouter à la stratégie en cours</button><button type="button" class="secondary small" id="manAsNew">Créer une nouvelle stratégie</button></div>' +
-      '<p class="hint">Les barres montrent le résultat d\'origine en plein et le nouveau en pointillé. Ctrl+Z pour revenir aux résultats d\'avant.</p></div>';
+      '<div class="row buttons"><button type="button" class="primary small" id="manToCurrent">Ajouter à la stratégie en cours</button><button type="button" class="secondary small" id="manAsNew">Créer une nouvelle stratégie</button><button type="button" class="ghost small imp-cancel" id="manCancel" title="Revenir aux résultats d\'avant et fermer cette proposition">Annuler</button></div>' +
+      '<p class="hint">Les barres montrent le résultat d\'origine en plein et le nouveau en pointillé. « Annuler » (ou Ctrl+Z) pour revenir aux résultats d\'avant.</p></div>';
     renderEvaluation();
     if ($('improveOut')) $('improveOut').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
@@ -2695,6 +2727,8 @@
     dbCall(path, body).catch(() => { dbOn = false; dbBadge(); });
   }
   function logEvent(type, summary, data) {
+    // journal des versions : chaque amélioration ajoutée ou enregistrement de stratégie
+    try { if (type === 'strategy.enhanced') { const cur = currentStrategy(), sg = rulesSig(cur), u = undoStack.slice().reverse().find((x) => x.form && x.form.strat && x.form.strat.name === cur.name && rulesSig(x.form.strat) !== sg); if (u && !verList().some((v) => v.name === cur.name && v.sig === rulesSig(u.form.strat))) logVersion(u.form.strat, 'Version d\'avant l\'amélioration', new Date(Date.now() - 1000).toISOString()); logVersion(cur, summary.replace(/^[^:]*:\s*/, '')); } else if (type === 'strategy.saved' && data && data.name) logVersion(storage.get().find((x) => x.name === data.name), 'Enregistrée'); } catch (e) { /* facultatif */ }
     dbPush('events/put', { type: type, summary: summary, data: data });
     cloudPush(() => C.addEvent(type, summary, data));
   }
@@ -2890,7 +2924,7 @@
   const EVAL_KEY = 'forexia.evaluations';
   const evalStore = {
     get() { try { return JSON.parse(localStorage.getItem(EVAL_KEY)) || []; } catch (e) { return []; } },
-    set(list) { try { localStorage.setItem(EVAL_KEY, JSON.stringify(list.slice(-500))); } catch (e) { /* ignoré */ } },
+    set(list) { lsSet(EVAL_KEY, JSON.stringify(list.slice(-5000))); },
   };
   let evalMemory = null; // repli si le stockage du navigateur est indisponible
   function evalList() { const l = evalStore.get(); return l.length || !evalMemory ? l : evalMemory; }
@@ -3129,7 +3163,9 @@
   const WD_KEY = 'forexia.wdPresets', WD_RES_KEY = 'forexia.wdResults';
   const wdPresets = () => { try { const l = JSON.parse(localStorage.getItem(WD_KEY)); return Array.isArray(l) ? l : []; } catch (e) { return wdPresetMem || []; } };
   let wdPresetMem = null, wdResMem = {};
-  function setWdPresets(l) { wdPresetMem = l; try { localStorage.setItem(WD_KEY, JSON.stringify(l)); } catch (e) { /* ignoré */ } refreshWdPresetPick(); }
+  /** Mécaniques proposées à la comparaison : les mécaniques enregistrées + « Sans retrait ». */
+  const wdChoices = () => wdPresets().concat({ id: 'none', name: 'Sans retrait', w: { on: false, mode: 'none' } });
+  function setWdPresets(l) { wdPresetMem = l; if (!lsSet(WD_KEY, JSON.stringify(l))) lsFullToast('la mécanique de retrait'); refreshWdPresetPick(); }
   /** Réglages de simulation avec la mécanique de retrait w ({on, mode, pct, share, when, every, days, type, value}). */
   function wdApply(se, w) { return F.fxcore.wdApply(se, w); }
   const wdDesc = (w) => F.fxcore.wdDesc(w);
@@ -3191,9 +3227,10 @@
     if (!$('wdMode')) return;
     // seuls les champs affichés sont lus : les autres gardent leur valeur
     const map = { mode: 'wdMode', pct: 'wdPct', share: 'wdShare', when: 'wdWhen', every: 'wdEvery', days: 'wdDays', type: 'wdType', value: 'wdValue' };
-    w.on = true;
     for (const k in map) { const x = v(map[k]); if (x !== undefined) w[k] = x; }
+    w.on = w.mode !== 'none';
   }
+  const wdMechHint = (w) => 'Mécanique : <b>' + esc(w.mode === 'none' ? 'aucun retrait : le capital et les gains restent sur le compte jusqu\'à la fin de la période' : wdDesc(w)) + '</b>. Comme chez un courtier, seule la marge libre peut être retirée : si une position bloque la marge, le retrait attend sa clôture.';
   function wdFormHtml(w) {
     const st = wdState, opt = (cur, list) => list.map(([v, l]) => '<option value="' + v + '"' + (String(cur) === v ? ' selected' : '') + '>' + l + '</option>').join('');
     const per = w.mode === 'periodic', pres = wdPresets(), all = evalList();
@@ -3206,15 +3243,15 @@
       '<div class="wd-presets"><label class="field">Mécanique enregistrée<select id="wdPreset"><option value="">—</option>' + pres.map((p) => '<option value="' + esc(p.id) + '"' + (st.presetId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select></label>' +
       (st.presetId ? '<button type="button" class="ghost small" id="wdPresetDel" title="Supprimer cette mécanique">🗑</button>' : '') +
       '<button type="button" class="secondary small" id="wdSave">💾 Enregistrer cette mécanique</button><button type="button" class="secondary small wd-cmp-btn" id="wdCmp" title="Comparer deux mécaniques enregistrées sur les simulations choisies">⚖️ Comparer</button><button type="button" class="ghost small" id="wdToForm" title="Mettre cette mécanique dans la section « Retrait fictif des gains » du formulaire">Utiliser dans le formulaire</button></div>' +
-      '<div class="wd-fields"><label class="field">Type de retrait<select id="wdMode">' + opt(w.mode, [['threshold', 'Quand le gain atteint un seuil'], ['periodic', 'Régulier : chaque mois ou tous les X jours']]) + '</select></label>' +
-      (per ? '<label class="field">Fréquence<select id="wdEvery">' + opt(w.every, [['month', 'Chaque mois'], ['days', 'Tous les X jours']]) + '</select></label>' +
+      '<div class="wd-fields"><label class="field">Type de retrait<select id="wdMode">' + opt(w.mode, [['threshold', 'Quand le gain atteint un seuil'], ['periodic', 'Régulier : chaque mois ou tous les X jours'], ['none', 'Aucun retrait pendant la période']]) + '</select></label>' +
+      (w.mode === 'none' ? '' : per ? '<label class="field">Fréquence<select id="wdEvery">' + opt(w.every, [['month', 'Chaque mois'], ['days', 'Tous les X jours']]) + '</select></label>' +
         (w.every === 'days' ? '<label class="field">Tous les (jours, min. 15)<input id="wdDays" type="number" min="15" max="366" value="' + esc(w.days) + '"></label>' : '') +
         '<label class="field">Montant retiré<select id="wdType">' + opt(w.type, [['pct', '% du compte'], ['fixed', 'Somme fixe'], ['excess', '% de l\'excédent sur le capital de départ']]) + '</select></label>' +
         '<label class="field">' + (w.type === 'fixed' ? 'Somme' : 'Pourcentage (%)') + '<input id="wdValue" type="number" min="0" step="any" value="' + esc(w.value) + '"></label>'
         : '<label class="field">Seuil de gain (%)<input id="wdPct" type="number" min="1" max="1000" value="' + esc(w.pct) + '"></label><label class="field">Part du gain retirée (%)<input id="wdShare" type="number" min="1" max="100" value="' + esc(w.share) + '"></label>' +
         '<label class="field">Moment<select id="wdWhen">' + opt(w.when, [['immediate', 'Dès le seuil (position clôturée)'], ['close', 'À la clôture du trade']]) + '</select></label>') +
       '<button type="button" class="primary" id="wdRun"' + (st.status === 'run' || !n ? ' disabled' : '') + '>▶ Resimuler ' + (n > 1 ? 'les ' + n + ' simulations' : n ? 'la simulation' : '(choisissez des simulations)') + '</button></div>' +
-      '<p class="hint">Mécanique : <b>' + esc(wdDesc(w)) + '</b>. Comme chez un courtier, seule la marge libre peut être retirée : si une position bloque la marge, le retrait attend sa clôture.</p></div>';
+      '<p class="hint" id="wdMechHint">' + wdMechHint(w) + '</p></div>';
   }
   function renderWdModal() {
     const st = wdState, n = wdTargets().length;
@@ -3266,15 +3303,15 @@
   }
   // ----- Comparer deux mécaniques enregistrées sur les mêmes simulations -----
   function openWdCompare() {
-    const pres = wdPresets(), st = wdState;
-    if (pres.length < 2) return toast('Enregistrez au moins deux mécaniques de retrait (💾) pour les comparer.', false);
+    const pres = wdChoices(), st = wdState;
+    if (pres.length < 2) return toast('Enregistrez au moins une mécanique de retrait (💾) pour la comparer à « Sans retrait » ou à une autre.', false);
     if (!wdTargets().length) return toast('Choisissez au moins une simulation dans la liste.', false);
     st.view = 'compare';
     st.cmp = st.cmp && pres.some((p) => p.id === st.cmp.a) && pres.some((p) => p.id === st.cmp.b) ? st.cmp : { a: pres[0].id, b: pres[1].id };
     runWdCompare();
   }
   async function runWdCompare() {
-    const st = wdState, c = st.cmp, pres = wdPresets(), T = wdTargets();
+    const st = wdState, c = st.cmp, pres = wdChoices(), T = wdTargets();
     const A = pres.find((p) => p.id === c.a), B = pres.find((p) => p.id === c.b);
     if (!A || !B || A.id === B.id) { c.status = 'err'; c.msg = 'Choisissez deux mécaniques différentes.'; return renderWdModal(); }
     if (checkRunning) return;
@@ -3293,7 +3330,7 @@
   /** Indicateurs d'une mécanique sur un ensemble de simulations. */
   function wdAgg(R) { return F.fxcore.wdAgg(R); }
   function wdCompareHtml(st) {
-    const c = st.cmp, pres = wdPresets(), T = wdTargets();
+    const c = st.cmp, pres = wdChoices(), T = wdTargets();
     const sel = (id, cur) => '<select id="' + id + '">' + pres.map((p) => '<option value="' + esc(p.id) + '"' + (p.id === cur ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '</select>';
     let h = '<section class="wd-cmp"><div class="wd-cmp-head"><h3>⚖️ Comparer deux mécaniques de retrait</h3><button type="button" class="secondary small" id="wdCmpBack">← Retour aux résultats</button></div>' +
       '<div class="wd-cmp-pick"><label class="field"><span><i class="wd-dot a"></i>Mécanique A</span>' + sel('wdCmpA', c.a) + '</label><span class="wd-vs">contre</span><label class="field"><span><i class="wd-dot b"></i>Mécanique B</span>' + sel('wdCmpB', c.b) + '</label>' +
@@ -3371,7 +3408,7 @@
   const FX_KEY = 'forexia.fx';
   let fxMem = null;
   const fxList = () => { try { const l = JSON.parse(localStorage.getItem(FX_KEY)); return Array.isArray(l) ? l : []; } catch (e) { return fxMem || []; } };
-  function setFxList(l) { fxMem = l; try { localStorage.setItem(FX_KEY, JSON.stringify(l)); } catch (e) { /* ignoré */ } updateFxCount(); }
+  function setFxList(l) { fxMem = l; const ok = lsSet(FX_KEY, JSON.stringify(l)); if (!ok) lsFullToast('le FX'); updateFxCount(); return ok; }
   function updateFxCount() { if ($('fxCount')) $('fxCount').textContent = fxList().length; }
   const pctile = (a, q) => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); if (!v.length) return NaN; const k = (v.length - 1) * q, lo = Math.floor(k), hi = Math.ceil(k); return v[lo] + (v[hi] - v[lo]) * (k - lo); };
   // Nom des devises pour la phrase « Le principe »
@@ -3379,30 +3416,34 @@
   function fxPrinciple(strat, pair) { return F.fxcore.fxPrinciple(strat, pair); }
   /** Note de risque de 1 (très faible) à 7 (très élevé), d'après les pertes possibles et les baisses en cours de route. */
   function fxRiskNote(loss10, ddMed, worstLoss) { return F.fxcore.fxRiskNote(loss10, ddMed, worstLoss); }
-  /**
-   * FX (version 2) à partir de la comparaison : la mécanique de retrait gagnante et ses résultats sur les simulations
-   * comparées. Les montants sont rapportés à 10 000 investis pour que les plans se comparent entre eux.
-   */
-  function buildFx(c) {
-    const st = wdState, best = c.bestSide === 'b' ? 'b' : 'a';
-    const mech = best === 'a' ? c.A : c.B, other = best === 'a' ? c.B : c.A;
-    const R = best === 'a' ? st.cmpRows.RA : st.cmpRows.RB, sims = R.map((r) => evalList().find((e) => e.key === r.key));
-    const first = sims.find(Boolean) || {};
-    return fxFromRows(R, { name: first.name, strategy: first.strategy, config: first.config, pair: first.pair, leverage: first.leverage, dataLabel: first.data,
-      synthetic: sims.some((e) => e && /simul/i.test(e.data || '')), mech: mech, other: other });
-  }
   /** FX à partir des simulations relancées avec une mécanique de retrait (rows : voir wdRow). */
   function fxFromRows(R, meta) { return F.fxcore.fxFromRows(R, meta); }
-  function saveFxFromCompare() {
-    const c = wdState.cmp;
-    if (!c || c.status !== 'done' || !wdState.cmpRows) return;
-    const fx = buildFx(c);
+  const NO_WD = 'pas de retrait partiel durant la période de trading';
+  const wdNone = (w) => !w || w.on === false || w.mode === 'none';
+  /** Enregistre un FX construit à partir de simulations relancées (rows) et d'une mécanique (sans retrait possible). */
+  function saveFxRows(R, mech, other) {
+    if (!R || !R.length) return toast('Aucune simulation calculée pour ce FX.', false);
+    const all = evalList(), sims = R.map((r) => all.find((e) => e.key === r.key)), first = sims.find(Boolean) || {};
+    const fx = fxFromRows(R, { name: first.name, strategy: first.strategy, config: first.config, pair: first.pair, leverage: first.leverage, dataLabel: first.data,
+      synthetic: sims.some((e) => e && /simul/i.test(e.data || '')), mech: mech, other: other || null, keys: R.map((r) => r.key) });
+    if (wdNone(mech.w)) { fx.income = Object.assign(fx.income, { desc: NO_WD, perMonthPct: 0, fixedPct: null, other: other ? other.name : null }); fx.name = 'FX ' + (first.name || 'stratégie') + ' · sans retrait'; }
+    else if (!other) fx.income.other = null;
     const name = (prompt('Nom du FX (plan d\'investissement) :', fx.name) || '').trim().slice(0, 80);
     if (!name) return;
     fx.name = name;
-    setFxList(fxList().concat(fx));
+    if (!setFxList(fxList().concat(fx)) || !fxList().some((x) => x.id === fx.id)) return;
     logEvent('fx.saved', 'FX enregistré : ' + name, { id: fx.id });
-    toast('FX « ' + name + ' » enregistré : bouton « 💼 FX » en haut de la page.', false);
+    toast('FX « ' + name + ' » enregistré.', false);
+    // la liste des FX s'ouvre sur le nouveau plan
+    openFx();
+    const card = $('fxBody').querySelector('.fx-card[data-fx="' + fx.id + '"]');
+    if (card) { card.classList.add('fx-new'); card.scrollIntoView({ block: 'start' }); setTimeout(() => card.classList.remove('fx-new'), 2500); }
+  }
+  function saveFxFromCompare() {
+    const c = wdState.cmp;
+    if (!c || c.status !== 'done' || !wdState.cmpRows) return;
+    const best = c.bestSide === 'b' ? 'b' : 'a', mech = best === 'a' ? c.A : c.B, other = best === 'a' ? c.B : c.A;
+    saveFxRows(best === 'a' ? wdState.cmpRows.RA : wdState.cmpRows.RB, mech, other);
   }
   // ----- Fenêtre « FX » : les plans sous forme de cartes -----
   const stars = (score) => { const s = Math.round(score / 20 * 2) / 2; let h = ''; for (let i = 1; i <= 5; i++) h += '<span class="fx-star ' + (s >= i ? 'on' : s >= i - 0.5 ? 'half' : '') + '">★</span>'; return h; };
@@ -3424,7 +3465,8 @@
       row('Durée recommandée', '<b>' + durTxt(fx.duration.reco) + '</b>', 'testé de ' + durTxt(fx.duration.min) + ' à ' + durTxt(fx.duration.max)) +
       row('Retrait type', '<b>' + esc(fx.withdraw.desc) + '</b>', 'rente ≈ ' + num1.format(fx.withdraw.yearly) + ' % du capital par an · ≈ ' + money.format(fx.withdraw.perMonth) + ' / mois · meilleure que « ' + esc(fx.withdraw.other) + ' »') +
       '<footer><span class="hint">' + fx.n + ' simulations · ' + fx.years[0] + '–' + fx.years[1] + ' · ' + esc(fx.strategy.dataLabel || '') + ' · créé le ' + new Date(fx.createdAt).toLocaleDateString('fr-FR') + '</span>' +
-      '<span class="fx-acts">' + (fx.strategy.data ? '<button type="button" class="secondary small" data-fx-load="' + esc(fx.id) + '" title="Remettre la stratégie, son capital et ce retrait dans le formulaire">Charger</button>' : '') +
+      '<span class="fx-acts">' + (fx.strategy.data ? '<button type="button" class="secondary small" data-fx-load="' + esc(fx.id) + '" title="Charger la stratégie et ouvrir les simulations de ce FX dans l\'évaluation (recalculées si besoin)">📂 Voir les simulations</button>' +
+        '<button type="button" class="secondary small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'Expert Advisor MetaTrader 5 de ce FX (stratégie, paire, levier, capital)">⬇ EA (.mq5)</button>' : '') +
       '<button type="button" class="ghost small" data-fx-del="' + esc(fx.id) + '" title="Supprimer ce FX" aria-label="Supprimer">🗑</button></span></footer></article>';
   }
   let FX_BASE = 10000; // capital du FX en cours d'affichage (les montants sont calculés pour ce capital)
@@ -3520,9 +3562,10 @@
     const nm = fxScenarioName(q);
     return '<span class="fx-pick-name">' + nm.charAt(0).toUpperCase() + nm.slice(1) + '</span>' +
       '<span>Au bout de la durée (' + fx.duration.reco + ' mois) : <b class="' + (pt.b >= 100 ? 'pos' : 'neg') + '">' + fxMoney(pt.b) + '</b></span>' +
+      (wdNone(fx.income && fx.income.w) ? '<span>Au bout d\'un an : <b class="' + cls(pt.y1) + '">' + signed(pt.y1, num1) + ' %' + fxGainEur(pt.y1) + '</b>' + (pt.est ? ' <small>estimé</small>' : '') + '</span><span>Aucun retrait pendant la période : tout reste sur le compte.</span>' :
       '<span>Revenu : <b>≈ ' + fxMoney(pt.inc) + ' / mois</b>' + (pt.approx ? ' <small>(moyenne du plan)</small>' : '') + '</span>' +
       (pt.tot != null ? '<span>Revenus touchés au total : <b>' + fxMoney(pt.tot) + '</b></span><span>Reste sur le compte : <b class="' + (pt.acc >= 100 ? 'pos' : 'neg') + '">' + fxMoney(pt.acc) + '</b></span>' : '') +
-      '<span>Au bout d\'un an : <b class="' + cls(pt.y1) + '">' + signed(pt.y1, num1) + ' %' + fxGainEur(pt.y1) + '</b> avec retrait' + (pt.y1b != null ? ' · <b class="' + cls(pt.y1b) + '">' + signed(pt.y1b, num1) + ' %' + fxGainEur(pt.y1b) + '</b> sans retrait' : '') + (pt.est ? ' <small>estimé</small>' : '') + '</span>';
+      '<span>Au bout d\'un an : <b class="' + cls(pt.y1) + '">' + signed(pt.y1, num1) + ' %' + fxGainEur(pt.y1) + '</b> avec retrait' + (pt.y1b != null ? ' · <b class="' + cls(pt.y1b) + '">' + signed(pt.y1b, num1) + ' %' + fxGainEur(pt.y1b) + '</b> sans retrait' : '') + (pt.est ? ' <small>estimé</small>' : '') + '</span>');
   }
   /** Met à jour la carte quand on déplace le point (sans tout redessiner). */
   function fxSetQ(id, q) {
@@ -3536,7 +3579,7 @@
     const d = (k) => card.querySelector('[data-fx-d="' + k + '"]');
     if (d('y1')) d('y1').innerHTML = fxY1Html(pt);
     if (d('y1s')) d('y1s').innerHTML = fxY1Sub(pt);
-    if (d('inc')) d('inc').textContent = '≈ ' + fxMoney(pt.inc) + ' / mois';
+    if (d('inc') && !wdNone(fx.income && fx.income.w)) d('inc').textContent = '≈ ' + fxMoney(pt.inc) + ' / mois';
   }
   /** Évolution typique de 10 000 : fourchette (1 cas sur 10 fait pire / mieux), cas médian et revenus déjà touchés. */
   function fxPathSvg(path) {
@@ -3572,6 +3615,7 @@
     const sc = fx.scenarios, sol = fx.solidity, inc = fx.income, cd = fx.conditions;
     const kf = (k, v, sub, dk) => '<div class="fx-kf"><span>' + k + '</span><b' + (dk ? ' data-fx-d="' + dk + '"' : '') + '>' + v + '</b>' + (sub ? '<small' + (dk ? ' data-fx-d="' + dk + 's"' : '') + '>' + sub + '</small>' : '') + '</div>';
     const q0 = fxQ.has(fx.id) ? fxQ.get(fx.id) : 0.5, pt0 = fxPoint(fx, q0), y1v = (FX_BASE * pt0.y1) / 100;
+    const noWd = wdNone(inc.w);
     const incomeTxt = inc.w.mode === 'periodic' && inc.w.type === 'fixed' ? '≈ ' + fxMoney(inc.fixedPct) + ' / mois' : '≈ ' + fxMoney(inc.perMonthPct) + ' / mois en moyenne';
     const incomeSub = (inc.w.mode === 'periodic' && inc.w.type === 'excess' ? 'part des gains au-dessus du capital : variable, parfois nul' : inc.w.mode === 'periodic' && inc.w.type === 'fixed' ? 'somme fixe : ' + num1.format(inc.fixedPct) + ' % du capital par mois, soit ' + fxMoney(inc.fixedPct) + ' pour ' + money0.format(FX_BASE) : inc.desc) +
       ' · capital préservé ' + inc.kept + ' fois sur ' + fx.n;
@@ -3582,18 +3626,21 @@
       (sol.synthetic ? '<p class="fx-warn">⚠ Construit sur des données simulées : à refaire avec les cours réels (MT5) avant de le présenter à un client.</p>' : '') +
       '<p class="fx-principle"><b>Le principe :</b> ' + esc(fx.principle) + ' <small>(' + esc(fx.strategy.name) + ' · ' + esc(fx.strategy.pair) + ')</small></p>' +
       '<div class="fx-kfs">' + '<div class="fx-kf fx-invest"><span>Capital investi</span><label class="fx-inv"><input type="number" inputmode="numeric" data-fx-invest="' + esc(fx.id) + '" min="' + Math.ceil(fx.capital) + '" step="' + fxStep(fx.capital) + '" value="' + Math.round(FX_BASE) + '" aria-label="Capital investi (minimum ' + money0.format(fx.capital) + ')"><b>€</b></label><small>minimum ' + money0.format(fx.capital) + ' · modifiable</small></div>' + kf('Durée recommandée', durTxt2(fx.duration.reco), 'testé de ' + durTxt2(fx.duration.min) + ' à ' + durTxt2(fx.duration.max)) +
+        (noWd ? kf('Capital au bout d\'un an', fxY1Html(pt0), '', 'y1') + kf('Revenu régulier', 'Aucun', 'pas de retrait partiel : tout reste sur le compte jusqu\'à la fin') :
         kf('Capital au bout d\'un an, avec retrait', fxY1Html(pt0), fxY1Sub(pt0), 'y1') +
-        kf('Revenu régulier', fxSims(fx) ? '≈ ' + fxMoney(pt0.inc) + ' / mois' : incomeTxt, esc(fxMethodLabel(inc.w)), 'inc') + '</div>' +
+        kf('Revenu régulier', fxSims(fx) ? '≈ ' + fxMoney(pt0.inc) + ' / mois' : incomeTxt, esc(fxMethodLabel(inc.w)), 'inc')) + '</div>' +
       '<section class="fx-sec"><h5>Chances de gain</h5><div class="fx-ten-row">' + fxTenSvg(fx.winRate) + '<span><b>' + Math.round(fx.winRate / 10) + ' fois sur 10</b> le plan finit gagnant<small>' + Math.round((fx.winRate * fx.n) / 100) + ' essais gagnants sur ' + fx.n + ' faits sur des périodes passées</small></span></div></section>' +
       '<section class="fx-sec"><h5>Ce que vous récupérez au bout de la durée recommandée (' + fx.duration.reco + ' mois)</h5><p class="hint">Pour ' + money0.format(FX_BASE) + ' investis, compte + revenus déjà touchés.</p>' + fxScenarioSvg(sc, fx) + '</section>' +
       '<section class="fx-sec"><h5>Évolution typique</h5>' + fxPathSvg(fx.path) + '</section>' +
       '<section class="fx-sec fx-two"><div><h5>Risque</h5>' + fxRiskScale(fx.riskNote) + '<small>' + RISK_TXT[fx.riskNote] + ' · pire moment en cours de route : en général <b>−' + num1.format(fx.drawdown.med) + ' %</b>, au pire −' + num1.format(fx.drawdown.max) + ' %</small></div>' +
         (() => { const cf = fxConfidence(fx); return '<div class="fx-conf" tabindex="0" aria-describedby="fxTip-' + esc(fx.id) + '"><h5>Score de confiance <span class="fx-info" aria-hidden="true">ⓘ</span></h5><span class="fx-stars">' + stars(cf.score) + '</span> <b>' + cf.score + '/100</b><small>' + solTxt + (sol.synthetic ? ' · données simulées' : '') + '</small>' +
           '<div class="fx-tip" role="tooltip" id="fxTip-' + esc(fx.id) + '">' + fxConfidenceTip(fx, cf) + '</div></div>'; })() + '</section>' +
-      '<section class="fx-sec"><h5>Revenu régulier</h5><p class="fx-inc"><b>' + (inc.w.mode === 'periodic' && inc.w.type === 'fixed' ? fxMoney(inc.fixedPct) + ' chaque mois' + (inc.w.every === 'days' ? '' : '') : esc(inc.desc)) + '</b> — ' + incomeSub + '. <small>Choisi par comparaison : meilleur que « ' + esc(inc.other) + ' ».</small></p></section>' +
+      '<section class="fx-sec"><h5>Revenu régulier</h5><p class="fx-inc">' + (noWd ? '<b>' + esc(NO_WD.charAt(0).toUpperCase() + NO_WD.slice(1)) + '</b> — le capital et les gains restent sur le compte ; vous récupérez le tout à la fin (ou quand vous sortez).' :
+        '<b>' + (inc.w.mode === 'periodic' && inc.w.type === 'fixed' ? fxMoney(inc.fixedPct) + ' chaque mois' : esc(inc.desc)) + '</b> — ' + incomeSub + '.') + (inc.other && inc.other !== '—' ? ' <small>Choisi par comparaison : meilleur que « ' + esc(inc.other) + ' ».</small>' : '') + '</p></section>' +
       '<section class="fx-sec"><h5>Conditions</h5><p class="fx-cond">' + [cd.leverage ? 'Levier 1:' + cd.leverage : '', cd.spread != null ? 'spread ' + num1.format(cd.spread) + ' pip' + (cd.spread > 1 ? 's' : '') + ' par trade' : '', cd.commission ? 'commission ' + num1.format(cd.commission) + ' par lot' : 'sans commission', 'données : ' + (cd.source || '—'), 'sortie possible à tout moment (positions fermées au prix du marché)'].filter(Boolean).map(esc).join(' · ') + '</p></section>' +
       '<p class="fx-disclaimer">Résultats de simulations passées, sans garantie pour l\'avenir. Vous pouvez perdre tout ou partie du capital investi.</p>' +
-      '<footer><span class="hint">créé le ' + new Date(fx.createdAt).toLocaleDateString('fr-FR') + '</span><span class="fx-acts">' + (fx.strategy.data ? '<button type="button" class="secondary small" data-fx-load="' + esc(fx.id) + '" title="Remettre la stratégie, son capital et ce retrait dans le formulaire">Charger</button>' : '') +
+      '<footer><span class="hint">créé le ' + new Date(fx.createdAt).toLocaleDateString('fr-FR') + '</span><span class="fx-acts">' + (fx.strategy.data ? '<button type="button" class="secondary small" data-fx-load="' + esc(fx.id) + '" title="Charger la stratégie et ouvrir les simulations de ce FX dans l\'évaluation (recalculées si besoin)">📂 Voir les simulations</button>' +
+        '<button type="button" class="secondary small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'Expert Advisor MetaTrader 5 de ce FX (stratégie, paire, levier, capital)">⬇ EA (.mq5)</button>' : '') +
       '<button type="button" class="ghost small" data-fx-del="' + esc(fx.id) + '" title="Supprimer ce FX" aria-label="Supprimer">🗑</button></span></footer></article>';
   }
   function openFx() {
@@ -3611,20 +3658,97 @@
     const del = t.closest('[data-fx-del]');
     if (del) { const fx = fxList().find((x) => x.id === del.dataset.fxDel); if (fx && confirm('Supprimer le FX « ' + fx.name + ' » ?')) { setFxList(fxList().filter((x) => x.id !== fx.id)); openFx(); } return; }
     const ld = t.closest('[data-fx-load]');
-    if (ld) {
-      const fx = fxFind(ld.dataset.fxLoad);
-      if (!fx) return;
-      undoable('FX « ' + fx.name + ' » chargé', () => {
-        loadStrategy(fx.strategy.data); if (fx.strategy.config) applyConfig(fx.strategy.config);
-        const wd = fx.v === 2 ? fx.income : fx.withdraw;
-        $('capital').value = Math.round(fx.capital * 100) / 100; wdToForm(wd.w);
-        $('preset').value = 'mine'; $('deleteStrat').hidden = true;
-        $('presetDesc').textContent = 'FX « ' + fx.name + ' » : ' + fx.strategy.name + ', capital ' + money.format(fx.capital) + ', retrait ' + wd.desc + ', durée recommandée ' + durTxt(fx.duration.reco) + '.';
-        updateStyleHint();
-      });
-      closeFx();
-    }
+    if (ld) { const fx = fxFind(ld.dataset.fxLoad); if (fx) openFxSims(fx); return; }
+    const ea = t.closest('[data-fx-ea]');
+    if (ea) { const fx = fxFind(ea.dataset.fxEa); if (fx) downloadFxEa(fx); }
   });
+  /** Remet la stratégie, le capital et le retrait du FX dans le formulaire. */
+  function fxToForm(fx) {
+    loadStrategy(fx.strategy.data); if (fx.strategy.config) applyConfig(fx.strategy.config);
+    const wd = fx.v === 2 ? fx.income : fx.withdraw;
+    $('capital').value = Math.round(fx.capital * 100) / 100;
+    if (fx.strategy.leverage && LEVERAGES.includes(Number(fx.strategy.leverage))) $('leverage').value = String(fx.strategy.leverage);
+    if (wd && wd.w && wd.w.on !== false && wd.w.type !== 'none') wdToForm(wd.w); else { $('withdrawOn').checked = false; updateWithdrawUI(); }
+    $('preset').value = 'mine'; $('deleteStrat').hidden = true;
+    $('presetDesc').textContent = 'FX « ' + fx.name + ' » : ' + fx.strategy.name + ', capital ' + money.format(fx.capital) + ', retrait ' + ((wd && wd.desc) || 'aucun') + ', durée recommandée ' + durTxt(fx.duration.reco) + '.';
+    updateStyleHint();
+  }
+  /** Simulations du FX déjà dans l'historique : batch de l'agent, clés enregistrées, ou mêmes dates et même stratégie. */
+  function fxExistingSims(fx) {
+    const all = evalList(), byKey = new Map(all.map((e) => [e.key, e]));
+    if (fx.batch) { const b = batchStore.get().find((x) => x.id === fx.batch); if (b && b.entries.length) return { batch: b }; }
+    if (fx.keys && fx.keys.length) { const L = fx.keys.map((k) => byKey.get(k)).filter(Boolean); if (L.length >= Math.min(2, fx.keys.length)) return { entries: L }; }
+    const S = (fx.sims || []).filter((x) => x.from && x.to), near = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) <= 6 * 864e5;
+    if (S.length) {
+      const L = [];
+      for (const x of S) { const e = all.find((y) => y.name === fx.strategy.name && y.strategy && near(y.from, x.from) && near(y.to, x.to) && !L.includes(y)); if (e) L.push(e); }
+      if (L.length >= Math.max(2, Math.ceil(S.length * 0.8))) return { entries: L };
+    }
+    return null;
+  }
+  /** « Voir les simulations » : charge le FX dans le formulaire et ouvre ses simulations dans l'évaluation (batch du FX). */
+  async function openFxSims(fx) {
+    if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
+    if (!fx.strategy.data) return toast('Ce FX n\'a pas gardé sa stratégie : impossible de rejouer ses simulations.', false);
+    // la mécanique de retrait du FX devient une mécanique enregistrée (Resimuler avec un retrait)
+    const w = fx.v === 2 ? fx.income && fx.income.w : fx.withdraw && fx.withdraw.w;
+    if (w && w.on !== false && w.type !== 'none' && !wdPresets().some((p) => wdKey(p.w) === wdKey(w))) setWdPresets(wdPresets().concat({ id: 'w' + Date.now().toString(36), name: (fx.income && fx.income.name) || wdDesc(w), w: Object.assign({ on: true }, w) }));
+    const found = fxExistingSims(fx);
+    let b = found && found.batch;
+    if (!b && found) {
+      b = batchStore.get().find((x) => x.fx === fx.id);
+      if (!b) { b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(), fx: fx.id, name: '💼 ' + fx.name, entries: found.entries.map((e) => Object.assign({}, e)) }; const l = batchStore.get(); l.push(b); batchStore.set(l); updateBatchCount(); }
+    }
+    if (!b) {
+      // simulations jamais faites dans cette page (chercheur de FX, autre appareil) : on les recalcule, sans retrait comme dans l'évaluation
+      const S = (fx.sims || []).filter((x) => x.from && x.to);
+      if (!S.length) { closeFx(); undoable('FX « ' + fx.name + ' » chargé', () => fxToForm(fx)); return toast('FX chargé dans le formulaire. Ses périodes ne sont pas connues : lancez un lot pour le tester.', false); }
+      if (!confirm('Les ' + S.length + ' simulations de ce FX ne sont pas dans votre historique. Les recalculer maintenant (' + S.length + ' backtests, sur les mêmes dates) ?')) return;
+      closeFx();
+      fxToForm(fx); $('withdrawOn').checked = false; updateWithdrawUI();
+      const e0 = { strategy: fx.strategy.data, config: Object.assign({}, currentConfig(), fx.strategy.config || {}, { capital: fx.capital, leverage: Number(fx.strategy.leverage) || currentConfig().leverage, withdraw: { on: false } }) };
+      b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(), fx: fx.id, auto: true, name: '💼 ' + fx.name, entries: [] };
+      const l = batchStore.get(); l.push(b); batchStore.set(l); updateBatchCount();
+      checkRunning = 'fx'; checkStop = false;
+      let done = 0;
+      try {
+        for (const x of S) {
+          if (checkStop) break;
+          setRunLabel('FX : simulation ' + (++done) + ' / ' + S.length);
+          const before = evalList().length;
+          await rerunEntry(e0, dateOf(x.from), dateOf(x.to), '', false);
+          if (evalList().length > before) addToLotBatch(b, evalList()[evalList().length - 1]);
+          await new Promise((r) => setTimeout(r, 20));
+        }
+      } finally { checkRunning = ''; setRunLabel(''); }
+      b = batchStore.get().find((x) => x.id === b.id);
+      if (!b || !b.entries.length) { batchStore.set(batchStore.get().filter((x) => x.id !== (b && b.id))); updateBatchCount(); return toast('Simulations impossibles à recalculer : ' + ($('formError').textContent || 'données indisponibles') + '.', false); }
+      fxSaveKeys(fx, b.entries.map((e) => e.key));
+    } else closeFx();
+    loadBatch(b);
+    fxToForm(fx);
+    openEvaluation('charts');
+    toast('FX « ' + fx.name + ' » : ' + b.entries.length + ' simulations ouvertes. « 💸 Resimuler avec un retrait » applique sa mécanique de retrait.', false);
+  }
+  function fxSaveKeys(fx, keys) { const l = fxList(), x = l.find((y) => y.id === fx.id); if (x) { x.keys = keys; setFxList(l); } }
+  /** EA MetaTrader 5 du FX : sa stratégie, sa paire, son levier et son capital (taille des positions comme le backtest). */
+  function downloadFxEa(fx) {
+    if (!fx.strategy.data) return toast('Ce FX n\'a pas gardé sa stratégie : EA impossible à générer.', false);
+    const c = fx.strategy.config || {}, br = c.broker || {};
+    try {
+      const ea = F.mql5.generate(Object.assign({}, fx.strategy.data, { name: fx.strategy.data.name || fx.strategy.name }), {
+        pair: fx.strategy.pair || c.pair || 'EUR/USD', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, capital: fx.capital,
+        periodLabel: 'FX « ' + fx.name + ' »', stats: null, timeframe: 'PERIOD_' + (br.tf || 'D1'), sizing: 'backtest', fixedLots: Number(br.lots) || 0.01, riskPct: Number(br.risk) || 1,
+        maxLots: Number(br.maxLots) || 10, maxSpreadPips: br.maxSpread != null && br.maxSpread !== '' ? Number(br.maxSpread) : 5,
+        news: { enabled: !!(c.news && c.news.on), mode: (c.news && c.news.mode) || 'block', before: (c.news && c.news.before) || 0, after: (c.news && c.news.after) || 0, impact: (c.news && c.news.impact) || 'high' },
+      });
+      const blob = new Blob(['\ufeff' + ea.code.replace(/\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' }), a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = ea.fileName; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      toast('EA « ' + ea.fileName + ' » téléchargé (le retrait du FX se fait à la main : l\'EA ne retire pas d\'argent). Testez-le d\'abord en compte démo.', false);
+      logEvent('ea.downloaded', 'EA du FX « ' + fx.name + ' » téléchargé : ' + ea.fileName, { fx: fx.id });
+    } catch (e) { toast('EA impossible à générer : ' + e.message, false); }
+  }
   // ---------- Chercheur de FX : essaie les combinaisons (stratégie × levier × retrait) et propose les plans proches des critères ----------
   let minerState = { open: false, status: 'idle', res: null };
   const fxFind = (id) => fxList().find((x) => x.id === id) || ((minerState.res && minerState.res.cands) || []).map((c) => c.fx).find((x) => x.id === id);
@@ -3913,6 +4037,104 @@
   });
   $('fxModal').addEventListener('keydown', (ev) => { if (ev.target.dataset && ev.target.dataset.fxName && ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); } });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('fxModal').hidden) closeFx(); });
+
+  // ---------- Guide de recherche de l'agent IA (lu par l'agent via l'outil MCP fx_method) ----------
+  // { active: 'free' | 'forexia' | id, items: [{id, name, text}], updatedAt } — un seul guide appliqué à la fois
+  const AG_KEY = 'forexia.agentGuide';
+  let agMem = null, agDemarche = null, agTimer = null;
+  function agGet() {
+    try { const v = JSON.parse(localStorage.getItem(AG_KEY)); if (v && typeof v === 'object') return { active: v.active || 'free', items: Array.isArray(v.items) ? v.items : [], updatedAt: v.updatedAt }; } catch (e) { /* ignoré */ }
+    return agMem || { active: 'free', items: [] };
+  }
+  function agSet(v) {
+    v.updatedAt = new Date().toISOString(); agMem = v;
+    if (!lsSet(AG_KEY, JSON.stringify(v))) lsFullToast('le guide');
+    updateAgBtn();
+  }
+  function agActiveName(g) {
+    g = g || agGet();
+    if (g.active === 'forexia') return 'Démarche Forexia';
+    const it = g.items.find((x) => x.id === g.active);
+    return it ? it.name || 'Mon guide' : '';
+  }
+  function updateAgBtn() { const n = agActiveName(); $('agNow').textContent = n ? (n.length > 18 ? n.slice(0, 17) + '…' : n) : 'libre'; $('agNow').classList.toggle('on', !!n); }
+  async function agLoadDemarche() {
+    if (agDemarche != null) return agDemarche;
+    try { const r = await fetch('mcp/guide-demarche.md', { cache: 'no-cache' }); agDemarche = r.ok ? await r.text() : ''; } catch (e) { agDemarche = ''; }
+    return agDemarche;
+  }
+  function agStatus() {
+    const n = agActiveName();
+    $('agStatus').innerHTML = (n ? 'Guide appliqué : <b>' + esc(n) + '</b>. ' : 'Appliqué : <b>liberté de l\'agent</b>. ') +
+      (dbOn ? 'Transmis à l\'agent par la passerelle MT5 : il le lit au début de chaque recherche.' : 'Passerelle MT5 non connectée : l\'agent ne voit ce choix qu\'une fois la passerelle connectée (ou utilisez « 📋 Copier pour l\'agent »).');
+  }
+  async function openAgent() {
+    const g = agGet(), d = await agLoadDemarche();
+    const opt = (id, title, desc, extra) => '<div class="ag-opt' + (g.active === id || (id === 'free' && !agActiveName(g)) ? ' on' : '') + '" data-ag="' + esc(id) + '">' +
+      '<label class="ag-pick"><input type="radio" name="agActive" value="' + esc(id) + '"' + (g.active === id || (id === 'free' && !agActiveName(g)) ? ' checked' : '') + '><span>' + title + '</span></label>' + (desc ? '<p class="hint">' + desc + '</p>' : '') + (extra || '') + '</div>';
+    let h = '<div class="ag-list">' +
+      opt('free', '🧠 Liberté de l\'agent <small>(par défaut)</small>', 'L\'agent cherche avec sa propre méthode et son jugement, en utilisant librement tous les outils de Forexia.') +
+      opt('forexia', '📘 Démarche Forexia', 'Démarche proposée : choix de la stratégie, ajout progressif d\'indicateurs selon les constats, comparaisons sur les mêmes périodes, confirmation sur des périodes neuves, levier / durée / budget, puis retraits réglés selon l\'analyse temporelle.',
+        '<details class="ag-view"><summary>Voir le texte</summary><pre>' + esc(d || 'Texte indisponible (mcp/guide-demarche.md).') + '</pre></details><div class="ag-acts"><button type="button" class="secondary small" data-ag-dup>📄 Copier dans un nouveau guide pour la modifier</button></div>');
+    for (const it of g.items) {
+      h += opt(it.id, '✍️ <input class="ag-name" data-ag-name="' + esc(it.id) + '" value="' + esc(it.name || '') + '" placeholder="Nom du guide" aria-label="Nom du guide">', '',
+        '<textarea class="ag-text" data-ag-text="' + esc(it.id) + '" rows="10" placeholder="Écrivez votre démarche : par où commencer, quoi constater, quoi changer et dans quel ordre, quand passer aux retraits, ce que vous voulez en sortie…" spellcheck="true">' + esc(it.text || '') + '</textarea>' +
+        '<div class="ag-acts"><button type="button" class="secondary small" data-ag-copy="' + esc(it.id) + '">📋 Copier pour l\'agent</button><button type="button" class="ghost small" data-ag-del="' + esc(it.id) + '" title="Supprimer ce guide" aria-label="Supprimer">🗑</button></div>');
+    }
+    h += '</div><button type="button" class="primary small ag-new" data-ag-new>＋ Nouveau guide</button>';
+    $('agBody').innerHTML = h;
+    agStatus();
+    $('agModal').hidden = false; document.body.style.overflow = 'hidden';
+  }
+  function closeAgent() { clearTimeout(agTimer); agFlushText(); $('agModal').hidden = true; document.body.style.overflow = ''; }
+  function agFlushText() {
+    const g = agGet(); let ch = false;
+    $('agBody').querySelectorAll('[data-ag-name]').forEach((x) => { const it = g.items.find((i) => i.id === x.dataset.agName); if (it && it.name !== x.value) { it.name = x.value.slice(0, 80); ch = true; } });
+    $('agBody').querySelectorAll('[data-ag-text]').forEach((x) => { const it = g.items.find((i) => i.id === x.dataset.agText); if (it && it.text !== x.value) { it.text = x.value; ch = true; } });
+    if (ch) { agSet(g); agStatus(); }
+  }
+  $('agBtn').addEventListener('click', openAgent);
+  $('agModal').addEventListener('click', async (ev) => {
+    const t = ev.target;
+    if (t.closest('[data-close]')) return closeAgent();
+    if (t.closest('[data-ag-new]') || t.closest('[data-ag-dup]')) {
+      agFlushText();
+      const g = agGet(), dup = !!t.closest('[data-ag-dup]'), it = { id: 'g' + Date.now().toString(36), name: dup ? 'Ma démarche' : 'Mon guide ' + (g.items.length + 1), text: dup ? await agLoadDemarche() : '' };
+      g.items.push(it); g.active = it.id; agSet(g); await openAgent();
+      const ta = $('agBody').querySelector('[data-ag-text="' + it.id + '"]'); if (ta) { ta.scrollIntoView({ block: 'center' }); ta.focus(); }
+      return;
+    }
+    const del = t.closest('[data-ag-del]');
+    if (del) {
+      const g = agGet(), it = g.items.find((x) => x.id === del.dataset.agDel);
+      if (it && confirm('Supprimer le guide « ' + (it.name || 'sans nom') + ' » ?')) { g.items = g.items.filter((x) => x.id !== it.id); if (g.active === it.id) g.active = 'free'; agSet(g); openAgent(); }
+      return;
+    }
+    const cp = t.closest('[data-ag-copy]');
+    if (cp) {
+      agFlushText();
+      const it = agGet().items.find((x) => x.id === cp.dataset.agCopy);
+      const txt = 'Pour cette recherche, suis ce guide étape par étape :\n\n' + ((it && it.text) || '');
+      try { await navigator.clipboard.writeText(txt); toast('Guide copié : collez-le dans la conversation avec l\'agent.', false); } catch (e) { toast('Copie impossible : sélectionnez le texte du guide et copiez-le.', false); }
+      return;
+    }
+    // un clic dans un guide (hors champ) le choisit
+    const o = t.closest('.ag-opt');
+    if (o && !t.closest('textarea, input:not([type=radio]), details, button')) { const r = o.querySelector('input[type=radio]'); if (r && !r.checked) { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); } }
+  });
+  $('agModal').addEventListener('change', (ev) => {
+    if (ev.target.name !== 'agActive') return;
+    agFlushText();
+    const g = agGet(); g.active = ev.target.value; agSet(g);
+    $('agBody').querySelectorAll('.ag-opt').forEach((x) => x.classList.toggle('on', x.dataset.ag === g.active));
+    agStatus();
+  });
+  $('agModal').addEventListener('input', (ev) => {
+    if (!ev.target.closest('[data-ag-name],[data-ag-text]')) return;
+    clearTimeout(agTimer); agTimer = setTimeout(agFlushText, 600);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('agModal').hidden) closeAgent(); });
+  updateAgBtn();
   updateFxCount();
   async function runWd() {
     const st = wdState;
@@ -3934,7 +4156,9 @@
     const wdT = R.reduce((a, r) => a + r.w.wd, 0), months = R.reduce((a, r) => a + r.w.months, 0), avg = (f) => mean(R.map(f));
     const kept = R.filter((r) => r.w.final >= r.capital).length, withW = R.filter((r) => r.w.n > 0).length;
     const kpi = (label, value, sub, c) => '<div class="panel kpi"><div class="label">' + label + '</div><div class="value ' + (c || '') + '">' + value + '</div><div class="sub">' + (sub || '&nbsp;') + '</div></div>';
-    let h = '<h3 class="wd-h">Résultats avec « ' + esc(wdDesc(st.ran || st.w)) + ' »' + (n > 1 ? '' : ' · simulation #' + R[0].idx) + (st.cached ? ' <span class="ev-badge">déjà calculés</span>' : '') + '</h3><div class="kpis wd-kpis">' +
+    let h = '<h3 class="wd-h">Résultats avec « ' + esc(wdDesc(st.ran || st.w)) + ' »' + (n > 1 ? '' : ' · simulation #' + R[0].idx) + (st.cached ? ' <span class="ev-badge">déjà calculés</span>' : '') + '</h3>' +
+      '<div class="fx-save"><button type="button" class="primary small" id="wdFxSaveRun">💼 Enregistrer un FX</button><span class="hint">Plan d\'investissement avec ' + (wdNone(st.ran || st.w) ? '« ' + NO_WD + ' »' : 'ce retrait (« ' + esc(wdDesc(st.ran || st.w)) + ' »)') + ', sur ' + (n > 1 ? 'ces ' + n + ' simulations' : 'cette simulation') + '.</span></div>' +
+      '<div class="kpis wd-kpis">' +
       kpi('Total retiré', money.format(wdT), n > 1 ? 'sur ' + n + ' simulations' : 'en ' + R[0].w.n + ' retrait' + (R[0].w.n > 1 ? 's' : '')) +
       kpi('Retrait moyen par mois', money.format(wdT / Math.max(1, months)), n > 1 ? 'moyenne de toutes les simulations' : R[0].w.months + ' mois') +
       (n > 1 ? kpi('Simulations avec retrait', withW + ' / ' + n, Math.round((withW / n) * 100) + ' %') : '') +
@@ -4104,6 +4328,7 @@
     if (t.id === 'wdStop') { checkStop = true; return; }
     if (t.id === 'wdCmp') return openWdCompare();
     if (t.id === 'wdFxSave') return saveFxFromCompare();
+    if (t.id === 'wdFxSaveRun') { const st = wdState, w = st.ran || st.w; return saveFxRows(st.rows, wdNone(w) ? { name: 'Sans retrait', w: { on: false, mode: 'none' } } : { name: (wdPresets().find((p) => p.id === st.presetId) || {}).name || wdDesc(w), w: Object.assign({}, w) }, null); }
     if (t.id === 'wdCmpBack') { wdState.view = null; return wdShowCached(); }
     if (t.id === 'wdCmpRun') { wdState.cmp.a = $('wdCmpA').value; wdState.cmp.b = $('wdCmpB').value; return runWdCompare(); }
     if (t.id === 'wdFocusAll') { wdState.focus = null; mountWdCharts(wdState); return wdPaintRows(wdState); }
@@ -4140,6 +4365,13 @@
     // mécanique enregistrée rechoisie : ses résultats s'affichent (calculés au besoin)
     if (id === 'wdPreset') { const p = wdPresets().find((x) => x.id === ev.target.value); wdState.presetId = ev.target.value; if (p) { wdState.w = Object.assign({}, p.w); return wdShowCached(false); } return renderWdModal(); }
     if (['wdMode', 'wdEvery', 'wdType'].includes(id)) { wdReadForm(); wdState.presetId = ''; return wdShowCached(); }
+    // valeur saisie (montant, %, jours) : pas de redessin, sinon le clic qui suit (Resimuler, Enregistrer) serait perdu
+    if (['wdValue', 'wdPct', 'wdShare', 'wdDays'].includes(id)) {
+      wdReadForm(); wdState.presetId = '';
+      if ($('wdPreset')) $('wdPreset').value = '';
+      if ($('wdMechHint')) $('wdMechHint').innerHTML = wdMechHint(wdState.w);
+      return;
+    }
     if (id && id.startsWith('wd')) { wdReadForm(); wdState.presetId = ''; return wdShowCached(); }
   });
   function wdSelLabel() { const n = wdState.sel.length, a = wdState.all.length; return n === a ? 'tout le batch (' + a + ' simulations)' : n ? n + ' simulation' + (n > 1 ? 's' : '') + ' sur ' + a : 'aucune simulation'; }
@@ -4175,6 +4407,22 @@
   document.addEventListener('pointerup', () => { if (wdDrag) { wdDrag = null; wdCommitSel(); } });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('wdModal').hidden) closeWdModal(); });
   $('evalWdBtn').addEventListener('click', () => openWdModal());
+  // « Enregistrer un FX » depuis l'évaluation : simulations affichées (ou sélectionnées), sans préférence de retrait
+  $('evalFxBtn').addEventListener('click', async () => {
+    if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
+    const all = evalFiltered(evalList()).map((x) => x.e).filter((e) => e.strategy && e.config && !e.tag);
+    const sel = all.filter((e) => barSel.has(e.key)), T = sel.length ? sel : all;
+    if (T.length < 3) return toast('Il faut au moins 3 simulations affichées (ou sélectionnées) pour un FX.', false);
+    if (new Set(T.map((e) => e.name)).size > 1) return toast('Les simulations affichées mélangent plusieurs stratégies : choisissez-en une (filtre « Stratégie » ou un batch).', false);
+    const none = { on: false, mode: 'none' }, cache = wdResStore.get(), miss = T.filter((e) => !cache[wdKey(none) + '#' + e.key]).length;
+    if (miss > 60 && !confirm(miss + ' simulations à recalculer pour construire le FX. Continuer ?')) return;
+    if (miss) toast('Construction du FX : ' + miss + ' simulation' + (miss > 1 ? 's' : '') + ' à recalculer, patientez…', false);
+    let R = [];
+    try { R = await wdCompute(none, T, (i, n) => { $('evalFxBtn').textContent = '💼 Calcul ' + (i + 1) + ' / ' + n + '…'; }); }
+    finally { $('evalFxBtn').textContent = '💼 Enregistrer un FX'; }
+    if (R.length < 3) return toast('Simulations impossibles à relancer : ' + ($('formError').textContent || 'données indisponibles') + '.', false);
+    try { saveFxRows(R, { name: 'Sans retrait', w: none }, null); } catch (e) { console.error(e); toast('FX impossible à construire : ' + e.message, false); }
+  });
 
   // ---------- Analyse temporelle (graphiques de l'évaluation) ----------
   const tDate = (d) => Date.parse(String(d).slice(0, 10) + 'T00:00:00Z');
@@ -4308,7 +4556,7 @@
   const BATCH_KEY = 'forexia.batches';
   const batchStore = {
     get() { try { return JSON.parse(localStorage.getItem(BATCH_KEY)) || []; } catch (e) { return batchMemory || []; } },
-    set(list) { batchMemory = list; try { localStorage.setItem(BATCH_KEY, JSON.stringify(list)); } catch (e) { /* ignoré */ } },
+    set(list) { batchMemory = list; if (!lsSet(BATCH_KEY, JSON.stringify(list))) lsFullToast('le batch'); },
   };
   let batchMemory = null;
   let evalBatch = null; // batch rechargé : { id, keys:Set } — le tableau et les graphiques ne montrent que ses simulations
@@ -4369,10 +4617,24 @@
     if (evalBatch && evalBatch.id === lot.id) evalBatch = null;
     updateBatchCount();
   }
-  function updateBatchCount() { const n = batchStore.get().length; if ($('evalScopeBatchN')) $('evalScopeBatchN').textContent = n; }
+  /** Batchs de la stratégie choisie dans le filtre « Stratégie » (tous si aucune), avec leur position dans la liste. */
+  function batchesShown() {
+    const st = $('evalFStrat') ? $('evalFStrat').value : '';
+    return batchStore.get().map((b, i) => ({ b: b, i: i })).filter((x) => !st || x.b.entries.some((e) => e.name === st));
+  }
+  function updateBatchCount() {
+    if (!$('evalScopeBatchN')) return;
+    const n = batchesShown().length, tot = batchStore.get().length, st = $('evalFStrat').value;
+    $('evalScopeBatchN').textContent = n;
+    $('evalScopeBatch').title = st ? n + ' batch' + (n > 1 ? 's' : '') + ' de « ' + st + ' » (sur ' + tot + ')' : tot + ' batch' + (tot > 1 ? 's' : '');
+  }
   function batchSaveButton(id) { return '<button type="button" class="secondary small batch-save" id="' + id + '" title="Enregistrer les simulations affichées comme un lot (Batch) que vous pourrez recharger">💾 Enregistrer un batch</button>'; }
   function renderBatches() {
-    const list = batchStore.get();
+    const shownB = batchesShown(), list = shownB.map((x) => x.b), st = $('evalFStrat').value;
+    if (!list.length && st && batchStore.get().length) {
+      $('evalBody').innerHTML = '<p class="eval-empty">Aucun batch pour « ' + esc(st) + ' ». Choisissez « Toutes » dans le filtre Stratégie pour voir les ' + batchStore.get().length + ' batchs.</p>';
+      return;
+    }
     if (!list.length) {
       $('evalBody').innerHTML = '<p class="eval-empty">Aucun batch enregistré. Lancez un lot de tests (section « Période de backtesting »), puis « 💾 Enregistrer un batch » ' +
         'dans les onglets « Stratégie en cours » ou « Historique complet ».</p>';
@@ -4380,8 +4642,8 @@
     }
     const p = (v) => '<span class="' + cls(v) + '">' + signed(v, num1) + ' %</span>';
     const allE = list.flatMap((b) => b.entries), gy0 = Math.min(...allE.map((e) => +e.from.slice(0, 4))), gy1 = Math.max(...allE.map((e) => +e.to.slice(0, 4)));
-    const rows = list.map((b, i) => {
-      const s = batchStats(b.entries);
+    const rows = list.map((b, k) => {
+      const i = shownB[k].i, s = batchStats(b.entries);
       return '<tr><td class="l name" title="' + esc(b.name) + '"><b>' + esc(b.name) + '</b><small class="eval-tag">' + (s.strategies.length > 1 || b.name.indexOf(s.strategies[0]) < 0 ? esc(s.strategies.join(', ')) + ' · ' : '') + 'enregistré le ' +
         new Date(b.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + '</small></td>' +
         '<td class="l">' + esc(s.pairs) + '</td><td class="l">' + esc(s.span) + '<small class="eval-tag">' + frDate(s.from) + ' → ' + frDate(s.to) + '</small></td>' +
@@ -4560,7 +4822,7 @@
   function renderEvaluation() {
     const all = evalList();
     const uniq = (f) => [...new Set(all.map(f))].sort((a, b) => a.localeCompare(b, 'fr'));
-    fillFilter('evalFStrat', uniq((e) => e.name)); fillFilter('evalFPair', uniq((e) => e.pair)); fillFilter('evalFData', uniq((e) => e.data));
+    fillFilter('evalFStrat', [...new Set(all.map((e) => e.name).concat(batchStore.get().flatMap((b) => b.entries.map((e) => e.name))))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'fr'))); fillFilter('evalFPair', uniq((e) => e.pair)); fillFilter('evalFData', uniq((e) => e.data));
     const name = currentStratName(), mineN = all.filter((e) => e.name === name).length;
     $('evalScopeCurrentN').textContent = mineN; $('evalScopeAllN').textContent = all.length;
     updateBatchCount();
@@ -4569,9 +4831,13 @@
     $('evalSaveBatch').hidden = isBatch || !!evalBatch;
     $('evalClear').hidden = $('evalExport').hidden = isBatch;
     if (evalBatch) { $('evalScopeCurrent').setAttribute('aria-selected', 'false'); $('evalScopeAll').setAttribute('aria-selected', 'false'); $('evalScopeBatch').setAttribute('aria-selected', 'true'); }
+    // filtres : dans l'onglet Batchs, seul le choix de la stratégie compte
+    $('evalFilters').querySelectorAll(':scope > .field').forEach((f) => { f.hidden = isBatch && f.id !== 'evalFStratField'; });
     if (isBatch) {
-      $('evalTitle').textContent = 'Batchs enregistrés';
-      $('evalFilters').hidden = true; $('evalExport').disabled = true;
+      const st = $('evalFStrat').value;
+      $('evalTitle').textContent = st ? 'Batchs de « ' + st + ' »' : 'Batchs enregistrés';
+      $('evalFilters').hidden = false; $('evalFStratField').hidden = false; $('evalExport').disabled = true;
+      $('evalFReset').hidden = !st;
       return renderBatches();
     }
     $('evalTitle').textContent = evalBatch ? 'Batch « ' + ((batchStore.get().find((x) => x.id === evalBatch.id) || {}).name || '') + ' »' : evalScope === 'current' ? 'Évaluation de « ' + name + ' »' : 'Historique des simulations';
@@ -4596,6 +4862,8 @@
     const filt = shown.length < all.length && !evalBatch;
     if (evalView === 'charts') { renderEvalCharts(list, filt); wireTimeline(); return addBatchBanner(); }
     if (evalView === 'reco') { renderEvalReco(list, filt); return addBatchBanner(); }
+    if (evalView === 'time') { renderEvalTime(list, filt); wireTimeline(); return addBatchBanner(); }
+    if (evalView === 'versions') { renderEvalVersions(); return addBatchBanner(); }
     const p = (v) => '<span class="' + cls(v) + '">' + signed(v, num2) + ' %</span>';
     const rows = shown.map(({ e, i }) => '<tr>' +
       '<td>' + (i + 1) + '</td><td class="l">' + new Date(e.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + '</td>' +
@@ -4614,12 +4882,222 @@
       '<td>' + p(mean(list.map((e) => e.returnPct))) + '</td><td class="avg-col" title="Moyenne des gains moyens">' + p(mean(list.map((e) => e.avgGainPct))) + '</td><td>' + signed(mean(list.filter((e) => e.monthlyGain != null).map((e) => e.monthlyGain)), money) + '</td><td>' + money.format(mean(list.map((e) => e.withdrawn || 0))) + '</td>' +
       '<td>' + num1.format(mean(list.map((e) => e.trades))) + '</td><td>' + num1.format(mean(list.map((e) => e.winRate))) + ' %</td>' +
       '<td>−' + num1.format(mean(list.map((e) => e.maxDrawdownPct))) + ' %</td><td></td><td></td></tr>';
-    $('evalBody').innerHTML = (filtered ? '<p class="eval-count">' + shown.length + ' simulation(s) affichée(s) sur ' + all.length + '</p>' : '') + '<div class="table-wrap"><table class="eval"><thead><tr><th>#</th><th class="l">Date</th><th class="l">Stratégie</th><th class="l">Paire</th>' +
+    $('evalBody').innerHTML = (filtered ? '<p class="eval-count">' + shown.length + ' simulation(s) affichée(s) sur ' + all.length + '</p>' : '') + spacingHtml(list) + '<div class="table-wrap"><table class="eval"><thead><tr><th>#</th><th class="l">Date</th><th class="l">Stratégie</th><th class="l">Paire</th>' +
       '<th class="l">Période testée</th><th class="l">Durée</th><th class="l">Données</th><th>Levier</th><th>Capital</th><th>Résultat</th><th class="avg-col">Gain moyen</th><th>Par mois</th><th>Retiré</th>' +
       '<th>Trades</th><th>Gagnants</th><th>Drawdown</th><th></th><th></th></tr></thead><tbody>' + rows + '</tbody><tfoot>' + foot + '</tfoot></table></div>';
     addBatchBanner();
   }
-  function addBatchBanner() { const h = batchBanner(); if (h) $('evalBody').insertAdjacentHTML('afterbegin', h); }
+  /** Vue « Analyse temporelle » : les simulations affichées dans le temps (années, époques, événements), puis les
+   *  batchs de la stratégie choisie, époque par époque. */
+  function renderEvalTime(list, filt) {
+    const eras = F.advisor.normEras(activeEras()), inEra = (e, er) => { const m = F.advisor.midDate(e); return m >= er.fromD && m <= er.toD; };
+    const pair = $('evalFPair').value, data = $('evalFData').value;
+    const B = batchesShown().map((x) => ({ b: x.b, i: x.i, L: x.b.entries.filter((e) => e.from && e.to && (!pair || e.pair === pair) && (!data || e.data === data)) })).filter((x) => x.L.length);
+    const med = (a) => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); return v.length ? (v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : NaN; };
+    const cell = (L) => {
+      if (!L.length) return '<td class="tb-empty">—</td>';
+      const m = med(L.map((e) => e.returnPct)), w = (L.filter((e) => e.returnPct > 0).length / L.length) * 100;
+      return '<td class="tb-cell ' + (m > 0 ? 'good' : 'bad') + '" title="' + L.length + ' simulation' + (L.length > 1 ? 's' : '') + ' · ' + Math.round(w) + ' % gagnantes · médiane ' + signed(m, num1) + ' %"><b class="' + cls(m) + '">' + signed(m, num1) + ' %</b><small>' + Math.round(w) + ' % · ' + L.length + '</small></td>';
+    };
+    const usedEras = eras.filter((er) => B.some((x) => x.L.some((e) => inEra(e, er))));
+    const allE = B.flatMap((x) => x.L), y0 = allE.length ? Math.min(...allE.map((e) => +e.from.slice(0, 4))) : 0, y1 = allE.length ? Math.max(...allE.map((e) => +e.to.slice(0, 4))) : 0;
+    const st = $('evalFStrat').value;
+    let h = (filt ? '<p class="eval-count">Analyse temporelle des ' + list.length + ' simulations affichées (filtres appliqués).</p>' : '') + spacingHtml(list) +
+      (timeSectionHtml(list) || '<p class="eval-empty">Il faut au moins deux simulations pour l\'analyse temporelle.</p>');
+    h += '<section class="eval-chart time-batches"><h4>🗂 Les batchs dans le temps' + (st ? ' — « ' + esc(st) + ' »' : '') + '</h4>' +
+      '<p class="hint">Pour chaque batch' + (st ? ' de cette stratégie' : '') + (pair || data ? ' (simulations ' + [pair, data].filter(Boolean).join(', ') + ')' : '') + ' : résultat médian dans chaque époque, part des simulations gagnantes et nombre de simulations. Vert : l\'époque gagne ; rouge : elle perd. « Recharger » ouvre le batch.</p>';
+    if (!B.length) h += '<p class="eval-empty">Aucun batch' + (st ? ' pour « ' + esc(st) + ' »' : '') + '. Enregistrez les simulations affichées (💾 Enregistrer un batch) ou lancez un lot.</p>';
+    else {
+      h += '<div class="table-wrap"><table class="eval time-batch-table"><thead><tr><th class="l">Batch</th><th>Ensemble</th>' + usedEras.map((er) => '<th title="' + esc(er.fromD.startsWith('0000') ? '… ' : er.fromD + ' ') + '→ ' + esc(er.toD.startsWith('9999') ? '…' : er.toD) + '">' + esc(er.label) + '</th>').join('') +
+        '<th class="l">Dans le temps</th><th></th></tr></thead><tbody>' +
+        B.map((x) => '<tr><td class="l name" title="' + esc(x.b.name) + '"><b>' + esc(x.b.name) + '</b><small class="eval-tag">' + x.L.length + ' simulations · ' + frDate(x.L.map((e) => e.from).sort()[0]) + ' → ' + frDate(x.L.map((e) => e.to).sort().pop()) + '</small></td>' +
+          cell(x.L) + usedEras.map((er) => cell(x.L.filter((e) => inEra(e, er)))).join('') +
+          '<td class="l">' + batchDotsSvg(x.L, y0, y1) + '</td><td><button type="button" class="reload" data-batch-load="' + x.i + '">Recharger</button></td></tr>').join('') +
+        '</tbody></table></div>';
+      // lecture : époques où tous les batchs gagnent / perdent
+      const verdict = usedEras.map((er) => { const r = B.map((x) => x.L.filter((e) => inEra(e, er))).filter((L) => L.length).map((L) => med(L.map((e) => e.returnPct))); return { er: er, n: r.length, win: r.filter((v) => v > 0).length }; }).filter((v) => v.n >= 2);
+      const allWin = verdict.filter((v) => v.win === v.n).map((v) => v.er.label), allLose = verdict.filter((v) => v.win === 0).map((v) => v.er.label);
+      if (allWin.length || allLose.length) h += '<p class="hint time-batch-verdict">' + (allWin.length ? '✅ Tous les batchs gagnent en <b>' + allWin.map(esc).join('</b>, <b>') + '</b>. ' : '') + (allLose.length ? '⚠️ Tous les batchs perdent en <b>' + allLose.map(esc).join('</b>, <b>') + '</b> : piste pour l\'Analyseur d\'époque.' : '') + '</p>';
+    }
+    $('evalBody').innerHTML = h + '</section>';
+  }
+  // ---------- « 🔄 Resimuler » : les simulations affichées avec la stratégie actuelle, puis décision ----------
+  let resimCtx = null; // { keys, before: Map(key → {r, dd}), stratName, prev: instantané d'avant l'amélioration, status }
+  const rulesSig = (st) => [...RULE_FIELDS.map((k) => st[k] || ''), ...['stopLossPips', 'takeProfitPips', 'stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars'].map((k) => Number(st[k]) || 0)].join('|');
+  async function resimAll() {
+    if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
+    const shown = evalFiltered(evalList()).map((x) => x.e).filter((e) => e.strategy && e.config && !e.tag);
+    const sel = shown.filter((e) => barSel.has(e.key)), T = sel.length ? sel : shown;
+    if (!T.length) return toast('Aucune simulation à resimuler.', false);
+    const st = currentStrategy(), names = [...new Set(T.map((e) => e.name))];
+    if (!st.longEntry && !st.shortEntry) return toast('La stratégie du formulaire n\'a pas de règle d\'entrée.', false);
+    const same = T.filter((e) => rulesSig(e.strategy) === rulesSig(st)).length;
+    if (same === T.length && !confirm('Ces ' + T.length + ' simulations ont déjà les règles actuelles de « ' + st.name + ' ». Les resimuler quand même ?')) return;
+    if (names.length > 1 || names[0] !== st.name) { if (!confirm('Resimuler ' + T.length + ' simulation' + (T.length > 1 ? 's' : '') + ' (' + names.join(', ') + ') avec la stratégie du formulaire « ' + st.name + ' » ?')) return; }
+    else if (T.length > 40 && !confirm(T.length + ' simulations à relancer avec « ' + st.name + ' ». Continuer ?')) return;
+    // version d'avant l'amélioration : le dernier état gardé (Ctrl+Z) dont les règles diffèrent des règles actuelles
+    const sig = rulesSig(st), prev = undoStack.slice().reverse().find((u) => u.form && u.form.strat && u.form.strat.name === st.name && rulesSig(u.form.strat) !== sig) || null;
+    pushUndo('Resimulation de ' + T.length + ' simulation' + (T.length > 1 ? 's' : '') + ' avec « ' + st.name + ' »');
+    resimCtx = { keys: T.map((e) => e.key), before: new Map(T.map((e) => [e.key, { r: e.returnPct, dd: e.maxDrawdownPct }])), stratName: st.name, prev: prev ? clone(prev) : null, status: 'run', mark: undoStack.length };
+    renderEvaluation();
+    await rerunWithStrategy(resimCtx.keys, Object.assign({}, st));
+    resimCtx.status = checkStop ? 'stopped' : 'done';
+    renderEvaluation();
+  }
+  function resimBanner() {
+    const c = resimCtx;
+    if (!c) return '';
+    if (c.status === 'run') return '<div class="banner info resim-banner"><span><span class="spinner"></span> Resimulation de ' + c.keys.length + ' simulation' + (c.keys.length > 1 ? 's' : '') + ' avec « ' + esc(c.stratName) + ' »…</span></div>';
+    const after = evalList().filter((e) => c.keys.includes(e.key)), b = after.map((e) => c.before.get(e.key) || { r: NaN, dd: NaN });
+    const med = (a) => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); return v.length ? (v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : NaN; };
+    const wins = (a) => a.filter((v) => v > 0).length, better = after.filter((e, i) => e.returnPct > b[i].r + 0.05).length, worse = after.filter((e, i) => e.returnPct < b[i].r - 0.05).length;
+    const pc = (v) => '<b class="' + cls(v) + '">' + signed(v, num1) + ' %</b>';
+    const mB = med(b.map((x) => x.r)), mA = med(after.map((e) => e.returnPct)), good = mA >= mB && wins(after.map((e) => e.returnPct)) >= wins(b.map((x) => x.r));
+    return '<div class="banner ' + (good ? 'ok' : 'warn') + ' resim-banner"><div><b>🔄 Resimulées avec « ' + esc(c.stratName) + ' » : ' + after.length + ' simulation' + (after.length > 1 ? 's' : '') + (c.status === 'stopped' ? ' (arrêté avant la fin)' : '') + '.</b> ' +
+      better + ' meilleure' + (better > 1 ? 's' : '') + ', ' + worse + ' moins bonne' + (worse > 1 ? 's' : '') + ' · résultat médian ' + pc(mB) + ' → ' + pc(mA) +
+      ' · gagnantes ' + wins(b.map((x) => x.r)) + ' → ' + wins(after.map((e) => e.returnPct)) + ' sur ' + after.length + ' · baisse maximale moyenne −' + num1.format(mean(b.map((x) => x.dd).filter(Number.isFinite))) + ' % → −' + num1.format(mean(after.map((e) => e.maxDrawdownPct))) + ' %</div>' +
+      '<div class="resim-acts"><button type="button" class="primary small" id="resimKeep" title="Garder les nouveaux résultats' + (evalBatch ? ' et mettre à jour le batch' : '') + '">✅ Garder</button>' +
+      '<button type="button" class="secondary small" id="resimUndo" title="Remettre les résultats d\'avant ; la stratégie reste avec l\'amélioration">↩ Revenir aux résultats d\'avant</button>' +
+      (c.prev ? '<button type="button" class="secondary small danger" id="resimDrop" title="Remettre les résultats d\'avant ET retirer l\'amélioration de la stratégie (version d\'avant)">⏪ Retirer l\'amélioration</button>' : '') + '</div></div>';
+  }
+  $('evalResimBtn').addEventListener('click', resimAll);
+  $('evalModal').addEventListener('click', (ev) => {
+    const id = ev.target.id;
+    if (!resimCtx || !['resimKeep', 'resimUndo', 'resimDrop'].includes(id)) return;
+    const c = resimCtx; resimCtx = null;
+    if (id === 'resimKeep') {
+      if (evalBatch) {
+        const list = batchStore.get(), b = list.find((x) => x.id === evalBatch.id), cur = evalList().filter((x) => evalBatch.keys.has(x.key));
+        if (b && cur.length) { b.entries = cur.map((x) => Object.assign({}, x)); b.updatedAt = new Date().toISOString(); batchStore.set(list); }
+      }
+      toast('Nouveaux résultats gardés' + (evalBatch ? ' (batch mis à jour)' : '') + '.', false);
+      return renderEvaluation();
+    }
+    // résultats d'avant : on revient à l'instantané pris juste avant la resimulation
+    if (undoStack.length >= c.mark) { undoStack.length = c.mark; const snap = undoStack.pop(); redoStack.push(capture(snap.label)); restore(snap); }
+    if (id === 'resimDrop' && c.prev) return dropImprovement(c);
+    toast('Résultats d\'avant remis (la stratégie garde l\'amélioration).', false);
+    renderEvaluation();
+  });
+  /** Retire l'amélioration : la stratégie reprend sa version d'avant, et chaque simulation reprend un résultat obtenu
+   *  avec cette version (retrouvé dans l'historique des annulations, sinon recalculé). */
+  async function dropImprovement(c) {
+    const old = Object.assign({}, c.prev.form.strat), sig = rulesSig(old);
+    undoable('Amélioration retirée de « ' + old.name + ' »', () => {
+      loadStrategy(old);
+      if (storage.get().some((x) => x.name === old.name)) saveStrategy(old, currentConfig()); else $('preset').value = 'mine';
+      $('presetDesc').textContent = 'Version d\'avant l\'amélioration remise.';
+    });
+    const list = evalList(), fixed = [], missing = [];
+    for (const k of c.keys) {
+      const i = list.findIndex((e) => e.key === k);
+      if (i < 0 || (list[i].strategy && rulesSig(list[i].strategy) === sig)) continue;
+      let found = null;
+      for (let u = undoStack.length - 1; u >= 0 && !found; u--) found = (undoStack[u].evaluations || []).find((e) => e.key === k && e.strategy && rulesSig(e.strategy) === sig) || null;
+      if (found) { list[i] = clone(found); fixed.push(list[i]); } else missing.push(k);
+    }
+    if (fixed.length) { evalSave(list); dbPush('simulations/put', { items: fixed }); cloudPush(() => C.putSimulations(fixed)); }
+    if (missing.length) await rerunWithStrategy(missing, old);
+    toast('Amélioration retirée : « ' + old.name + ' » est revenue à sa version d\'avant, et ses ' + c.keys.length + ' simulations aussi.', false);
+    renderEvaluation();
+  }
+  // ---------- Versions d'une stratégie : ajouts et ajustements successifs, retour à une version ----------
+  // Journal (dans la base) : chaque version enregistrée ou améliorée, avec ce qui a été fait. Les versions plus
+  // anciennes sont aussi retrouvées dans les simulations (chacune garde les règles avec lesquelles elle a tourné).
+  const VER_KEY = 'forexia.stratVersions';
+  const TM_LABEL = { stopLossPips: 'stop-loss (pips)', takeProfitPips: 'objectif (pips)', stopAtr: 'stop (ATR)', takeAtr: 'objectif (ATR)', atrPeriod: 'période ATR', trailPips: 'stop suiveur (pips)', trailAtr: 'stop suiveur (ATR)', breakevenPips: 'break-even (pips)', breakevenAtr: 'break-even (ATR)', maxBars: 'durée max (bougies)', pauseLosses: 'pause après pertes', pauseBars: 'pause (bougies)' };
+  const verList = () => { try { const l = JSON.parse(localStorage.getItem(VER_KEY)); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+  function logVersion(strat, note, at) {
+    if (!strat || !strat.name || (!strat.longEntry && !strat.shortEntry)) return;
+    const l = verList(), sig = rulesSig(strat), last = l.filter((v) => v.name === strat.name).pop();
+    if (last && rulesSig(last.strat) === sig) { if (note && (!last.note || last.note === 'Enregistrée')) { last.note = note; localStorage.setItem(VER_KEY, JSON.stringify(l)); } return; }
+    const s = {}; for (const k of RULE_FIELDS) s[k] = strat[k] || ''; for (const k of Object.keys(TM_LABEL)) if (Number(strat[k])) s[k] = Number(strat[k]);
+    l.push({ id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: strat.name, at: at || new Date().toISOString(), sig: sig, note: note || '', strat: s });
+    localStorage.setItem(VER_KEY, JSON.stringify(l.slice(-3000)));
+  }
+  const condSet = (st, k) => new Set(ruleGroups(st[k] || '').flat());
+  /** Ce qui change d'une version à la suivante : conditions ajoutées / retirées par règle, gestion des trades. */
+  function versionDiff(a, b) {
+    if (!a) return [];
+    const out = [];
+    for (const k of RULE_FIELDS) {
+      let A, B; try { A = condSet(a, k); B = condSet(b, k); } catch (e) { if ((a[k] || '') !== (b[k] || '')) out.push({ t: '~', txt: RULE_LABEL[k] + ' modifiée' }); continue; }
+      for (const c of B) if (!A.has(c)) out.push({ t: '+', txt: RULE_LABEL[k] + ' : ' + c });
+      for (const c of A) if (!B.has(c)) out.push({ t: '−', txt: RULE_LABEL[k] + ' : ' + c });
+    }
+    for (const k of Object.keys(TM_LABEL)) { const x = Number(a[k]) || 0, y = Number(b[k]) || 0; if (x !== y) out.push({ t: '~', txt: TM_LABEL[k] + ' : ' + (x || 'aucun') + ' → ' + (y || 'aucun') }); }
+    return out;
+  }
+  /** Versions d'une stratégie, de la plus ancienne à la plus récente, avec leurs simulations. */
+  function strategyVersions(name) {
+    // date d'une version : celle du journal quand elle y est (une simulation relancée garde sa date d'origine)
+    const map = new Map(), add = (sig, strat, at, note, logged) => {
+      let v = map.get(sig);
+      if (!v) { v = { sig: sig, strat: strat, first: at, logged: !!logged, notes: [], entries: [] }; map.set(sig, v); }
+      else if (logged && !v.logged) { v.first = at; v.logged = true; }
+      else if (logged === v.logged && at < v.first) v.first = at;
+      if (note && !v.notes.includes(note)) v.notes.push(note);
+      return v;
+    };
+    for (const x of verList().filter((v) => v.name === name)) add(rulesSig(x.strat), x.strat, x.at, x.note, true);
+    for (const e of evalList().filter((e) => e.name === name && e.strategy)) add(rulesSig(e.strategy), e.strategy, e.at, '').entries.push(e);
+    // les batchs gardent une copie de leurs simulations, avec les règles d'alors (versions remplacées depuis)
+    const seen = new Set(evalList().map((e) => e.key + '|' + (e.strategy ? rulesSig(e.strategy) : '')));
+    for (const b of batchStore.get()) for (const e of b.entries) {
+      if (e.name !== name || !e.strategy) continue;
+      const sg = rulesSig(e.strategy);
+      if (seen.has(e.key + '|' + sg)) continue;
+      seen.add(e.key + '|' + sg);
+      const v = add(sg, e.strategy, e.at, '');
+      v.entries.push(e);
+      if (!v.notes.some((n) => n.startsWith('batch'))) v.notes.push('batch « ' + b.name + ' »');
+    }
+    const saved = storage.get().find((s) => s.name === name), cur = currentStrategy();
+    if (saved) add(rulesSig(saved), saved, saved.savedAt || new Date().toISOString(), '');
+    const list = [...map.values()].sort((a, b) => (a.first < b.first ? -1 : 1));
+    const curSig = cur.name === name ? rulesSig(cur) : saved ? rulesSig(saved) : null;
+    list.forEach((v, i) => { v.n = i + 1; v.diff = versionDiff(i ? list[i - 1].strat : null, v.strat); v.current = v.sig === curSig; v.saved = !!(saved && rulesSig(saved) === v.sig); });
+    return list;
+  }
+  function renderEvalVersions() {
+    const name = (evalScope === 'all' && $('evalFStrat').value) || currentStratName();
+    const V = strategyVersions(name);
+    const med = (a) => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); return v.length ? (v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : NaN; };
+    let h = '<section class="eval-chart ver-sec"><h4>🧬 Versions de « ' + esc(name) + ' »</h4><p class="hint">Chaque ajout ou ajustement de la stratégie, du plus récent au plus ancien, avec ce qui a changé et les simulations faites avec cette version. « Revenir à cette version » remet ses règles (et la stratégie enregistrée) ; « 🔄 Resimuler » ensuite pour comparer sur vos simulations.</p>';
+    if (!V.length) h += '<p class="eval-empty">Aucune version connue pour « ' + esc(name) + ' ».</p>';
+    for (const v of V.slice().reverse()) {
+      const R = v.entries.map((e) => e.returnPct), w = R.length ? (R.filter((x) => x > 0).length / R.length) * 100 : NaN;
+      h += '<article class="ver-card' + (v.current ? ' cur' : '') + '"><header><b>Version ' + v.n + '</b> <span class="hint">du ' + new Date(v.first).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + '</span>' +
+        (v.current ? ' <span class="ev-badge">actuelle</span>' : '') + (v.saved ? ' <span class="ev-badge">enregistrée</span>' : '') + '</header>' +
+        (v.notes.length ? '<p class="ver-note">' + v.notes.map(esc).join(' · ') + '</p>' : '') +
+        (v.n === 1 ? '<p class="hint">Version de départ connue.</p>' : v.diff.length ? '<ul class="ver-diff">' + v.diff.map((d) => '<li class="' + (d.t === '+' ? 'add' : d.t === '−' ? 'del' : 'chg') + '"><b>' + d.t + '</b> ' + esc(d.txt) + '</li>').join('') + '</ul>' : '<p class="hint">Mêmes conditions que la version précédente (écriture différente).</p>') +
+        '<p class="ver-stats">' + (R.length ? R.length + ' simulation' + (R.length > 1 ? 's' : '') + ' faite' + (R.length > 1 ? 's' : '') + ' avec cette version · médiane <b class="' + cls(med(R)) + '">' + signed(med(R), num1) + ' %</b> · ' + Math.round(w) + ' % gagnantes' : 'Aucune simulation faite avec cette version.') + '</p>' +
+        (v.current ? '' : '<div class="ver-acts"><button type="button" class="secondary small" data-ver-back="' + (v.n - 1) + '">↩ Revenir à cette version</button><button type="button" class="primary small" data-ver-back-resim="' + (v.n - 1) + '">↩ Revenir et 🔄 resimuler</button></div>') +
+        '</article>';
+    }
+    $('evalBody').innerHTML = h + '</section>';
+  }
+  async function backToVersion(i, resim) {
+    const name = (evalScope === 'all' && $('evalFStrat').value) || currentStratName(), v = strategyVersions(name)[i];
+    if (!v) return;
+    const s = Object.assign({}, v.strat, { name: name });
+    undoable('Retour à la version ' + v.n + ' de « ' + name + ' »', () => {
+      loadStrategy(s);
+      if (storage.get().some((x) => x.name === name)) saveStrategy(s, currentConfig()); else $('preset').value = 'mine';
+      $('presetDesc').textContent = 'Version ' + v.n + ' remise (' + new Date(v.first).toLocaleDateString('fr-FR') + ').';
+      logVersion(currentStrategy(), 'Retour à la version ' + v.n);
+    });
+    toast('« ' + name + ' » est revenue à sa version ' + v.n + (resim ? ' : resimulation des simulations affichées…' : '. « 🔄 Resimuler » pour la tester sur vos simulations.'), false);
+    if (resim) { evalView = 'charts'; document.querySelectorAll('.eval-views [data-view]').forEach((x) => x.setAttribute('aria-selected', x.dataset.view === 'charts')); renderEvaluation(); return resimAll(); }
+    renderEvaluation();
+  }
+  $('evalModal').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-ver-back],[data-ver-back-resim]');
+    if (!b) return;
+    if (b.dataset.verBackResim != null) return backToVersion(+b.dataset.verBackResim, true);
+    return backToVersion(+b.dataset.verBack, false);
+  });
+  function addBatchBanner() { const h = batchBanner(); if (h) $('evalBody').insertAdjacentHTML('afterbegin', h); const r = resimBanner(); if (r) $('evalBody').insertAdjacentHTML('afterbegin', r); }
   // ---------- Graphiques et recommandations (sur les simulations affichées) ----------
   let evalView = 'table';
   document.querySelectorAll('.eval-views [data-view]').forEach((b) => b.addEventListener('click', () => {
@@ -4671,9 +5149,28 @@
       '<span class="donut-avg">Gain moyen : <b class="' + cls(avg) + '">' + big(avg) + '</b></span>' +
       (pv ? '<span class="hint donut-before">Avant l\'amélioration : ' + before.rate + ' % de réussite, gain moyen ' + big(before.avg) + '</span>' : '') + '</div></div>';
   }
+  /** Écart dans le temps entre deux simulations (dates de début rangées dans l'ordre) : moyenne, écart type, extrêmes,
+   *  et part des simulations qui chevauchent la suivante. */
+  function spacingStats(list) {
+    const L = list.filter((e) => e.from && e.to).slice().sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+    if (L.length < 3) return null;
+    const d = [];
+    let over = 0;
+    for (let i = 1; i < L.length; i++) { d.push(durationDays(L[i - 1].from, L[i].from)); if (L[i].from <= L[i - 1].to) over++; }
+    const m = mean(d), sd = Math.sqrt(d.reduce((a, v) => a + (v - m) * (v - m), 0) / Math.max(1, d.length - 1));
+    return { n: L.length, mean: m, sd: sd, min: Math.min(...d), max: Math.max(...d), overlap: (over / d.length) * 100, from: L[0].from, to: L[L.length - 1].to };
+  }
+  const spanTxt = (days) => (days < 60 ? Math.round(days) + ' j' : num1.format(days / 30.4375) + ' mois');
+  function spacingHtml(list) {
+    const g = spacingStats(list);
+    if (!g) return '';
+    return '<p class="eval-count eval-spacing" title="Dates de début des simulations rangées dans l\'ordre du temps ; écart entre chacune et la suivante. Un écart type faible = simulations régulièrement réparties ; élevé = regroupées par endroits avec des trous.">' +
+      '⏱ Écart entre deux simulations : <b>' + spanTxt(g.mean) + '</b> en moyenne, écart type <b>' + spanTxt(g.sd) + '</b> (de ' + spanTxt(g.min) + ' à ' + spanTxt(g.max) + ') · ' +
+      Math.round(g.overlap) + ' % chevauchent la suivante · du ' + frDate(g.from) + ' au ' + frDate(g.to) + '</p>';
+  }
   function renderEvalCharts(list, filtered) {
     const A = F.advisor.analyze(list), G = A.groups;
-    $('evalBody').innerHTML = (filtered ? '<p class="eval-count">Graphiques sur les ' + list.length + ' simulations affichées (filtres appliqués).</p>' : '') +
+    $('evalBody').innerHTML = (filtered ? '<p class="eval-count">Graphiques sur les ' + list.length + ' simulations affichées (filtres appliqués).</p>' : '') + spacingHtml(list) +
       '<section class="eval-chart"><div class="runs-head"><div><h4>Résultat de chaque simulation</h4><p class="hint">Dans l\'ordre où elles ont été lancées ; survolez une barre pour le détail.</p></div><div class="runs-side">' + winDonut(list) + (evalBatch ? '' : batchSaveButton('chartSaveBatch')) + '</div></div><div id="evalRunsChart"></div>' +
       checkToolsHtml(list) + '</section>' + timeSectionHtml(list) +
       '<p class="hint">Les barres ci-dessous montrent le résultat <b>médian</b> (la moitié des simulations fait mieux, l\'autre moins bien) : un résultat extrême ne fausse pas la comparaison. La moyenne est dans l\'info-bulle.</p>' +
@@ -4800,8 +5297,8 @@
     improveCtx = { kind: 'manual', strat: improved, base: base, text: text };
     improveHtml = '<div class="imp-proposal"><p><b>Votre amélioration :</b> ' + esc(fake.detail) + '</p>' + (fake.notes && fake.notes.length ? '<p class="hint">' + esc(fake.notes.join(' ')) + '</p>' : '') +
       '<p class="val ' + (better * 2 >= after.length ? 'ok' : 'ko') + '">' + better + ' simulation' + (better > 1 ? 's' : '') + ' sur ' + after.length + ' meilleure' + (better > 1 ? 's' : '') + ' :</p><ul class="imp-list">' + after.map(row).join('') + '</ul>' +
-      '<div class="row buttons"><button type="button" class="primary small" id="manToCurrent">Ajouter à la stratégie en cours</button><button type="button" class="secondary small" id="manAsNew">Créer une nouvelle stratégie</button></div>' +
-      '<p class="hint">Les barres montrent le résultat d\'origine en plein et le nouveau en pointillé. Ctrl+Z pour revenir aux résultats d\'avant.</p></div>';
+      '<div class="row buttons"><button type="button" class="primary small" id="manToCurrent">Ajouter à la stratégie en cours</button><button type="button" class="secondary small" id="manAsNew">Créer une nouvelle stratégie</button><button type="button" class="ghost small imp-cancel" id="manCancel" title="Revenir aux résultats d\'avant et fermer cette proposition">Annuler</button></div>' +
+      '<p class="hint">Les barres montrent le résultat d\'origine en plein et le nouveau en pointillé. « Annuler » (ou Ctrl+Z) pour revenir aux résultats d\'avant.</p></div>';
     renderEvaluation();
   }
   function saveManual(asNew) {
@@ -5262,8 +5759,8 @@
     const pos = after.filter((e) => e.returnPct > 0).length;
     impSec.lastStrat = strat; impSec.lastPick = pick;
     impSec.done = '<div class="imp-proposal"><p class="val ' + (pos * 2 >= after.length ? 'ok' : 'ko') + '">Resimulées avec ' + esc(pick.map((x) => x.title).join(' + ')) + ' : ' + pos + ' gagnante' + (pos > 1 ? 's' : '') + ' sur ' + after.length + '.</p>' +
-      '<div class="row buttons"><button type="button" class="primary small" id="isToCurrent">Ajouter à la stratégie en cours</button><button type="button" class="secondary small" id="isAsNew">Créer une nouvelle stratégie</button></div>' +
-      '<p class="hint">Les barres montrent le résultat d\'origine en plein et le nouveau en pointillé. Ctrl+Z pour revenir aux résultats d\'avant.</p></div>';
+      '<div class="row buttons"><button type="button" class="primary small" id="isToCurrent">Ajouter à la stratégie en cours</button><button type="button" class="secondary small" id="isAsNew">Créer une nouvelle stratégie</button><button type="button" class="ghost small imp-cancel" id="isCancel" title="Revenir aux résultats d\'avant et fermer cette proposition">Annuler</button></div>' +
+      '<p class="hint">Les barres montrent le résultat d\'origine en plein et le nouveau en pointillé. « Annuler » (ou Ctrl+Z) pour revenir aux résultats d\'avant.</p></div>';
     renderEvaluation();
   }
   function saveSectionStrategy(asNew) {
@@ -5301,6 +5798,7 @@
     if (t.id === 'isResim') return resimWithChosen();
     if (t.id === 'isToCurrent') return saveSectionStrategy(false);
     if (t.id === 'isAsNew') return saveSectionStrategy(true);
+    if (t.id === 'isCancel') { impSec.done = ''; impSec.lastStrat = null; return cancelResim(); }
   });
 
   // ---------- « ✨ Améliorer » depuis la sélection du graphique ----------
@@ -5531,6 +6029,7 @@
     if (ev.target.id === 'impApplyCurrent') return applyToCurrent();
     if (ev.target.id === 'manToCurrent') return saveManual(false);
     if (ev.target.id === 'manAsNew') return saveManual(true);
+    if (ev.target.id === 'manCancel') { improveHtml = ''; improveCtx = null; return cancelResim(); }
     if (ev.target.id === 'impRerunOthers') {
       const keys = ev.target.dataset.keys.split('\n');
       pushUndo('Simulations relancées avec la version améliorée');
@@ -5746,6 +6245,11 @@
       updateWithdrawUI();
       syncFormState();
     } finally { restoring = false; }
+  }
+  /** « Annuler » sur une proposition : remet les simulations comme avant la nouvelle simulation (même chose que Ctrl+Z). */
+  function cancelResim() {
+    if (undoStack.length) { const snap = undoStack.pop(); redoStack.push(capture(snap.label)); restore(snap); toast('Annulé : résultats d\'avant remis — Ctrl+Y pour rétablir.', false); }
+    renderEvaluation();
   }
   function undo() {
     const snap = undoStack.pop();

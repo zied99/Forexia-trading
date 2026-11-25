@@ -77,6 +77,11 @@ type de donnée) et dans le compte en ligne : FX, batchs, époques, événements
 de retrait et leurs résultats, tracés sur les graphiques, dernière simulation. Chaque changement est envoyé dans la
 seconde ; à la connexion, la version la plus récente l'emporte (et, sur un appareil jamais synchronisé, les listes
 sont réunies).
+**La base est la référence, le navigateur n'est qu'une copie.** Pendant la session, chaque donnée est gardée en
+mémoire et envoyée à la base ; le navigateur en garde une copie s'il a de la place. S'il est plein, rien n'échoue et
+rien n'est à supprimer : la donnée reste dans la base et revient à l'ouverture suivante. Sans base connectée, un
+message prévient que les dernières données ne seraient pas gardées après la fermeture de la page. L'historique des
+simulations n'est plus limité à 500 (5 000 dans la page, tout dans la base).
 
 **Retrait fictif des gains** (section Marché et capital) : quand le compte atteint « capital × (1 + seuil %) », une part
 du gain (100 % par défaut) est retirée et mise à l'abri, soit **dès que le seuil est atteint** (la position est clôturée à ce
@@ -231,7 +236,7 @@ ensuite proposée dans la fenêtre et dans « Retrait fictif des gains » du for
 Un **FX** est un plan d'investissement à présenter à un client qui ne connaît pas le trading. Il s'enregistre depuis la
 comparaison de deux mécaniques de retrait (« 💸 Resimuler avec un retrait » › « ⚖️ Comparer » › **💼 Enregistrer un FX**),
 avec la mécanique gagnante. Le bouton **💼 FX** en haut de la page affiche les FX en cartes (nom modifiable sur la carte,
-« Charger », 🗑). Montants calculés pour le **capital investi**, modifiable sur la carte (jamais sous le capital du plan, montant
+« 📂 Voir les simulations », « ⬇ EA (.mq5) », 🗑). Montants calculés pour le **capital investi**, modifiable sur la carte (jamais sous le capital du plan, montant
 minimum testé ; les montants sont proportionnels). Un **point blanc à glisser** sur la barre des scénarios
 choisit un scénario (du pire au meilleur cas testé) : le gain au bout d'un an et le revenu mensuel suivent.
 
@@ -252,6 +257,58 @@ choisit un scénario (du pire au meilleur cas testé) : le gain au bout d'un an 
 | Avertissement | mention de prudence | texte fixe |
 
 Un FX construit sur des données simulées est signalé (« à refaire avec les cours réels MT5 avant de le présenter »).
+
+**Sans retrait** : un FX peut ne prévoir **aucun retrait partiel durant la période de trading** (le capital et les
+gains restent sur le compte jusqu'à la fin). Trois façons de l'enregistrer :
+- **Évaluation › 💼 Enregistrer un FX** : à partir des simulations affichées (ou sélectionnées), sans préférence de
+  retrait ;
+- **💸 Resimuler avec un retrait** : type de retrait « Aucun retrait pendant la période », puis « 💼 Enregistrer un FX »
+  au-dessus des résultats (ce bouton enregistre aussi un FX avec la mécanique en cours, sans passer par la comparaison) ;
+- **⚖️ Comparer** : « Sans retrait » est proposé face à vos mécaniques enregistrées ; s'il gagne, le FX est sans retrait.
+
+**📂 Voir les simulations** (sur chaque FX) : remet la stratégie, le capital et le retrait du FX dans le formulaire et
+ouvre ses simulations dans l'Évaluation, comme un batch. Elles sont retrouvées dans l'historique (batch de l'agent,
+simulations d'origine, ou mêmes dates) ; sinon elles sont recalculées une fois sur les mêmes dates, puis gardées.
+La mécanique de retrait du FX est ajoutée aux mécaniques enregistrées (« 💸 Resimuler avec un retrait »).
+**⬇ EA (.mq5)** : télécharge l'Expert Advisor MetaTrader 5 du FX (stratégie, paire, levier, capital ; le retrait reste
+manuel), à tester d'abord en compte démo.
+
+**Batchs de la stratégie choisie** : l'onglet « Batchs » de l'Évaluation (et son compteur) ne montre que les batchs de
+la stratégie choisie dans le filtre « Stratégie » ; « Toutes » (ou « Effacer les filtres ») les montre tous.
+
+**📅 Analyse temporelle** (bouton à côté de Tableau / Graphiques / Recommandations) : l'analyse temporelle des
+simulations affichées (années, époques, événements, rupture, lots proposés), puis **les batchs dans le temps** : pour
+chaque batch de la stratégie choisie (et de la paire / des données filtrées), le résultat médian dans chaque époque
+(vert : gagne, rouge : perd), la part gagnante, le nombre de simulations, ses simulations placées sur les années et
+« Recharger ». Les époques où tous les batchs gagnent, ou perdent, sont signalées.
+
+**🔄 Resimuler** (Évaluation, à côté des vues) : relance les simulations affichées (ou sélectionnées) avec la stratégie
+actuelle du formulaire, sur les mêmes dates — par exemple après « Ajouter à la stratégie en cours ». Un bandeau résume
+l'effet (meilleures / moins bonnes, médiane, part gagnante, baisse maximale) et propose : **✅ Garder** (le batch ouvert
+est mis à jour), **↩ Revenir aux résultats d'avant** (la stratégie garde l'amélioration), ou **⏪ Retirer
+l'amélioration** (la stratégie et toutes ses simulations reviennent à la version d'avant).
+
+**🧬 Versions** (Évaluation, à côté des vues) : les ajouts et ajustements successifs de la stratégie choisie (filtre
+Stratégie, sinon celle du formulaire), du plus récent au plus ancien : ce qui a été ajouté (+), retiré (−) ou réglé (~)
+par rapport à la version précédente, la note de l'amélioration, et les simulations faites avec chaque version (médiane,
+part gagnante). **↩ Revenir à cette version** remet ses règles (et la stratégie enregistrée) ; **↩ Revenir et 🔄
+resimuler** relance aussitôt les simulations affichées avec elle, puis propose Garder / Revenir. Les versions viennent
+du journal des versions (gardé dans la base), des simulations et des copies gardées dans les batchs.
+
+## Écart entre les simulations
+
+En haut du Tableau et des Graphiques de l'Évaluation : **⏱ Écart entre deux simulations** — les dates de début rangées
+dans l'ordre du temps, l'écart moyen entre une simulation et la suivante, son **écart type** (faible : simulations
+régulièrement réparties ; élevé : regroupées par endroits avec des trous), l'écart le plus court et le plus long, la
+part des simulations qui chevauchent la suivante, et la plage couverte. L'agent le reçoit aussi dans les chiffres de
+chaque batch (`gapBetweenSimulations`).
+
+## Guide de l'agent IA
+
+Bouton **🧭 Guide agent** (en haut) : la méthode que suit l'agent IA (serveur MCP) pour chercher vos FX. Un seul
+guide appliqué : **liberté de l'agent** (par défaut), la **Démarche Forexia**, ou l'un de **vos guides** (autant que
+vous voulez, nom et texte modifiables). Le choix est enregistré dans la base (passerelle MT5) et lu par l'agent au
+début de chaque recherche. Détails : [mcp/README.md](mcp/README.md).
 
 ## Chercheur de FX
 
@@ -489,7 +546,7 @@ bridge/             passerelle locale Forexia <-> MetaTrader 5
 
 `mcp/forexia-mcp.js` donne à un agent IA (Claude Code, Claude Desktop…) l'accès à tout le moteur : backtests, lots
 aléatoires, Améliorer, robustesse, recommandations, EA MT5, passerelle MT5. Installation et outils : [mcp/README.md](mcp/README.md).
-Depuis la version 1.3, il couvre aussi toute la démarche FX de la page (60 outils, correspondance page → agent dans mcp/README.md) : batchs (dont « mêmes
+Depuis la version 1.3, il couvre aussi toute la démarche FX de la page (68 outils, correspondance page → agent dans mcp/README.md) : batchs (dont « mêmes
 périodes qu'un autre batch » pour ne changer qu'une chose), comparaison de batchs, analyse temporelle et
 époques, événements de marché, Analyseur et analyseur d'époque, resimulation avec retrait et comparaison des
 mécaniques, construction et projection de FX, chercheur de FX, carnet de déductions de l'agent, et échange avec
