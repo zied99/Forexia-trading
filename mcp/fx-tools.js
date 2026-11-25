@@ -31,7 +31,7 @@ module.exports = function fxTools(ctx) {
     const pair = m.pair || 'EUR/USD';
     if (!D.PAIRS.includes(pair)) fail('Paire inconnue : ' + pair + '. Paires : ' + D.PAIRS.join(', '));
     const src = m.source || 'online', wicks = m.estimateWicks !== false;
-    const key = [src, pair, m.csvPath || '', m.symbol || '', m.timeframe || '', wicks, iso(today())].join('|');
+    const key = [src, pair, m.csvPath || '', m.symbol || '', m.timeframe || '', wicks, m.intrabar !== false, m.historyFrom || '', iso(today())].join('|');
     if (hcache.has(key)) return hcache.get(key);
     let h;
     if (src === 'synthetic') h = { bars: D.generateSynthetic(pair, new Date('1998-01-01T00:00:00Z'), today()), label: 'Données simulées (marche aléatoire)', timeframe: 'D1', synthetic: true };
@@ -39,7 +39,9 @@ module.exports = function fxTools(ctx) {
     else if (src === 'csv') { if (!m.csvPath) fail('source csv : indiquez csvPath.'); const c = csvHistory(m.csvPath); h = { bars: c.bars, label: 'Fichier ' + path.basename(m.csvPath) + ' (' + c.timeframe + ')', timeframe: c.timeframe }; }
     else if (src === 'broker') {
       const term = await bridgeTerminal(), timeframe = m.timeframe || 'D1', symbol = m.symbol || pair.replace('/', '');
-      const r = await bridge('POST', '/bars', { terminalId: term.id, symbol: symbol, timeframe: timeframe, from: '2012-01-01', to: iso(today()), testFrom: '2013-01-01', intrabar: m.intrabar !== false });
+      // Tout l'historique du courtier quand on ne demande pas les bougies intrabar (sinon le volume de sous-bougies devient ingerable).
+      const hFrom = m.historyFrom || (m.intrabar === false ? '1999-01-01' : '2012-01-01');
+      const r = await bridge('POST', '/bars', { terminalId: term.id, symbol: symbol, timeframe: timeframe, from: hFrom, to: iso(today()), testFrom: hFrom, intrabar: m.intrabar !== false });
       if (!r.ok) fail(r.message || 'Données du courtier indisponibles.');
       h = { bars: r.bars.map((x) => toBar(x, timeframe !== 'D1')), timeframe: timeframe, symbol: r.symbol, broker: { spec: r.spec, account: r.account, conv: r.conv, sub: subBars(r.sub) },
         label: 'Courtier MT5 ' + r.account.server + ' · ' + r.symbol + ' ' + timeframe + ' · montants en ' + r.account.currency };
@@ -84,7 +86,17 @@ module.exports = function fxTools(ctx) {
     const m = { pair: e.pair || c.pair, source: c.source || (/simul/i.test(e.data || '') ? 'synthetic' : /MT5/.test(e.data || '') ? 'broker' : 'online'), capital: Number(c.capital || e.capital) || 10000,
       leverage: Number(c.leverage || e.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, estimateWicks: c.estimateWicks !== false, commissionPerLot: Number(c.commission || c.commissionPerLot) || 0 };
     if (c.spreadPips != null && c.spreadPips !== '') m.spreadPips = Number(c.spreadPips);
-    if (m.source === 'broker') Object.assign(m, { symbol: b.symbol || c.symbol, timeframe: b.tf || c.timeframe, sizing: b.sizing || c.sizing, fixedLots: Number(b.lots || c.fixedLots) || undefined, riskPct: Number(b.risk || c.riskPct) || undefined, maxLots: Number(b.maxLots || c.maxLots) || undefined, maxSpreadPips: b.maxSpread != null ? Number(b.maxSpread) : c.maxSpreadPips });
+    // La taille de position vaut pour TOUTES les sources : avant, un lot fixe etait perdu hors courtier
+    // et la simulation rechargee repassait en taille proportionnelle, d'ou des chiffres faux dans build_fx et vary_batch.
+    const sizing = b.sizing || c.sizing, lots = Number(b.lots || c.fixedLots) || 0, risk = Number(b.risk || c.riskPct) || 0, maxLots = Number(b.maxLots || c.maxLots) || 0;
+    if (sizing) m.sizing = sizing;
+    if (lots) m.fixedLots = lots;
+    if (risk) m.riskPct = risk;
+    if (maxLots) m.maxLots = maxLots;
+    if (m.source === 'broker') {
+      Object.assign(m, { symbol: b.symbol || c.symbol, timeframe: b.tf || c.timeframe, maxSpreadPips: b.maxSpread != null ? Number(b.maxSpread) : c.maxSpreadPips });
+      if (b.intrabar === false || c.intrabar === false) m.intrabar = false; // sinon on redemanderait les sous-bougies
+    }
     if (m.source === 'csv') m.csvPath = c.csvPath;
     if (w.on) m.withdraw = w.mode === 'periodic' ? { mode: 'periodic', every: w.every, days: Number(w.days), type: w.type, value: Number(w.value) } : { pct: Number(w.pct), share: Number(w.share), when: w.when };
     return m;
@@ -102,6 +114,7 @@ module.exports = function fxTools(ctx) {
       strategy: Object.assign({}, strat), source: 'mcp',
       config: { pair: h.pair, leverage: se.leverage, capital: se.capital, exposurePct: m.exposurePct || 100, spreadPips: se.spreadPips, period: 'custom', dateFrom: dayOf(bars[st]), dateTo: dayOf(bars[bars.length - 1]),
         source: h.source, estimateWicks: m.estimateWicks !== false, commission: m.commissionPerLot || 0, csvPath: m.csvPath,
+        sizing: m.sizing || 'backtest', fixedLots: m.fixedLots, riskPct: m.riskPct, maxLots: m.maxLots, maxSpreadPips: m.maxSpreadPips, intrabar: m.intrabar !== false,
         withdraw: { on: !!(w.pct > 0 || w.mode === 'periodic'), mode: w.mode || 'threshold', pct: w.pct, share: w.share, when: w.when, every: w.every, days: w.days, type: w.type, value: w.value },
         broker: h.broker ? { symbol: h.symbol, tf: h.timeframe, sizing: m.sizing || 'backtest', lots: m.fixedLots, risk: m.riskPct, maxLots: m.maxLots, maxSpread: m.maxSpreadPips, intrabar: m.intrabar !== false } : undefined },
     };
