@@ -90,6 +90,18 @@
     return Object.assign({}, r, { curve: curve, b: { ret: target, dd: dd }, w: Object.assign({}, r.w, { ret: target, dd: dd, final: r.capital * (1 + target / 100) - (r.w.wd || 0) }) });
   }
 
+  /** Écart dans le temps entre deux simulations (dates de début rangées) : moyenne, écart type, extrêmes (jours), part
+   *  des simulations qui chevauchent la suivante. L : [{from, to}]. */
+  function spacingOf(L) {
+    const S = L.filter((x) => x && x.from && x.to).slice().sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+    if (S.length < 3) return null;
+    const d = [];
+    let over = 0;
+    for (let i = 1; i < S.length; i++) { d.push(durationDays(S[i - 1].from, S[i].from)); if (S[i].from <= S[i - 1].to) over++; }
+    const m = mean(d), sd = Math.sqrt(d.reduce((a, v) => a + (v - m) * (v - m), 0) / Math.max(1, d.length - 1));
+    return { meanDays: m, sdDays: sd, minDays: Math.min(...d), maxDays: Math.max(...d), overlapPct: (over / d.length) * 100, from: S[0].from, to: S[S.length - 1].to };
+  }
+
   // ---------- FX ----------
   function fxPrinciple(strat, pair) {
     const [a, b] = String(pair || '').toUpperCase().split('/'), na = CUR_NAME[a] || a, nb = CUR_NAME[b] || b;
@@ -185,6 +197,7 @@
       income: { name: mech.name, w: w, desc: wdDesc(w), perMonthPct: (agg.perMonth / capital) * 100, fixedPct: fixedPct, yearly: agg.yearly, kept: agg.kept, other: other.name },
       path: path,
       solidity: { score: solidity, parts: parts, synthetic: synthetic, eras: eraKeys.length, eraWin: eraWin, unit: eraUnit },
+      spacing: spacingOf(R),
       conditions: { leverage: first.leverage || cfg.leverage || null, spread: cfg.spreadPips != null ? cfg.spreadPips : null, commission: cfg.commission || 0, source: first.data || '' },
     };
   }
@@ -348,9 +361,48 @@
     return { found: found, pick: pick.slice(0, max || 6) };
   }
 
+  /** Reprise du gain (deep évaluation) : rets = résultats (%) des évaluations dans l'ordre des dates.
+   * runs = longueurs des séries d'évaluations perdantes terminées par une gagnante (en pas), ongoing = série perdante en cours à la fin. */
+  function deepRecovery(rets) {
+    const runs = [];
+    let cur = 0, a = 0, b = 0;
+    rets.forEach((r, i) => { if (r > 0) { if (cur) runs.push(cur); cur = 0; } else cur++; if (r <= 0 && i + 1 < rets.length) { a++; if (rets[i + 1] > 0) b++; } });
+    return { runs: runs, ongoing: cur, losses: rets.filter((r) => r <= 0).length, nextWinAfterLoss: a ? (b / a) * 100 : NaN,
+      avg: runs.length ? mean(runs) : NaN, median: runs.length ? median(runs) : NaN, max: runs.length ? Math.max(...runs) : NaN };
+  }
+
+  /** Plan d'une deep évaluation : départs tous les `step` jours de `from`, chacune de `months` mois, jamais au-delà de `to`.
+   * addMonths(date, n) fourni par l'appelant (F.data.addMonths). few : explication et correctifs quand il y a moins de 6 évaluations. */
+  function deepStarts(from, to, step, months, addMonths) {
+    const out = [], DAY = 864e5, iso = (d) => d.toISOString().slice(0, 10);
+    for (let t = Date.parse(from + 'T00:00:00Z'); out.length <= 2000; t += step * DAY) {
+      const st = new Date(t), en = new Date(addMonths(st, months).getTime() - DAY);
+      if (iso(en) > to) break;
+      out.push({ from: iso(st), to: iso(en) });
+    }
+    return out;
+  }
+  function deepFew(plan, today) {
+    const n = plan.starts.length;
+    if (n >= 6) return null;
+    const DAY = 864e5, span = (Date.parse(plan.to) - Date.parse(plan.from)) / DAY, room = span - plan.months * 30.4375;
+    const step = room > 14 ? Math.max(7, Math.floor(room / 11)) : 0;
+    return { evaluations: n, periodDays: Math.max(0, Math.round(span)), marginDays: Math.max(0, Math.round(room)),
+      shorterStepDays: step && step < plan.step ? step : null, evaluationsWithShorterStep: step && step < plan.step ? Math.floor(room / step) + 1 : null,
+      extendTo: Date.parse(today) - Date.parse(plan.to) > 60 * DAY ? today : null };
+  }
+  /** Résumé d'une deep évaluation enregistrée, gardé sur le FX (fx.deepRef). */
+  function deepRef(d) {
+    const r = d.rows.map((x) => x.ret), rc = deepRecovery(r);
+    return { id: d.id, name: d.name, at: new Date().toISOString(), from: d.plan.from, to: d.plan.to, step: d.plan.step, months: d.plan.months, n: r.length,
+      winPct: Math.round((r.filter((v) => v > 0).length / Math.max(1, r.length)) * 100), medianPct: median(r), p10Pct: pctile(r, 0.1),
+      recoAvg: rc.avg, recoMax: rc.max, nextWinPct: rc.nextWinAfterLoss };
+  }
+
   F.fxcore = {
+    deepRecovery, deepStarts, deepFew, deepRef,
     pctile, mean, median, durationDays, CUR_NAME, RISK_TXT, MINER_LEV,
-    wdApply, wdKey, wdDesc, withdrawLabel, wdRow, wdDerive, wdAgg, fxRowFromRecord,
+    wdApply, wdKey, wdDesc, withdrawLabel, wdRow, wdDerive, wdAgg, fxRowFromRecord, spacingOf,
     fxPrinciple, fxRiskNote, fxSimsFromRows, fxFromRows, simsOf, fxPoint, fxConfidence, fxProjection,
     minerMechs, minerScore, minePair, minerPick,
   };

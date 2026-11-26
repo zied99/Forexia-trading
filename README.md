@@ -268,6 +268,19 @@ choisit un scénario (du pire au meilleur cas testé) : le gain au bout d'un an 
 
 Un FX construit sur des données simulées est signalé (« à refaire avec les cours réels MT5 avant de le présenter »).
 
+**🔬 Deep éval FX** (en haut de la page, à côté de « 💼 FX ») : on choisit un FX actif (les FX archivés n'y sont pas) ; il est rejoué sur toute sa
+période (de la première à la dernière date de ses simulations), une évaluation tous les « écart type » jours (écart
+entre ses simulations), chacune de la durée recommandée — jamais plus courte. Tableau de bord : part gagnante (comparée
+à celle annoncée par le FX), résultat médian (comparé au « le plus souvent » du FX), moyen, « si ça se passe mal »,
+pire / meilleur, baisse en cours de route, capital moyen à la fin, barres de chaque évaluation et tableau par année de
+départ. Les évaluations sont gardées dans un batch « 🔬 Deep éval · … ». Côté agent : `fx_deep_eval`.
+La carte **🔁 Reprise du gain** dit, après une évaluation perdante, au bout de combien de pas (1 pas = l'écart choisi entre deux
+évaluations) une évaluation redevient gagnante : en moyenne, le plus souvent, au plus, et la chance que l'évaluation juste après une
+perte gagne. **💾 Enregistrer** garde la deep évaluation (liste « 📚 Deep évaluations enregistrées », synchronisée dans le compte) ;
+**📌 Envoyer la référence au FX** affiche son résumé sur la carte du FX, avec un lien pour la rouvrir. Côté agent :
+`fx_deep_eval` (plan seul avec `dryRun`, enregistrement avec `save`, référence sur le FX avec `attachToFx`) et
+`deep_eval_list`, `deep_eval_get`, `deep_eval_attach`, `deep_eval_delete` pour celles déjà enregistrées.
+
 **Fenêtre des FX : filtres et archives** : en haut de la fenêtre « 💼 FX », filtres par nom, stratégie, paire, risque
 maximum, confiance minimum et type de retrait, et tri (plus récents, confiance, ce qui est le plus souvent récupéré,
 chances de gain, risque). « 🗄 Archiver » met un FX de côté sans le supprimer : onglet « 🗄 Archivés », d'où
@@ -604,3 +617,14 @@ la page par la base de la passerelle (`forexia_sync`). Ces calculs sont partagé
   test sur d'autres paires.
 - 3 nouveaux modèles : SuperTrend + ADX, cassure de Donchian, Ichimoku Tenkan / Kijun.
 - Retraits réguliers : chaque mois ou tous les X jours, en %, en somme fixe ou sur l'excédent.
+
+### Fenêtres déplaçables et réductibles
+Toutes les fenêtres (popups) se déplacent en glissant leur barre de titre (double-clic : recentrer). Le bouton **—** les réduit en
+une petite barre en bas de l'écran : la page derrière (simulations, résultats) redevient visible et utilisable ; un clic sur la barre
+(ou **▢**) rouvre la fenêtre à sa place. Un calcul lancé dans une fenêtre réduite continue.
+
+### Vitesse des lots et deep évaluations
+À la fin d'un lot ou d'une deep évaluation, la ligne **⏱** donne le temps total et sa répartition : données (téléchargement BCE ou
+passerelle MT5), calcul, affichage et enregistrement. Les données sont réutilisées autant que possible : l'historique BCE d'une paire
+est téléchargé une seule fois ; les bougies MT5 déjà reçues qui couvrent une période sont découpées sans nouvel envoi, et une deep
+évaluation demande d'un coup jusqu'à 3 ans de bougies pour les évaluations suivantes (même détail M1 / M5 / M15 qu'une demande seule).

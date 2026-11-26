@@ -19,7 +19,7 @@
   // ---------- Toutes les données dans la base : passerelle (base SQLite sur votre PC) et compte en ligne ----------
   // Chaque donnée gardée dans le navigateur est aussi enregistrée dans la base dès qu'elle change, et récupérée
   // à la connexion (la version la plus récente l'emporte ; à la première connexion d'un appareil, les listes sont réunies).
-  const SYNC_KEYS = ['forexia.syncTomb', 'forexia.stratVersions', 'forexia.agentGuide', 'forexia.fx', 'forexia.batches', 'forexia.eras', 'forexia.events', 'forexia.wdPresets', 'forexia.wdResults', 'forexia.drawings', 'forexia.lastRun'];
+  const SYNC_KEYS = ['forexia.deepEvals', 'forexia.syncTomb', 'forexia.stratVersions', 'forexia.agentGuide', 'forexia.fx', 'forexia.batches', 'forexia.eras', 'forexia.events', 'forexia.wdPresets', 'forexia.wdResults', 'forexia.drawings', 'forexia.lastRun'];
   const SYNC_META = 'forexia.syncMeta';
   const syncMeta = () => { try { return JSON.parse(localStorage.getItem(SYNC_META)) || {}; } catch (e) { return {}; } };
   let syncMuted = false, syncTimer = null, kvOldBridge = false;
@@ -1012,7 +1012,7 @@
     if (batchRunning) { batchStop = true; $('batchRun').textContent = 'Arrêt…'; return; }
     const n = Math.max(1, Math.min(100, Math.round(Number($('batchCount').value) || 10)));
     $('batchCount').value = n;
-    batchRunning = true; batchStop = false;
+    batchRunning = true; batchStop = false; resetRunTimes();
     $('batchRun').textContent = 'Arrêter';
     const res = [];
     let lot = null, fails = 0, attempts = 0;
@@ -1043,7 +1043,7 @@
       $('batchStatus').innerHTML = '<b>' + res.length + ' test' + (res.length > 1 ? 's' : '') + ' enregistré' + (res.length > 1 ? 's' : '') + '</b> dans « Évaluation » : ' +
         pos + ' gagnant' + (pos > 1 ? 's' : '') + ' sur ' + res.length + ', résultat moyen <span class="' + cls(avg) + '">' + signed(avg, num1) + ' %</span> (de ' + signed(Math.min(...res), num1) + ' à ' + signed(Math.max(...res), num1) + ' %). ' +
         '<br>Nouveau batch : <b id="lotName">« ' + esc(lot.name) + ' »</b> · <button type="button" class="link" id="batchOpenLot">Voir le batch</button> · ' +
-        '<button type="button" class="link" id="batchOpenEval">Recommandations</button> · <button type="button" class="link" id="batchRenLot">Renommer</button>';
+        '<button type="button" class="link" id="batchOpenEval">Recommandations</button> · <button type="button" class="link" id="batchRenLot">Renommer</button><br>' + runTimesHtml();
       $('batchOpenLot').addEventListener('click', () => openEvaluation('charts'));
       $('batchOpenEval').addEventListener('click', () => openEvaluation('reco'));
       $('batchRenLot').addEventListener('click', () => {
@@ -1155,6 +1155,7 @@
   });
   const TF_MINUTES = { M15: 15, M30: 30, H1: 60, H4: 240, D1: 1440 };
   const brokerCache = new Map();
+  let brokerPlan = null; // périodes à venir d'une série (deep évaluation) : [{from, to}] en AAAA-MM-JJ
   function toBar(r, intraday) {
     const iso = new Date(r[0] * 1000).toISOString();
     return { t: r[0], date: intraday ? iso.slice(0, 10) + ' ' + iso.slice(11, 16) : iso.slice(0, 10), open: r[1], high: r[2], low: r[3], close: r[4], spread: r[5] };
@@ -1166,6 +1167,28 @@
     const out = new Array(sub.t.length);
     for (let i = 0; i < sub.t.length; i++) out[i] = { t: sub.t[i], open: sub.open[i], high: sub.high[i], low: sub.low[i], close: sub.close[i], spread: sub.spread[i] };
     return out;
+  }
+  /** Bougies fines que la passerelle choisirait pour une période (même règle que forexia_bridge.py : M1, sinon M5 / M15 si trop long). */
+  function brokerSubTf(body) {
+    if (!body.intrabar) return null;
+    const MIN = { M1: 1, M5: 5, M15: 15, M30: 30, H1: 60, H4: 240, D1: 1440 }, mins = (Date.parse(body.to) - Date.parse(body.testFrom)) / 60000;
+    for (const c of ['M1', 'M5', 'M15']) { if (MIN[c] >= (MIN[body.timeframe] || 1440)) return null; if ((mins / MIN[c]) * 5 / 7 <= 1600000) return c; }
+    return null;
+  }
+  /** Données déjà reçues de la passerelle qui couvrent la période demandée (mêmes symbole, unité de temps et détail) : découpées sans nouvel envoi. */
+  function brokerCover(body) {
+    const want = brokerSubTf(body), f = Date.parse(body.from) / 1000, t = Date.parse(body.to) / 1000, tf = Date.parse(body.testFrom) / 1000;
+    for (const r of brokerCache.values()) {
+      const q = r.req;
+      if (!q || q.terminalId !== body.terminalId || q.symbol !== body.symbol || q.timeframe !== body.timeframe || q.intrabar !== body.intrabar) continue;
+      if (q.from > body.from || q.to < body.to || (body.intrabar && q.testFrom > body.testFrom) || (r.subTimeframe || null) !== want) continue;
+      const out = Object.assign({}, r, { bars: r.bars.filter((b) => b[0] >= f && b[0] <= t), req: null });
+      if (out.bars.length < 30) continue;
+      if (r.sub) { const k = []; r.sub.t.forEach((x, i) => { if (x >= tf && x <= t) k.push(i); }); out.sub = {}; Object.keys(r.sub).forEach((c) => { out.sub[c] = k.map((i) => r.sub[c][i]); }); }
+      if (r.conv) out.conv = Object.assign({}, r.conv, { rates: r.conv.rates.filter((x) => x[0] >= f && x[0] <= t) });
+      return out;
+    }
+    return null;
   }
   async function loadBrokerBars(range, opt) {
     if (!bridgeToken) throw new Error('Connectez la passerelle MT5 (section Données) pour utiliser les données de votre courtier.');
@@ -1180,13 +1203,37 @@
     const body = { terminalId: (bridgeTerms[0] || {}).id, symbol: symbol, timeframe: tf, from: F.data.iso(from), to: F.data.iso(to),
       testFrom: F.data.iso(range.start), intrabar: $('brokerIntrabar').checked };
     const key = JSON.stringify(body);
+    if (!brokerCache.has(key)) { const cov = brokerCover(body); if (cov) brokerCache.set(key, cov); }
     if (!brokerCache.has(key)) {
-      let r;
-      try { r = await bridgeCall('POST', '/bars', body); } catch (e) {
-        throw new Error(e.code === 401 ? 'Code d\'appairage refusé : reconnectez la passerelle (section Données).' : 'Passerelle MT5 injoignable : la fenêtre de la passerelle est-elle ouverte ?');
+      // série en cours (deep évaluation) : une seule demande couvre aussi les simulations suivantes (3 ans au plus, même détail)
+      let rq = body;
+      if (brokerPlan && brokerPlan.length) {
+        for (const p of brokerPlan) {
+          if (p.from < body.testFrom || p.to < body.to) continue;
+          const e = new Date(p.to + 'T00:00:00Z'); e.setUTCDate(e.getUTCDate() + 1);
+          const cand = Object.assign({}, rq, { to: F.data.iso(e) });
+          if (Date.parse(cand.to) - Date.parse(body.testFrom) > 3 * 366 * 864e5 || brokerSubTf(cand) !== brokerSubTf(body)) break;
+          rq = cand;
+        }
+        if (rq !== body && rq.to > F.data.iso(new Date())) rq = body;
       }
-      if (!r.ok) throw new Error(r.message || 'Données du courtier indisponibles.');
-      brokerCache.set(key, r);
+      const ask = async (q) => {
+        let r;
+        try { r = await bridgeCall('POST', '/bars', q); } catch (e) {
+          throw new Error(e.code === 401 ? 'Code d\'appairage refusé : reconnectez la passerelle (section Données).' : 'Passerelle MT5 injoignable : la fenêtre de la passerelle est-elle ouverte ?');
+        }
+        if (!r.ok) throw new Error(r.message || 'Données du courtier indisponibles.');
+        r.req = q; brokerCache.set(JSON.stringify(q), r);
+        return r;
+      };
+      let cov = null;
+      if (rq !== body) {
+        // demande groupée : si elle ne donne pas exactement ce qu'une demande seule donnerait (ex. pas de M1 si loin chez le courtier), on l'oublie
+        try { const g = await ask(rq); cov = brokerCover(body); if (!cov) { g.req = null; brokerCache.delete(JSON.stringify(rq)); brokerPlan = null; } } catch (e) { brokerPlan = null; }
+      }
+      if (cov) brokerCache.set(key, cov); else await ask(body);
+      // garde au plus 6 envois en mémoire (les détails M1 peuvent être lourds)
+      while (brokerCache.size > 6) brokerCache.delete(brokerCache.keys().next().value);
     }
     const r = brokerCache.get(key), intraday = tf !== 'D1';
     return {
@@ -1223,6 +1270,15 @@
       if (F.data.iso(range.end) < F.data.ECB_FIRST_DATE) throw new Error('Les cours BCE commencent le 04/01/1999 : choisissez une période plus récente.');
       const key = pair + '|' + F.data.iso(range.fetchStart) + '|' + F.data.iso(range.end);
       try {
+        // tout l'historique BCE de la paire est téléchargé une seule fois, puis découpé pour chaque simulation (au lieu d'un téléchargement par simulation)
+        const allKey = pair + '|tout|' + F.data.iso(today);
+        if (!onlineCache.has(key) && !onlineCache.has(allKey)) {
+          try { onlineCache.set(allKey, await F.data.fetchFrankfurter(pair, new Date(F.data.ECB_FIRST_DATE + 'T00:00:00Z'), today)); } catch (e) { /* repli : période seule */ }
+        }
+        if (!onlineCache.has(key) && onlineCache.has(allKey)) {
+          const a = F.data.iso(range.fetchStart), z = F.data.iso(range.end), part = onlineCache.get(allKey).filter((b) => b.date >= a && b.date <= z);
+          if (part.length >= 30) { part[0] = Object.assign({}, part[0], { open: part[0].close, high: part[0].close, low: part[0].close }); onlineCache.set(key, part); }
+        }
         if (!onlineCache.has(key)) onlineCache.set(key, await F.data.fetchFrankfurter(pair, range.fetchStart, range.end));
         const est = $('estimateWicks').checked;
         return {
@@ -1273,6 +1329,15 @@
     if (batchRunning) $('batchRun').textContent = 'Arrêt…';
   });
   /** Lance le backtest du formulaire. Renvoie true si la simulation a abouti. */
+  /** Temps passé par étape (téléchargement des données, calcul, affichage + enregistrement), cumulé pendant un lot / une deep évaluation. */
+  let runTimes = { data: 0, calc: 0, show: 0, n: 0 };
+  const resetRunTimes = () => { runTimes = { data: 0, calc: 0, show: 0, n: 0 }; };
+  function runTimesHtml() {
+    const T = runTimes, tot = T.data + T.calc + T.show;
+    if (!T.n || !tot) return '';
+    const s = (ms) => (ms < 10000 ? num1.format(ms / 1000) : Math.round(ms / 1000)) + ' s', pc = (ms) => Math.round((ms / tot) * 100) + ' %';
+    return '<span class="run-times" title="Temps cumulé sur ' + T.n + ' simulation' + (T.n > 1 ? 's' : '') + '">⏱ ' + s(tot) + ' pour ' + T.n + ' simulation' + (T.n > 1 ? 's' : '') + ' (' + s(tot / T.n) + ' chacune) : données ' + pc(T.data) + ', calcul ' + pc(T.calc) + ', affichage et enregistrement ' + pc(T.show) + '</span>';
+  }
   async function runFromForm(opts) {
     // « ne pas enregistrer » est décidé au lancement, pour ce calcul-là (une autre simulation en parallèle ne le change pas)
     const noRecord = !!((opts && opts.noRecord) || evalNoRecord);
@@ -1291,6 +1356,8 @@
     const pair = $('pair').value, periodKey = periodValue(), leverage = Number($('leverage').value);
     const btn = $('runBtn');
     btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>' + (runLabel ? esc(runLabel) + ' · calcul en cours…' : 'Calcul en cours…');
+    const tm0 = performance.now();
+    let tm1 = 0, tm2 = 0;
     try {
       const loaded = await loadBars(pair, periodKey);
       const endIso = F.data.iso(loaded.range.end);
@@ -1334,7 +1401,9 @@
           maxLots: Number($('brokerMaxLots').value) || 1, maxSpreadPips: Number($('brokerMaxSpread').value) || 0,
         });
       }
+      tm1 = performance.now();
       const result = loaded.broker ? F.broker.runBrokerBacktest(bars, strat, settings, loaded.broker) : F.backtest.runBacktest(bars, strat, settings);
+      tm2 = performance.now();
       const warnings = [];
       if (loaded.warning) warnings.push(loaded.warning);
       if (loaded.info) warnings.push({ info: true, html: loaded.info });
@@ -1377,6 +1446,7 @@
       const lastRunRec = { at: new Date().toISOString(), strategy: strat, config: config };
       try { localStorage.setItem('forexia.lastRun', JSON.stringify(lastRunRec)); } catch (e) { /* ignoré */ }
       refreshPresetSelect($('preset').value);
+      runTimes.data += tm1 - tm0; runTimes.calc += tm2 - tm1; runTimes.show += performance.now() - tm2; runTimes.n++;
       return true;
     } catch (err) {
       $('formError').textContent = err.message;
@@ -3713,6 +3783,23 @@
   // capital choisi pour la carte : au moins le capital du plan (montant minimum testé)
   const fxInvest = (fx) => Math.max(fx.capital, Number(fx.invest) || fx.capital);
   const fxStep = (c) => (c >= 20000 ? 1000 : c >= 2000 ? 100 : 10);
+  /** Écart dans le temps entre les simulations du FX (calculé à la création, sinon à partir de ses simulations). */
+  function fxSpacingHtml(fx) {
+    const g = fx.spacing || F.fxcore.spacingOf(fx.sims || []);
+    if (!g) return '';
+    const t = (days) => (days < 60 ? Math.round(days) + ' j' : num1.format(days / 30.4375) + ' mois');
+    return '<p class="fx-spacing" title="Dates de début des simulations du FX rangées dans l\'ordre du temps, écart entre chacune et la suivante. Écart type faible : simulations régulièrement réparties ; élevé : regroupées par endroits avec des trous. Des simulations qui se chevauchent regardent en partie les mêmes mois.">' +
+      '⏱ Écart entre deux simulations : <b>' + t(g.meanDays) + '</b> en moyenne, écart type <b>' + t(g.sdDays) + '</b> (de ' + t(g.minDays) + ' à ' + t(g.maxDays) + ') · ' + Math.round(g.overlapPct) + ' % chevauchent la suivante</p>';
+  }
+  function fxDeepRefHtml(fx) {
+    const d = fx.deepRef;
+    if (!d) return '';
+    const st = d.step < 60 ? d.step + ' jours' : num1.format(d.step / 30.4375) + ' mois', nn = (v) => (Number.isFinite(v) ? num1.format(v) : '—');
+    return '<section class="fx-sec fx-deep"><h5>🔬 Deep évaluation de référence</h5><p><b>' + esc(d.name) + '</b><small> · ' + frDate(d.from) + ' → ' + frDate(d.to) + ', une évaluation de ' + d.months + ' mois tous les ' + st + '</small></p>' +
+      '<p>' + d.n + ' évaluations : <b>' + d.winPct + ' % gagnantes</b>, médiane <b class="' + cls(d.medianPct) + '">' + signed(d.medianPct, num1) + ' %</b>' + (Number.isFinite(d.p10Pct) ? ', 1 sur 10 fait pire que ' + signed(d.p10Pct, num1) + ' %' : '') + '.' +
+      (Number.isFinite(d.recoAvg) ? ' Après une perte, le gain reprend en ' + nn(d.recoAvg) + ' pas en moyenne (au plus ' + d.recoMax + ').' : '') + '</p>' +
+      '<p class="fx-deep-acts"><button type="button" class="link" data-fx-deep="' + esc(d.id) + '">Ouvrir la deep évaluation</button> · <button type="button" class="link" data-fx-deep-off="' + esc(fx.id) + '">Retirer la référence</button></p></section>';
+  }
   function fxCardHtml(fx) {
     if (fx.v !== 2) return fxCardHtmlV1(fx);
     FX_BASE = fxInvest(fx); // tous les montants de la carte sont pour le capital choisi (au moins le capital du plan)
@@ -3733,7 +3820,7 @@
         (noWd ? kf('Capital au bout d\'un an', fxY1Html(pt0), '', 'y1') + kf('Revenu régulier', 'Aucun', 'pas de retrait partiel : tout reste sur le compte jusqu\'à la fin') :
         kf('Capital au bout d\'un an, avec retrait', fxY1Html(pt0), fxY1Sub(pt0), 'y1') +
         kf('Revenu régulier', fxSims(fx) ? '≈ ' + fxMoney(pt0.inc) + ' / mois' : incomeTxt, esc(fxMethodLabel(inc.w)), 'inc')) + '</div>' +
-      '<section class="fx-sec"><h5>Chances de gain</h5><div class="fx-ten-row">' + fxTenSvg(fx.winRate) + '<span><b>' + Math.round(fx.winRate / 10) + ' fois sur 10</b> le plan finit gagnant<small>' + Math.round((fx.winRate * fx.n) / 100) + ' essais gagnants sur ' + fx.n + ' faits sur des périodes passées</small></span></div></section>' +
+      '<section class="fx-sec"><h5>Chances de gain</h5><div class="fx-ten-row">' + fxTenSvg(fx.winRate) + '<span><b>' + Math.round(fx.winRate / 10) + ' fois sur 10</b> le plan finit gagnant<small>' + Math.round((fx.winRate * fx.n) / 100) + ' essais gagnants sur ' + fx.n + ' faits sur des périodes passées</small></span></div>' + fxSpacingHtml(fx) + '</section>' +
       '<section class="fx-sec"><h5>Ce que vous récupérez au bout de la durée recommandée (' + fx.duration.reco + ' mois)</h5><p class="hint">Pour ' + money0.format(FX_BASE) + ' investis, compte + revenus déjà touchés.</p>' + fxScenarioSvg(sc, fx) + '</section>' +
       '<section class="fx-sec"><h5>Évolution typique</h5>' + fxPathSvg(fx.path) + '</section>' +
       '<section class="fx-sec fx-two"><div><h5>Risque</h5>' + fxRiskScale(fx.riskNote) + '<small>' + RISK_TXT[fx.riskNote] + ' · pire moment en cours de route : en général <b>−' + num1.format(fx.drawdown.med) + ' %</b>, au pire −' + num1.format(fx.drawdown.max) + ' %</small></div>' +
@@ -3742,7 +3829,7 @@
       '<section class="fx-sec"><h5>Revenu régulier</h5><p class="fx-inc">' + (noWd ? '<b>' + esc(NO_WD.charAt(0).toUpperCase() + NO_WD.slice(1)) + '</b> — le capital et les gains restent sur le compte ; vous récupérez le tout à la fin (ou quand vous sortez).' :
         '<b>' + (inc.w.mode === 'periodic' && inc.w.type === 'fixed' ? fxMoney(inc.fixedPct) + ' chaque mois' : esc(inc.desc)) + '</b> — ' + incomeSub + '.') + (inc.other && inc.other !== '—' ? ' <small>Choisi par comparaison : meilleur que « ' + esc(inc.other) + ' ».</small>' : '') + '</p></section>' +
       '<section class="fx-sec"><h5>Conditions</h5><p class="fx-cond">' + [cd.leverage ? 'Levier 1:' + cd.leverage : '', cd.spread != null ? 'spread ' + num1.format(cd.spread) + ' pip' + (cd.spread > 1 ? 's' : '') + ' par trade' : '', cd.commission ? 'commission ' + num1.format(cd.commission) + ' par lot' : 'sans commission', 'données : ' + (cd.source || '—'), 'sortie possible à tout moment (positions fermées au prix du marché)'].filter(Boolean).map(esc).join(' · ') + '</p></section>' +
-      '<p class="fx-disclaimer">Résultats de simulations passées, sans garantie pour l\'avenir. Vous pouvez perdre tout ou partie du capital investi.</p>' +
+      fxDeepRefHtml(fx) + '<p class="fx-disclaimer">Résultats de simulations passées, sans garantie pour l\'avenir. Vous pouvez perdre tout ou partie du capital investi.</p>' +
       '<footer><span class="hint">créé le ' + new Date(fx.createdAt).toLocaleDateString('fr-FR') + '</span><span class="fx-acts">' + (fx.strategy.data ? '<button type="button" class="secondary small" data-fx-load="' + esc(fx.id) + '" title="Charger la stratégie et ouvrir les simulations de ce FX dans l\'évaluation (recalculées si besoin)">📂 Voir les simulations</button>' +
         '<button type="button" class="secondary small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'Expert Advisor MetaTrader 5 de ce FX (stratégie, paire, levier, capital)">⬇ EA (.mq5)</button>' : '') +
       '<button type="button" class="ghost small fx-arch-btn" data-fx-arch="' + esc(fx.id) + '" title="' + (fx.archived ? 'Remettre ce FX avec les autres' : 'Mettre ce FX de côté (archives) sans le supprimer') + '">' + (fx.archived ? '📤 Désarchiver' : '🗄 Archiver') + '</button>' +
@@ -3813,6 +3900,11 @@
       toast(fx.archived ? 'FX « ' + fx.name + ' » archivé : onglet « 🗄 Archivés ».' : 'FX « ' + fx.name + ' » remis avec les FX actifs.', false);
       return openFx();
     }
+    const fd = t.closest('[data-fx-deep]');
+    if (fd) { const d = deepList().find((x) => x.id === fd.dataset.fxDeep); if (!d) return toast('Cette deep évaluation a été supprimée.', true);
+      closeFx(); openDeep(); if (fxList().some((x) => x.id === d.fxId && !x.archived)) deepState.fxId = d.fxId; deepState.res = { fxId: deepState.fxId, rows: d.rows, plan: d.plan, stopped: d.stopped, batchId: d.batchId, at: d.at, savedId: d.id, name: d.name }; deepState.status = 'done'; renderDeep(); return; }
+    const fo = t.closest('[data-fx-deep-off]');
+    if (fo) { const l = fxList(), fx = l.find((x) => x.id === fo.dataset.fxDeepOff); if (fx && confirm('Retirer la deep évaluation de référence de ce FX ? (elle reste enregistrée)')) { delete fx.deepRef; setFxList(l); openFx(); } return; }
     const del = t.closest('[data-fx-del]');
     if (del) { const fx = fxList().find((x) => x.id === del.dataset.fxDel); if (fx && confirm('Supprimer le FX « ' + fx.name + ' » ?')) { setFxList(fxList().filter((x) => x.id !== fx.id)); openFx(); } return; }
     const ld = t.closest('[data-fx-load]');
@@ -4300,6 +4392,214 @@
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('agModal').hidden) closeAgent(); });
   updateAgBtn();
+
+  // ---------- 🔬 Deep évaluation d'un FX : une évaluation toutes les « écart type » jours, chacune de la durée recommandée ----------
+  let deepState = { fxId: '', status: 'idle', res: null };
+  const DEEP_KEY = 'forexia.deepEvals';
+  const deepList = () => { try { const l = JSON.parse(localStorage.getItem(DEEP_KEY)); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
+  const setDeepList = (l) => localStorage.setItem(DEEP_KEY, JSON.stringify(l));
+  const deepRefOf = (d) => F.fxcore.deepRef(d);
+  const deepRecovery = (rows) => F.fxcore.deepRecovery(rows.map((r) => r.ret));
+  const DAY = 864e5;
+  /** Plan de la deep évaluation : début et fin de la période du FX, pas (écart type entre ses simulations), durée. */
+  /** Plan de la deep évaluation : période et pas du FX (ou ceux choisis : deepState.custom = {from, to, step}), durée recommandée. */
+  function deepPlan(fx) {
+    const S = (fx.sims || []).filter((x) => x.from && x.to), c = deepState.custom || {};
+    const g = S.length >= 2 ? fx.spacing || F.fxcore.spacingOf(S) : null, today = F.data.iso(new Date());
+    const auto = { from: S.length ? S.map((x) => x.from).sort()[0] : '', to: S.length ? S.map((x) => x.to).sort().pop() : '', step: g ? Math.max(7, Math.round(g.sdDays)) : 0 };
+    const okD = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+    const from = okD(c.from) ? c.from : auto.from, to0 = okD(c.to) ? c.to : auto.to, to = to0 && to0 < today ? to0 : today;
+    const step = Math.max(1, Math.round(Number(c.step) || auto.step || 0)), months = Math.max(1, (fx.duration && fx.duration.reco) || 12);
+    const base = { from: from, to: to, step: step, months: months, auto: auto, spacing: g, starts: [] };
+    if (!from) return Object.assign(base, { error: 'Indiquez la date de début (ce FX ne garde pas les dates de ses simulations).' });
+    if (!step) return Object.assign(base, { error: 'Indiquez le pas entre deux évaluations (en jours), par exemple l\'écart type entre les simulations.' });
+    if (from >= to) return Object.assign(base, { error: 'La date de fin doit être après la date de début.' });
+    base.starts = F.fxcore.deepStarts(from, to, step, months, F.data.addMonths);
+    return base;
+  }
+  const durDays = (d) => (d < 60 ? Math.round(d) + ' jours' : num1.format(d / 30.4375) + ' mois');
+  /** Peu d'évaluations : dire pourquoi et proposer un pas plus court ou une période plus longue. */
+  function deepFewHtml(pl) {
+    const w = F.fxcore.deepFew(pl, F.data.iso(new Date()));
+    if (!w) return '';
+    const acts = [];
+    if (w.shorterStepDays) acts.push('<button type="button" class="secondary small" data-deep-set="step:' + w.shorterStepDays + '">Une évaluation tous les ' + durDays(w.shorterStepDays) + ' (≈ ' + w.evaluationsWithShorterStep + ' évaluations)</button>');
+    if (w.extendTo) acts.push('<button type="button" class="secondary small" data-deep-set="to:' + w.extendTo + '">Prolonger jusqu\'à aujourd\'hui</button>');
+    return '<p class="val warn">Seulement ' + w.evaluations + ' évaluation' + (w.evaluations > 1 ? 's' : '') + ' : chacune dure ' + pl.months + ' mois (durée recommandée, jamais moins) et la période ne fait que ' + durDays(w.periodDays) +
+      ', soit ' + durDays(w.marginDays) + ' de marge pour décaler les départs, avec un pas de ' + durDays(pl.step) + '.</p>' + (acts.length ? '<div class="row buttons deep-few">' + acts.join('') + '</div>' : '');
+  }
+  function openDeep() {
+    if (!deepState.fxId || !fxList().some((x) => x.id === deepState.fxId && !x.archived)) { const a = fxList().filter((x) => !x.archived && x.v === 2); deepState.fxId = a.length ? a[a.length - 1].id : ''; }
+    renderDeep();
+    $('deepModal').hidden = false; document.body.style.overflow = 'hidden';
+  }
+  function closeDeep() {
+    if (checkRunning === 'deep' && !checkStop) {
+      // fermer par erreur (clic à côté, Échap) ne doit pas arrêter la série : on propose de la réduire
+      if (!confirm('Une deep évaluation est en cours.\n\nOK : l\'arrêter et fermer la fenêtre.\nAnnuler : la laisser continuer (la fenêtre est réduite en bas de l\'écran).')) { if (window.ForexiaWindows) window.ForexiaWindows.minimize('deepModal'); return; }
+      checkStop = true;
+    }
+    $('deepModal').hidden = true; document.body.style.overflow = '';
+  }
+  function renderDeep() {
+    const list = fxList().filter((x) => x.v === 2 && !x.archived), fx = list.find((x) => x.id === deepState.fxId);
+    if (!list.length) { $('deepBody').innerHTML = '<p class="eval-empty">Aucun FX actif. Créez un FX (« 💼 Créer un FX » sur un batch, ou dans l\'Évaluation), ou désarchivez-en un (fenêtre « 💼 FX » › Archivés).</p>'; return; }
+    if (!fx) { deepState.fxId = list[list.length - 1].id; return renderDeep(); }
+    let h = '<div class="deep-pick"><label class="field">FX à évaluer<select id="deepFx">' + list.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === deepState.fxId ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select></label></div>';
+    if (fx) {
+      const pl = deepPlan(fx);
+      h += '<div class="deep-dates"><label class="field">Du<input type="date" id="deepFrom" value="' + esc(pl.from) + '"></label><label class="field">Au<input type="date" id="deepTo" value="' + esc(pl.to) + '"></label>' +
+        '<label class="field">Une évaluation tous les (jours)<input type="number" id="deepStep" min="1" step="1" value="' + esc(pl.step || '') + '" placeholder="ex. 90"></label>' +
+        '<p class="hint">' + (pl.auto.from ? 'Proposé à partir du FX : ' + frDate(pl.auto.from) + ' → ' + frDate(pl.auto.to) + ', une évaluation tous les ' + pl.auto.step + ' jours (écart type entre ses simulations). ' : 'Ce FX ne garde pas les dates de ses simulations : indiquez la période et le pas. ') +
+        'Chaque évaluation dure <b>' + pl.months + ' mois</b> (durée recommandée du FX).' + (deepState.custom ? ' <button type="button" class="link" id="deepAuto">Revenir aux valeurs du FX</button>' : '') + '</p></div>';
+      if (pl.error) h += '<p class="val ko">' + esc(pl.error) + '</p>';
+      else {
+        h += '<div class="deep-plan"><p>Stratégie <b>' + esc(fx.strategy.name) + '</b> · ' + esc(fx.strategy.pair) + ' · levier 1:' + esc(fx.strategy.leverage) + ' · capital ' + money0.format(fx.capital) + ' · retrait : ' + esc((fx.income && fx.income.desc) || 'aucun') + '</p>' +
+          '<p>Période : <b>' + frDate(pl.from) + ' → ' + frDate(pl.to) + '</b> · une évaluation tous les <b>' + durDays(pl.step) + '</b> · chacune dure <b>' + pl.months + ' mois</b> → <b>' + pl.starts.length + ' évaluation' + (pl.starts.length > 1 ? 's' : '') + '</b>.</p>' +
+          (pl.starts.length ? '' : '<p class="val ko">La période est plus courte que la durée recommandée (' + pl.months + ' mois) : aucune évaluation possible.</p>') +
+          deepFewHtml(pl) +
+          '<div class="row buttons deep-acts"><button type="button" class="primary" id="deepRun"' + (deepState.status === 'run' || !pl.starts.length ? ' disabled' : '') + '>▶ Lancer la deep évaluation</button>' +
+          (deepState.status === 'run' ? '<button type="button" class="secondary" id="deepStop">■ Arrêter</button>' : '') + '</div></div>';
+      }
+    }
+    const saved = deepList().slice().reverse();
+    if (saved.length) h += '<details class="deep-saved"' + (deepState.showSaved ? ' open' : '') + '><summary>📚 Deep évaluations enregistrées (' + saved.length + ')</summary><div class="table-wrap"><table class="eval"><thead><tr><th class="l">Nom</th><th class="l">FX</th><th class="l">Période</th><th>Évaluations</th><th>Gagnantes</th><th>Médiane</th><th></th></tr></thead><tbody>' +
+      saved.map((d) => { const r = d.rows.map((x) => x.ret), w = r.filter((v) => v > 0).length; return '<tr><td class="l"><b>' + esc(d.name) + '</b><small class="eval-tag">' + new Date(d.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + '</small></td><td class="l">' + esc(d.fxName || '') + '</td><td class="l">' + frDate(d.plan.from) + ' → ' + frDate(d.plan.to) + '<small class="eval-tag">tous les ' + durDays(d.plan.step) + ' · ' + d.plan.months + ' mois</small></td><td>' + r.length + '</td><td>' + Math.round((w / Math.max(1, r.length)) * 100) + ' %</td><td><span class="' + cls(F.fxcore.median(r)) + '">' + signed(F.fxcore.median(r), num1) + ' %</span></td>' +
+        '<td class="deep-row-acts"><button type="button" class="reload" data-deep-open="' + esc(d.id) + '">Voir</button>' + (fxList().some((x) => x.id === d.fxId && !(x.deepRef && x.deepRef.id === d.id)) ? '<button type="button" class="ghost small" data-deep-link="' + esc(d.id) + '" title="Envoyer la référence de cette deep évaluation au FX">📌</button>' : '') + '<button type="button" class="ghost small" data-deep-del="' + esc(d.id) + '" title="Supprimer" aria-label="Supprimer">🗑</button></td></tr>'; }).join('') +
+      '</tbody></table></div></details>';
+    if (deepState.status === 'run') h += '<div class="modal-loading"><span class="spinner"></span>' + esc(deepState.msg || '') + '</div>';
+    if (deepState.res && deepState.res.fxId === deepState.fxId) h += deepResultHtml(deepState.res, fx);
+    $('deepBody').innerHTML = h;
+    if (deepState.res && deepState.res.fxId === deepState.fxId && deepState.res.rows.length) mountDeepCharts(deepState.res);
+  }
+  async function runDeep() {
+    const fx = fxList().find((x) => x.id === deepState.fxId);
+    if (!fx || checkRunning || batchRunning) return toast('Un calcul est déjà en cours.', false);
+    if (!fx.strategy.data) return toast('Ce FX n\'a pas gardé sa stratégie.', false);
+    const pl = deepPlan(fx);
+    if (pl.error || !pl.starts.length) return;
+    if (pl.starts.length > 150 && !confirm(pl.starts.length + ' évaluations à lancer (une tous les ' + durDays(pl.step) + '). Cela peut prendre du temps. Continuer ?')) return;
+    const w = fx.income && fx.income.w, wOn = w && w.on !== false && w.mode !== 'none';
+    const e0 = { strategy: fx.strategy.data, config: Object.assign({}, currentConfig(), fx.strategy.config || {}, { capital: fx.capital, leverage: Number(fx.strategy.leverage) || currentConfig().leverage,
+      withdraw: wOn ? Object.assign({ on: true }, w) : { on: false } }) };
+    const saved = captureForm(), rows = [];
+    const b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(), auto: true, deep: fx.id, name: '🔬 Deep éval · ' + fx.name, entries: [] };
+    const bl = batchStore.get(); bl.push(b); batchStore.set(bl); updateBatchCount();
+    deepState.status = 'run'; deepState.res = null; checkRunning = 'deep'; checkStop = false; resetRunTimes(); brokerPlan = pl.starts;
+    try {
+      for (let i = 0; i < pl.starts.length && !checkStop; i++) {
+        const p = pl.starts[i];
+        deepState.msg = 'Évaluation ' + (i + 1) + ' / ' + pl.starts.length + ' : ' + frDate(p.from) + ' → ' + frDate(p.to); renderDeepProgress();
+        setRunLabel('Deep éval ' + (i + 1) + ' / ' + pl.starts.length);
+        const before = evalList().length;
+        const st = await rerunEntry(e0, dateOf(p.from), dateOf(p.to), '', false);
+        if (!st) continue;
+        const all = evalList(), e = all.length > before ? all[all.length - 1] : all.slice().reverse().find((x) => x.name === fx.strategy.name && Math.abs(Date.parse(x.from) - Date.parse(p.from)) <= 5 * DAY && Math.abs(Date.parse(x.to) - Date.parse(p.to)) <= 5 * DAY);
+        rows.push({ from: p.from, to: p.to, ret: st.returnPct, dd: st.maxDrawdownPct, trades: st.trades, withdrawn: st.totalWithdrawn || 0, key: e && e.key });
+        if (e) addToLotBatch(b, e);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    } finally {
+      checkRunning = ''; brokerPlan = null; setRunLabel('');
+      restoring = true;
+      try { loadStrategy(saved.strat); applyConfig(saved.config); $('style').value = saved.style; $('preset').value = [...$('preset').options].some((o) => o.value === saved.preset) ? saved.preset : 'mine'; $('presetDesc').textContent = saved.desc; updateWithdrawUI(); syncFormState(); }
+      finally { restoring = false; }
+    }
+    if (!rows.length) { batchStore.set(batchStore.get().filter((x) => x.id !== b.id)); updateBatchCount(); }
+    deepState.status = 'done';
+    deepState.res = { fxId: fx.id, rows: rows, plan: pl, stopped: checkStop, batchId: rows.length ? b.id : null, at: new Date().toISOString(), times: runTimesHtml() };
+    logEvent('fx.deep', 'Deep évaluation du FX « ' + fx.name + ' » : ' + rows.length + ' évaluations', { fx: fx.id });
+    renderDeep();
+  }
+  function renderDeepProgress() { const x = $('deepBody').querySelector('.modal-loading'); if (x) x.innerHTML = '<span class="spinner"></span>' + esc(deepState.msg || ''); else renderDeep(); }
+  function deepResultHtml(res, fx) {
+    const R = res.rows, n = R.length;
+    if (!n) return '<p class="val ko">Aucune évaluation n\'a pu être faite : ' + esc($('formError').textContent || 'données indisponibles') + '.</p>';
+    const ret = R.map((r) => r.ret), sorted = ret.slice().sort((a, b) => a - b), q = (p) => F.fxcore.pctile(ret, p), win = ret.filter((v) => v > 0).length;
+    const pc = (v) => '<span class="' + cls(v) + '">' + signed(v, num1) + ' %</span>';
+    const kpi = (label, value, sub, c) => '<div class="panel kpi"><div class="label">' + label + '</div><div class="value ' + (c || '') + '">' + value + '</div><div class="sub">' + (sub || '&nbsp;') + '</div></div>';
+    const fxWin = fx ? Math.round(fx.winRate) : null, fxMed = fx ? fx.scenarios.med - 100 : null;
+    const ddMed = F.fxcore.median(R.map((r) => r.dd)), ddMax = Math.max(...R.map((r) => r.dd));
+    // par année de départ
+    const byY = {}; R.forEach((r) => { const y = r.from.slice(0, 4); (byY[y] = byY[y] || []).push(r.ret); });
+    let h = '<section class="deep-res"><h3>Résultats' + (res.stopped ? ' (arrêtée avant la fin)' : '') + ' — ' + n + ' évaluation' + (n > 1 ? 's' : '') + ' de ' + res.plan.months + ' mois</h3>' +
+      '<div class="kpis deep-kpis">' +
+      kpi('Gagnantes', Math.round((win / n) * 100) + ' %', win + ' sur ' + n + (fxWin != null ? ' · FX : ' + fxWin + ' %' : ''), win * 2 >= n ? 'pos' : 'neg') +
+      kpi('Résultat médian', pc(q(0.5)), fxMed != null ? 'FX « le plus souvent » : ' + signed(fxMed, num1) + ' %' : '') +
+      kpi('Résultat moyen', pc(mean(ret)), 'de ' + signed(sorted[0], num1) + ' % à ' + signed(sorted[n - 1], num1) + ' %') +
+      kpi('Si ça se passe mal', pc(q(0.1)), '1 évaluation sur 10 fait pire') +
+      kpi('Pire', pc(sorted[0]), 'meilleur : ' + signed(sorted[n - 1], num1) + ' %') +
+      kpi('Baisse en cours de route', '−' + num1.format(ddMed) + ' %', 'en général · au pire −' + num1.format(ddMax) + ' %', 'neg') +
+      kpi('Capital moyen à la fin', money0.format(((fx ? fx.capital : 10000) * (100 + mean(ret))) / 100), 'pour ' + money0.format(fx ? fx.capital : 10000) + ' investis') +
+      '</div>' + deepRecoveryHtml(res) +
+      (res.times ? '<p class="hint">' + res.times + '</p>' : '') + '<div class="deep-save">' + (res.savedId ? '<span class="hint">✅ Deep évaluation enregistrée' + (res.name ? ' : « ' + esc(res.name) + ' »' : '') + '.</span> ' + (fx ? (fx.deepRef && fx.deepRef.id === res.savedId ? '<span class="hint">📌 Référence affichée sur le FX « ' + esc(fx.name) + ' ».</span>' : '<button type="button" class="secondary small" data-deep-link="' + esc(res.savedId) + '" title="Afficher le résumé de cette deep évaluation sur la carte du FX, avec un lien pour la rouvrir">📌 Envoyer la référence au FX</button>') : '') : '<button type="button" class="primary small" id="deepSave">💾 Enregistrer cette deep évaluation</button>') + '</div>' +
+      '<section class="eval-chart"><h4>Résultat de chaque évaluation</h4><p class="hint">Dans l\'ordre des dates de départ (une tous les ' + durDays(res.plan.step) + ').</p><div id="deepBars"></div></section>' +
+      '<section class="eval-chart"><h4>Par année de départ</h4><div class="table-wrap"><table class="eval deep-years"><thead><tr><th class="l">Année</th><th>Évaluations</th><th>Gagnantes</th><th>Médiane</th><th>Pire</th><th>Meilleure</th></tr></thead><tbody>' +
+      Object.keys(byY).sort().map((y) => { const L = byY[y], s = L.slice().sort((a, b) => a - b); return '<tr><td class="l">' + y + '</td><td>' + L.length + '</td><td>' + Math.round((L.filter((v) => v > 0).length / L.length) * 100) + ' %</td><td>' + pc(F.fxcore.median(L)) + '</td><td>' + pc(s[0]) + '</td><td>' + pc(s[s.length - 1]) + '</td></tr>'; }).join('') +
+      '</tbody></table></div></section>' +
+      (res.batchId ? '<p class="hint">Les ' + n + ' évaluations sont dans l\'Évaluation (batch « 🔬 Deep éval · ' + esc(fx ? fx.name : '') + ' »). <button type="button" class="link" id="deepOpenBatch">Les ouvrir</button></p>' : '') + '</section>';
+    return h;
+  }
+  function deepRecoveryHtml(res) {
+    const R = res.rows, rc = deepRecovery(R), step = res.plan.step, n = rc.runs.length;
+    const t = (k) => durDays(k * step);
+    let body;
+    if (!rc.losses) body = '<p><b>Aucune évaluation perdante</b> : le gain n\'a jamais eu à reprendre.</p>';
+    else if (!n) body = '<p>Le gain n\'a pas repris : les ' + rc.ongoing + ' dernière' + (rc.ongoing > 1 ? 's' : '') + ' évaluation' + (rc.ongoing > 1 ? 's sont perdantes' : ' est perdante') + ' (' + t(rc.ongoing) + ').</p>';
+    else {
+      const avg = rc.avg, med = rc.median, mx = rc.max, dist = {};
+      rc.runs.forEach((k) => { dist[k] = (dist[k] || 0) + 1; });
+      body = '<div class="deep-rec-grid">' +
+        '<div><span>En moyenne</span><b>' + num1.format(avg) + ' pas</b><small>≈ ' + t(avg) + '</small></div>' +
+        '<div><span>Le plus souvent</span><b>' + num1.format(med) + ' pas</b><small>≈ ' + t(med) + '</small></div>' +
+        '<div><span>Au plus</span><b>' + mx + ' pas</b><small>≈ ' + t(mx) + '</small></div>' +
+        '<div><span>Juste après une perte</span><b>' + (Number.isFinite(rc.nextWinAfterLoss) ? Math.round(rc.nextWinAfterLoss) + ' %' : '—') + '</b><small>de chances que l\'évaluation suivante gagne</small></div></div>' +
+        '<p class="hint">' + n + ' série' + (n > 1 ? 's' : '') + ' de pertes, puis reprise : ' + Object.keys(dist).sort((a, b) => a - b).map((k) => dist[k] + ' fois après ' + k + ' pas').join(', ') + '.' +
+        (rc.ongoing ? ' Série en cours à la fin de la période : ' + rc.ongoing + ' pas sans gain.' : '') + '</p>';
+    }
+    return '<section class="panel deep-rec"><h4>🔁 Reprise du gain</h4><p class="hint">Après une évaluation perdante, combien de pas (1 pas = ' + durDays(step) + ' entre deux évaluations) avant qu\'une évaluation soit de nouveau gagnante.</p>' + body + '</section>';
+  }
+  function mountDeepCharts(res) {
+    const R = res.rows, el = $('deepBars');
+    if (!el) return;
+    const abs = R.map((r) => Math.abs(r.ret)).sort((a, b) => a - b), cap = Math.max(20, 2 * (abs[Math.floor(abs.length * 0.9)] || 20));
+    F.chart.mountBars(el, { labels: R.map((r) => frDate(r.from)), values: R.map((r) => Math.max(-cap, Math.min(cap, r.ret))), format: (v) => num1.format(v) + ' %', height: 220,
+      topLabels: R.length <= 60, titles: R.map((r) => frDate(r.from) + ' → ' + frDate(r.to) + ' : ' + signed(r.ret, num1) + ' % · baisse max −' + num1.format(r.dd) + ' % · ' + r.trades + ' trades') });
+  }
+  $('deepBtn').addEventListener('click', openDeep);
+  $('deepModal').addEventListener('click', (ev) => {
+    const t = ev.target;
+    if (t.closest('[data-close]')) return closeDeep();
+    if (t.id === 'deepRun') return runDeep();
+    if (t.id === 'deepStop') { checkStop = true; return; }
+    if (t.id === 'deepAuto') { deepState.custom = null; return renderDeep(); }
+    const ds = t.closest('[data-deep-set]');
+    if (ds) { const fx = fxList().find((x) => x.id === deepState.fxId), pl = fx && deepPlan(fx); if (!pl) return; const [k, v] = ds.dataset.deepSet.split(':'); deepState.custom = Object.assign({ from: pl.from, to: pl.to, step: pl.step }, { [k]: k === 'step' ? Number(v) : v }); return renderDeep(); }
+    if (t.id === 'deepSave' && deepState.res) {
+      const r = deepState.res, fx = fxList().find((x) => x.id === r.fxId);
+      const name = (prompt('Nom de cette deep évaluation :', 'Deep éval ' + ((fx && fx.name) || '') + ' · ' + frDate(r.plan.from) + ' → ' + frDate(r.plan.to)) || '').trim().slice(0, 100);
+      if (!name) return;
+      const d = { id: 'd' + Date.now().toString(36), name: name, at: r.at || new Date().toISOString(), fxId: r.fxId, fxName: fx ? fx.name : '', plan: { from: r.plan.from, to: r.plan.to, step: r.plan.step, months: r.plan.months }, rows: r.rows, stopped: !!r.stopped, batchId: r.batchId };
+      setDeepList(deepList().concat(d)); r.savedId = d.id; r.name = name; deepState.showSaved = true;
+      toast('Deep évaluation « ' + name + ' » enregistrée.', false);
+      return renderDeep();
+    }
+    const op = t.closest('[data-deep-open]');
+    if (op) { const d = deepList().find((x) => x.id === op.dataset.deepOpen); if (d) { if (fxList().some((x) => x.id === d.fxId)) deepState.fxId = d.fxId; deepState.res = { fxId: deepState.fxId, rows: d.rows, plan: d.plan, stopped: d.stopped, batchId: d.batchId, at: d.at, savedId: d.id, name: d.name }; if (deepState.res.fxId !== d.fxId) deepState.res.fxId = deepState.fxId; deepState.status = 'done'; renderDeep(); const x = $('deepBody').querySelector('.deep-res'); if (x) x.scrollIntoView({ block: 'start' }); } return; }
+    const lk = t.closest('[data-deep-link]');
+    if (lk) { const d = deepList().find((x) => x.id === lk.dataset.deepLink), l = fxList(), fx = d && l.find((x) => x.id === d.fxId); if (!fx) return toast('Le FX de cette deep évaluation n\'existe plus.', true);
+      if (fx.deepRef && fx.deepRef.id !== d.id && !confirm('Le FX « ' + fx.name + ' » référence déjà « ' + fx.deepRef.name + ' ». La remplacer par « ' + d.name + ' » ?')) return;
+      fx.deepRef = deepRefOf(d); setFxList(l); toast('Référence envoyée au FX « ' + fx.name + ' » : visible sur sa carte (fenêtre « 💼 FX »).', false); return renderDeep(); }
+    const dl = t.closest('[data-deep-del]');
+    if (dl) { const d = deepList().find((x) => x.id === dl.dataset.deepDel); if (d && confirm('Supprimer la deep évaluation « ' + d.name + ' » ?' + (fxList().some((x) => x.deepRef && x.deepRef.id === d.id) ? ' (sa référence sera retirée du FX)' : ''))) { setDeepList(deepList().filter((x) => x.id !== d.id)); { const l = fxList(); if (l.some((x) => x.deepRef && x.deepRef.id === d.id)) { l.forEach((x) => { if (x.deepRef && x.deepRef.id === d.id) delete x.deepRef; }); setFxList(l); } } if (deepState.res && deepState.res.savedId === d.id) deepState.res.savedId = null; deepState.showSaved = true; renderDeep(); } return; }
+    if (t.id === 'deepOpenBatch' && deepState.res && deepState.res.batchId) { const b = batchStore.get().find((x) => x.id === deepState.res.batchId); if (b) { closeDeep(); loadBatch(b); openEvaluation('charts'); } }
+  });
+  $('deepModal').addEventListener('change', (ev) => {
+    const id = ev.target.id;
+    if (id === 'deepFx') { deepState.fxId = ev.target.value; deepState.custom = null; return renderDeep(); }
+    if (['deepFrom', 'deepTo', 'deepStep'].includes(id)) { deepState.custom = { from: $('deepFrom').value, to: $('deepTo').value, step: $('deepStep').value }; renderDeep(); }
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('deepModal').hidden) closeDeep(); });
   updateFxCount();
   async function runWd() {
     const st = wdState;
