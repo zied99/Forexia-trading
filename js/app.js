@@ -78,21 +78,43 @@
       catch (e) { if (/Inconnu/.test(e.message)) { kvOldBridge = true; toast('Mettez à jour la passerelle MT5 (version 1.6) pour enregistrer aussi les FX, batchs, époques… dans la base.', false); } return; }
     }
   }
+  // Compte en ligne (Supabase) : économe en écritures disque. Les caches recalculables n'y vont pas, les envois sont
+  // regroupés (au plus une écriture par minute, et à la fermeture de la page), et rien n'est renvoyé s'il n'a pas changé.
+  const CLOUD_SKIP = ['forexia.wdResults'];
+  const CLOUD_EVERY = 60000;
+  const cloudQueue = new Map(), cloudSent = new Map();
+  let cloudTimer = null, cloudLastWrite = 0;
   async function kvToCloud(items) {
     if (!cloudOn()) return;
+    items = items.filter((it) => !CLOUD_SKIP.includes(it.key) && JSON.stringify(it.data) !== cloudSent.get(it.key));
+    if (!items.length) return;
     const st = await C.getSettings();
     st.kv = st.kv || {};
+    for (const k of CLOUD_SKIP) delete st.kv[k]; // les anciens caches quittent la ligne du compte
     for (const it of items) st.kv[it.key] = { data: it.data, updatedAt: it.updatedAt };
     await C.putSettings(st);
+    for (const it of items) cloudSent.set(it.key, JSON.stringify(it.data));
+    cloudLastWrite = Date.now();
+  }
+  function cloudFlushNow() {
+    clearTimeout(cloudTimer); cloudTimer = null;
+    if (!cloudQueue.size || !cloudOn()) return;
+    const items = [...cloudQueue.values()]; cloudQueue.clear();
+    cloudPush(() => kvToCloud(items));
+  }
+  function cloudSchedule() {
+    if (cloudTimer) return;
+    cloudTimer = setTimeout(cloudFlushNow, Math.max(2000, CLOUD_EVERY - (Date.now() - cloudLastWrite)));
   }
   async function kvFlush() {
     const keys = [...syncDirty]; syncDirty.clear();
     if (!keys.length) return;
     const m = syncMeta(), items = keys.map((k) => ({ key: k, data: kvRead(k), updatedAt: m[k] || new Date().toISOString() }));
     await kvToBridge(items);
-    if (cloudOn()) cloudPush(() => kvToCloud(items));
+    if (cloudOn()) { for (const it of items) if (!CLOUD_SKIP.includes(it.key)) cloudQueue.set(it.key, it); cloudSchedule(); }
   }
-  window.addEventListener('beforeunload', () => { if (syncDirty.size) kvFlush(); });
+  window.addEventListener('beforeunload', () => { if (syncDirty.size) kvFlush(); cloudFlushNow(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (syncDirty.size) kvFlush(); cloudFlushNow(); } });
   // listes d'objets identifiés (FX, batchs, époques, mécaniques…) : réunion des deux côtés
   function kvUnion(local, remote) {
     if (!Array.isArray(local) || !Array.isArray(remote)) return remote;
@@ -134,7 +156,8 @@
   async function kvSyncCloud() {
     if (!cloudOn()) return;
     const st = await C.getSettings(), kv = st.kv || {};
-    await kvSync(Object.keys(kv).map((k) => ({ key: k, data: kv[k].data, updatedAt: kv[k].updatedAt })), kvToCloud);
+    for (const k of Object.keys(kv)) if (!CLOUD_SKIP.includes(k)) cloudSent.set(k, JSON.stringify(kv[k].data));
+    await kvSync(Object.keys(kv).filter((k) => !CLOUD_SKIP.includes(k)).map((k) => ({ key: k, data: kv[k].data, updatedAt: kv[k].updatedAt })), kvToCloud);
   }
 
   /** Écrit une donnée de Forexia (mémoire + navigateur si possible + base) : réussit toujours. */
@@ -933,9 +956,10 @@
     $('batchCount').value = n;
     batchRunning = true; batchStop = false;
     $('batchRun').textContent = 'Arrêter';
-    const res = [], lot = startLotBatch(n);
-    let fails = 0;
-    let attempts = 0;
+    const res = [];
+    let lot = null, fails = 0, attempts = 0;
+    try {
+    lot = startLotBatch(n);
     for (let k = 0; k < n && !batchStop && attempts++ < n * 3; k++) {
       $('batchStatus').textContent = 'Test ' + (k + 1) + ' sur ' + n + '…';
       setRunLabel('Test ' + (k + 1) + ' / ' + n);
@@ -948,10 +972,14 @@
       else { console.warn('Test du lot ignoré :', $('formError').textContent); k--; } // période inutilisable : on en tire une autre
       await new Promise((r) => setTimeout(r, 30)); // laisse la page se redessiner
     }
-    batchRunning = false;
-    setRunLabel('');
-    $('batchRun').textContent = 'Lancer le lot';
-    if (!res.length) dropLotBatch(lot);
+    } catch (err) {
+      console.error(err); $('batchStatus').textContent = 'Lot interrompu par une erreur : ' + err.message;
+    } finally {
+      batchRunning = false;
+      setRunLabel('');
+      $('batchRun').textContent = 'Lancer le lot';
+    }
+    if (!res.length) { if (lot) dropLotBatch(lot); return; }
     if (res.length) {
       const pos = res.filter((v) => v > 0).length, avg = res.reduce((a, b) => a + b, 0) / res.length;
       $('batchStatus').innerHTML = '<b>' + res.length + ' test' + (res.length > 1 ? 's' : '') + ' enregistré' + (res.length > 1 ? 's' : '') + '</b> dans « Évaluation » : ' +
@@ -1157,7 +1185,15 @@
   }
 
   // ---------- Lancement ----------
-  $('form').addEventListener('submit', (e) => { e.preventDefault(); if (!batchRunning) runFromForm(); });
+  $('form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (batchRunning) return toast('Un lot de tests est en cours : attendez la fin ou cliquez sur « Arrêter » à côté de « Lancer le lot ».', false);
+    runFromForm().catch((err) => { console.error(err); $('formError').textContent = 'Erreur : ' + err.message; });
+  });
+  // toute erreur inattendue est affichée (au lieu d'un bouton qui semble ne rien faire)
+  let lastErrAt = 0;
+  window.addEventListener('error', (ev) => { if (Date.now() - lastErrAt < 5000 || !ev.message) return; lastErrAt = Date.now(); try { toast('Erreur dans la page : ' + ev.message + ' — rechargez la page ; si ça revient, envoyez une capture.', false); } catch (e) { /* ignoré */ } });
+  window.addEventListener('unhandledrejection', (ev) => { const m = ev.reason && (ev.reason.message || String(ev.reason)); if (!m || Date.now() - lastErrAt < 5000) return; lastErrAt = Date.now(); try { toast('Erreur : ' + m, false); } catch (e) { /* ignoré */ } });
   // Compteur affiché dans le bouton pendant un lot ou une vérification (« Test 3 / 10 »)
   let runLabel = '';
   let runBarSpot = null;
@@ -1282,7 +1318,6 @@
       // Filet de sécurité : la dernière stratégie simulée est gardée, même non enregistrée.
       const lastRunRec = { at: new Date().toISOString(), strategy: strat, config: config };
       try { localStorage.setItem('forexia.lastRun', JSON.stringify(lastRunRec)); } catch (e) { /* ignoré */ }
-      cloudPush(async () => { const st = await C.getSettings(); await C.putSettings(Object.assign({}, st, { lastRun: lastRunRec })); }); // garde les autres données du compte
       refreshPresetSelect($('preset').value);
       return true;
     } catch (err) {
@@ -2585,8 +2620,15 @@
     fn().then(() => setSync('ok')).catch(cloudFail);
   }
   // Fusion appareil <-> compte : union des deux côtés, la version la plus récente l'emporte.
-  async function cloudSync() {
+  let cloudSyncAt = 0, cloudSyncing = null;
+  async function cloudSync(force) {
     if (!cloudOn()) return;
+    if (cloudSyncing) return cloudSyncing;
+    if (!force && Date.now() - cloudSyncAt < 10 * 60000) { cloudFlushNow(); return; }
+    cloudSyncing = cloudSyncFull().finally(() => { cloudSyncing = null; cloudSyncAt = Date.now(); });
+    return cloudSyncing;
+  }
+  async function cloudSyncFull() {
     setSync('run');
     const remote = await C.listStrategies(), local = storage.get();
     const byName = new Map(local.map((s) => [s.name, s]));
@@ -2638,7 +2680,7 @@
     $('retryCloud').disabled = true;
     $('cloudBannerMsg').textContent = '';
     try {
-      await cloudSync();
+      await cloudSync(true);
       $('cloudBanner').hidden = true;
       toast('Compte en ligne prêt : vos données sont synchronisées.');
     } catch (e) {
@@ -2691,7 +2733,7 @@
       $('authPassword').value = $('authConfirm').value = '';
       $('authGate').hidden = true;
       renderUser();
-      await cloudSync().catch(cloudFail);
+      await cloudSync(true).catch(cloudFail);
       logEvent('auth.login', (authMode === 'signup' ? 'Compte créé et connexion : ' : 'Connexion : ') + C.user.name + ' (' + navigator.platform + ')');
     } catch (err) {
       $('authError').textContent = err.message;
@@ -2701,7 +2743,8 @@
   });
   $('logoutBtn').addEventListener('click', async () => {
     // On envoie ce qui reste, puis on retire de cet appareil les données du compte.
-    await cloudSync().catch(() => {});
+    cloudFlushNow();
+    await cloudSync(true).catch(() => {});
     logEvent('auth.logout', 'Déconnexion : ' + C.user.name);
     await C.signOut();
     for (const k of ['forexia.strategies', 'forexia.evaluations', 'forexia.lastRun', 'forexia.batches']) { try { localStorage.removeItem(k); } catch (e) { /* ignoré */ } }
@@ -3417,18 +3460,19 @@
   /** Note de risque de 1 (très faible) à 7 (très élevé), d'après les pertes possibles et les baisses en cours de route. */
   function fxRiskNote(loss10, ddMed, worstLoss) { return F.fxcore.fxRiskNote(loss10, ddMed, worstLoss); }
   /** FX à partir des simulations relancées avec une mécanique de retrait (rows : voir wdRow). */
-  function fxFromRows(R, meta) { return F.fxcore.fxFromRows(R, meta); }
+  function fxFromRows(R, meta) { return F.fxcore.fxFromRows(R, Object.assign({ eras: activeEras() }, meta)); }
   const NO_WD = 'pas de retrait partiel durant la période de trading';
   const wdNone = (w) => !w || w.on === false || w.mode === 'none';
   /** Enregistre un FX construit à partir de simulations relancées (rows) et d'une mécanique (sans retrait possible). */
-  function saveFxRows(R, mech, other) {
+  function saveFxRows(R, mech, other, extra) {
     if (!R || !R.length) return toast('Aucune simulation calculée pour ce FX.', false);
     const all = evalList(), sims = R.map((r) => all.find((e) => e.key === r.key)), first = sims.find(Boolean) || {};
-    const fx = fxFromRows(R, { name: first.name, strategy: first.strategy, config: first.config, pair: first.pair, leverage: first.leverage, dataLabel: first.data,
+    const fx = fxFromRows(R, { name: first.name, strategy: (extra && extra.strategy) || first.strategy, config: first.config, pair: first.pair, leverage: first.leverage, dataLabel: first.data,
       synthetic: sims.some((e) => e && /simul/i.test(e.data || '')), mech: mech, other: other || null, keys: R.map((r) => r.key) });
     if (wdNone(mech.w)) { fx.income = Object.assign(fx.income, { desc: NO_WD, perMonthPct: 0, fixedPct: null, other: other ? other.name : null }); fx.name = 'FX ' + (first.name || 'stratégie') + ' · sans retrait'; }
     else if (!other) fx.income.other = null;
-    const name = (prompt('Nom du FX (plan d\'investissement) :', fx.name) || '').trim().slice(0, 80);
+    if (extra && extra.batch) fx.batch = extra.batch;
+    const name = (prompt('Nom du FX (plan d\'investissement) :', (extra && extra.name) || fx.name) || '').trim().slice(0, 80);
     if (!name) return;
     fx.name = name;
     if (!setFxList(fxList().concat(fx)) || !fxList().some((x) => x.id === fx.id)) return;
@@ -3619,7 +3663,7 @@
     const incomeTxt = inc.w.mode === 'periodic' && inc.w.type === 'fixed' ? '≈ ' + fxMoney(inc.fixedPct) + ' / mois' : '≈ ' + fxMoney(inc.perMonthPct) + ' / mois en moyenne';
     const incomeSub = (inc.w.mode === 'periodic' && inc.w.type === 'excess' ? 'part des gains au-dessus du capital : variable, parfois nul' : inc.w.mode === 'periodic' && inc.w.type === 'fixed' ? 'somme fixe : ' + num1.format(inc.fixedPct) + ' % du capital par mois, soit ' + fxMoney(inc.fixedPct) + ' pour ' + money0.format(FX_BASE) : inc.desc) +
       ' · capital préservé ' + inc.kept + ' fois sur ' + fx.n;
-    const solTxt = 'testé sur ' + fx.n + ' périodes de ' + fx.years[0] + ' à ' + fx.years[1] + ' · ' + sol.eraWin + ' époque' + (sol.eraWin > 1 ? 's' : '') + ' gagnante' + (sol.eraWin > 1 ? 's' : '') + ' sur ' + sol.eras;
+    const solTxt = 'testé sur ' + fx.n + ' périodes de ' + fx.years[0] + ' à ' + fx.years[1] + ' · ' + sol.eraWin + ' ' + (sol.unit || 'époque') + (sol.eraWin > 1 ? 's' : '') + ' gagnante' + (sol.eraWin > 1 ? 's' : '') + ' sur ' + sol.eras + (sol.unit === 'année' ? ' (dans votre période)' : '');
     const tipSol = 'Solidité ' + sol.score + '/100 : simulations ' + Math.round(sol.parts.simulations) + '/30, années couvertes ' + Math.round(sol.parts.annees) + '/25, époques ' + Math.round(sol.parts.epoques) + '/20, régularité ' + Math.round(sol.parts.regularite) + '/15, données réelles ' + Math.round(sol.parts.donnees) + '/10.';
     return '<article class="fx-card fx2" data-fx="' + esc(fx.id) + '">' +
       '<header><textarea class="fx-name" rows="2" data-fx-name="' + esc(fx.id) + '" aria-label="Nom du FX" title="Cliquez pour modifier le nom" spellcheck="false">' + esc(fx.name) + '</textarea><span class="fx-badge">FX</span></header>' +
@@ -3735,8 +3779,15 @@
   function downloadFxEa(fx) {
     if (!fx.strategy.data) return toast('Ce FX n\'a pas gardé sa stratégie : EA impossible à générer.', false);
     const c = fx.strategy.config || {}, br = c.broker || {};
+    // l'EA suit la dernière version de la stratégie ; si le FX a été fait avec une version plus ancienne, vous validez
+    let strat = fx.strategy.data, upToDate = true;
+    const latest = latestStrategyOf(fx.strategy.name);
+    if (latest && rulesSig(latest) !== rulesSig(fx.strategy.data)) {
+      const ch = versionDiff(fx.strategy.data, latest).slice(0, 6).map((d) => '  ' + d.t + ' ' + d.txt).join('\n') || '  réglages différents';
+      if (confirm('La stratégie « ' + fx.strategy.name + ' » a changé depuis ce FX :\n' + ch + '\n\nOK : EA avec la version ACTUELLE (recréez ensuite le FX pour que ses chiffres correspondent à cette version).\nAnnuler : EA avec la version du FX.')) { strat = latest; upToDate = false; }
+    }
     try {
-      const ea = F.mql5.generate(Object.assign({}, fx.strategy.data, { name: fx.strategy.data.name || fx.strategy.name }), {
+      const ea = F.mql5.generate(Object.assign({}, strat, { name: fx.strategy.name }), {
         pair: fx.strategy.pair || c.pair || 'EUR/USD', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, capital: fx.capital,
         periodLabel: 'FX « ' + fx.name + ' »', stats: null, timeframe: 'PERIOD_' + (br.tf || 'D1'), sizing: 'backtest', fixedLots: Number(br.lots) || 0.01, riskPct: Number(br.risk) || 1,
         maxLots: Number(br.maxLots) || 10, maxSpreadPips: br.maxSpread != null && br.maxSpread !== '' ? Number(br.maxSpread) : 5,
@@ -3745,7 +3796,7 @@
       const blob = new Blob(['\ufeff' + ea.code.replace(/\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' }), a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = ea.fileName; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      toast('EA « ' + ea.fileName + ' » téléchargé (le retrait du FX se fait à la main : l\'EA ne retire pas d\'argent). Testez-le d\'abord en compte démo.', false);
+      toast('EA « ' + ea.fileName + ' » téléchargé' + (upToDate ? '' : ' avec la version actuelle de la stratégie : recréez le FX (« 💼 Créer un FX » sur son batch) pour qu\'il corresponde') + '. Le retrait du FX se fait à la main (l\'EA ne retire pas d\'argent). Testez-le d\'abord en compte démo.', false);
       logEvent('ea.downloaded', 'EA du FX « ' + fx.name + ' » téléchargé : ' + ea.fileName, { fx: fx.id });
     } catch (e) { toast('EA impossible à générer : ' + e.message, false); }
   }
@@ -3999,7 +4050,7 @@
     let h = '<b>Score de confiance : ' + c.score + '/100 (' + lvl + ')</b><p>Il dit à quel point on peut se fier aux résultats du plan. Trois mesures statistiques reconnues, calculées sur les ' + fx.n + ' essais du plan sur des périodes passées :</p><ol>';
     if (c.parts.dsr != null) h += '<li><b>Ratio de Sharpe « dégonflé »</b> (Bailey et López de Prado) : <b>' + pc0(c.parts.dsr) + '</b>. Probabilité que le plan gagne vraiment plus qu\'il ne risque, mois après mois, une fois corrigé de la durée d\'historique (' + d.T + ' mois distincts), des mois extrêmes et des ' + d.trials + ' essais faits pour le trouver (le meilleur de nombreux essais peut être dû au hasard).</li>';
     if (c.parts.student != null) h += '<li><b>Test de Student</b> sur le capital au bout d\'un an : <b>' + pc0(c.parts.student) + '</b>. Probabilité que le résultat moyen à un an soit positif (' + signed(d.y1Mean, num1) + ' % en moyenne ; les essais dont les périodes se recouvrent comptent moins, soit l\'équivalent de ' + num1.format(d.nEff) + ' essais indépendants).</li>';
-    h += '<li><b>Cohérence entre époques</b> : <b>' + pc0(c.parts.eras) + '</b>. Le plan gagne dans ' + d.eras.win + ' époque' + (d.eras.win > 1 ? 's' : '') + ' de marché sur ' + d.eras.total + ' (lissé pour ne pas surestimer avec peu d\'époques).</li></ol>';
+    const un = fx.solidity.unit === 'année'; h += '<li><b>' + (un ? 'Régularité d\'une année à l\'autre' : 'Cohérence entre époques') + '</b> : <b>' + pc0(c.parts.eras) + '</b>. Le plan gagne ' + (un ? 'sur ' : 'dans ') + d.eras.win + ' ' + (un ? 'année' : 'époque') + (d.eras.win > 1 ? 's' : '') + (un ? ' (dans votre période)' : ' de marché') + ' sur ' + d.eras.total + ' (lissé pour ne pas surestimer avec peu d\'époques).</li></ol>';
     h += '<p>Score = moyenne géométrique des mesures (une seule mesure faible fait baisser le score)' + (c.data < 1 ? ' × 0,4 car le plan est construit sur des données simulées.' : '.') + '</p><p class="fx-tip-scale">Moins de 40 : faible · 40 à 60 : moyenne · 60 à 80 : bonne · plus de 80 : élevée.</p>';
     return h;
   }
@@ -4408,21 +4459,74 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('wdModal').hidden) closeWdModal(); });
   $('evalWdBtn').addEventListener('click', () => openWdModal());
   // « Enregistrer un FX » depuis l'évaluation : simulations affichées (ou sélectionnées), sans préférence de retrait
-  $('evalFxBtn').addEventListener('click', async () => {
-    if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
+  $('evalFxBtn').addEventListener('click', () => {
     const all = evalFiltered(evalList()).map((x) => x.e).filter((e) => e.strategy && e.config && !e.tag);
-    const sel = all.filter((e) => barSel.has(e.key)), T = sel.length ? sel : all;
-    if (T.length < 3) return toast('Il faut au moins 3 simulations affichées (ou sélectionnées) pour un FX.', false);
-    if (new Set(T.map((e) => e.name)).size > 1) return toast('Les simulations affichées mélangent plusieurs stratégies : choisissez-en une (filtre « Stratégie » ou un batch).', false);
+    const sel = all.filter((e) => barSel.has(e.key));
+    const b = evalBatch && batchStore.get().find((x) => x.id === evalBatch.id);
+    return fxFromSims(sel.length ? sel : all, { btn: $('evalFxBtn'), batch: !sel.length && b && all.length === b.entries.length ? b : null });
+  });
+  /** Version actuelle d'une stratégie : celle enregistrée, sinon celle du formulaire, sinon la dernière du journal des versions. */
+  function latestStrategyOf(name) {
+    const saved = storage.get().find((x) => x.name === name);
+    if (saved) return saved;
+    const cur = currentStrategy();
+    if (cur.name === name && (cur.longEntry || cur.shortEntry)) return cur;
+    const v = verList().filter((x) => x.name === name).pop();
+    return v ? Object.assign({ name: name }, v.strat) : null;
+  }
+  function fxRowFromTable(r, e) { return F.fxcore.fxRowFromRecord(r, e); }
+  /** Filtres de l'évaluation appliqués à une liste de simulations (paire, données, résultat, époque, années, sélection à la souris). */
+  function applyEvalFilters(L) {
+    const fp = $('evalFPair').value, fd = $('evalFData').value, fr = $('evalFResult').value, tf = timeFilterFn();
+    return L.filter((e) => (!fp || e.pair === fp) && (!fd || e.data === fd) && (!fr || (fr === 'win' ? e.returnPct > 0 : e.returnPct <= 0)) && (!tf || tf(e)) && (!evalSelFilter || evalSelFilter.has(e.key)));
+  }
+  /** FX d'un batch : ses simulations, avec tous les filtres en cours. */
+  function fxFromBatch(b, btn) {
+    const L = b.entries.filter((x) => x.strategy && x.config && !x.tag), F2 = applyEvalFilters(L);
+    if (F2.length < L.length) toast('FX du batch « ' + b.name + ' » sur ' + F2.length + ' simulation' + (F2.length > 1 ? 's' : '') + ' sur ' + L.length + ' (filtres appliqués).', false);
+    return fxFromSims(F2, { btn: btn, batch: b, partial: F2.length < L.length });
+  }
+  /** FX sans retrait à partir de simulations (affichées, sélectionnées, ou celles d'un batch). opt = {btn, batch} */
+  async function fxFromSims(T, opt) {
+    opt = opt || {};
+    if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
+    if (T.length < 3) return toast('Il faut au moins 3 simulations pour un FX.', false);
+    if (new Set(T.map((e) => e.name)).size > 1) return toast('Ces simulations mélangent plusieurs stratégies : choisissez-en une (filtre « Stratégie » ou un batch).', false);
+    // simulations d'un batch effacées de l'historique : elles y reviennent (comme « Recharger »)
+    const have = new Set(evalList().map((e) => e.key)), missing = T.filter((e) => !have.has(e.key));
+    if (missing.length) evalSave(evalList().concat(missing.map((e) => Object.assign({}, e))));
+    // le FX doit correspondre à la version actuelle de la stratégie : sinon on le dit, et on met à jour si vous validez
+    const latest = latestStrategyOf(T[0].name);
+    if (latest) {
+      const sig = rulesSig(latest), old = T.filter((e) => e.strategy && rulesSig(e.strategy) !== sig);
+      if (old.length) {
+        const ch = versionDiff(old[0].strategy, latest).slice(0, 6).map((d) => '  ' + d.t + ' ' + d.txt).join('\n') || '  réglages différents';
+        if (confirm(old.length + ' simulation' + (old.length > 1 ? 's' : '') + ' sur ' + T.length + ' ont été faites avec une ancienne version de « ' + T[0].name + ' ».\n\nVersion actuelle, par rapport à la leur :\n' + ch +
+          '\n\nOK : les mettre à jour (les resimuler avec la version actuelle, mêmes dates), puis créer le FX.\nAnnuler : créer le FX avec leurs résultats actuels, sans mise à jour.')) {
+          await rerunWithStrategy(old.map((e) => e.key), Object.assign({}, latest));
+          const fresh = new Map(evalList().map((e) => [e.key, e]));
+          T = T.map((e) => fresh.get(e.key) || e);
+          if (opt.batch) { const l = batchStore.get(), b = l.find((x) => x.id === opt.batch.id); if (b) { b.entries = b.entries.map((e) => Object.assign({}, fresh.get(e.key) || e)); b.updatedAt = new Date().toISOString(); batchStore.set(l); opt.batch = b; } }
+          if (!$('evalModal').hidden) renderEvaluation();
+        }
+      }
+    }
     const none = { on: false, mode: 'none' }, cache = wdResStore.get(), miss = T.filter((e) => !cache[wdKey(none) + '#' + e.key]).length;
     if (miss > 60 && !confirm(miss + ' simulations à recalculer pour construire le FX. Continuer ?')) return;
     if (miss) toast('Construction du FX : ' + miss + ' simulation' + (miss > 1 ? 's' : '') + ' à recalculer, patientez…', false);
+    const btn = opt.btn, label = btn ? btn.textContent : '';
     let R = [];
-    try { R = await wdCompute(none, T, (i, n) => { $('evalFxBtn').textContent = '💼 Calcul ' + (i + 1) + ' / ' + n + '…'; }); }
-    finally { $('evalFxBtn').textContent = '💼 Enregistrer un FX'; }
+    try { R = await wdCompute(none, T, (i, n) => { if (btn) btn.textContent = '💼 Calcul ' + (i + 1) + ' / ' + n + '…'; }); }
+    finally { if (btn && btn.isConnected) btn.textContent = label; }
     if (R.length < 3) return toast('Simulations impossibles à relancer : ' + ($('formError').textContent || 'données indisponibles') + '.', false);
-    try { saveFxRows(R, { name: 'Sans retrait', w: none }, null); } catch (e) { console.error(e); toast('FX impossible à construire : ' + e.message, false); }
-  });
+    // résultats actuels du tableau (si une simulation relancée diffère, ex. données du courtier mises à jour, le tableau fait foi)
+    const byKey = new Map(T.map((e) => [e.key, e]));
+    R = R.map((r) => fxRowFromTable(r, byKey.get(r.key)));
+    // stratégie du FX : la version la plus utilisée par ces simulations (la version actuelle après mise à jour)
+    const cnt = new Map(); T.forEach((e) => { if (e.strategy) { const k = rulesSig(e.strategy); cnt.set(k, (cnt.get(k) || { n: 0, s: e.strategy })); cnt.get(k).n++; } });
+    const main = [...cnt.values()].sort((a, b) => b.n - a.n)[0];
+    try { saveFxRows(R, { name: 'Sans retrait', w: none }, null, Object.assign(opt.batch ? { name: 'FX ' + opt.batch.name + (opt.partial ? ' (filtré)' : ''), batch: opt.partial ? undefined : opt.batch.id } : {}, main ? { strategy: main.s } : {})); } catch (e) { console.error(e); toast('FX impossible à construire : ' + e.message, false); }
+  }
 
   // ---------- Analyse temporelle (graphiques de l'évaluation) ----------
   const tDate = (d) => Date.parse(String(d).slice(0, 10) + 'T00:00:00Z');
@@ -4645,20 +4749,21 @@
     const rows = list.map((b, k) => {
       const i = shownB[k].i, s = batchStats(b.entries);
       return '<tr><td class="l name" title="' + esc(b.name) + '"><b>' + esc(b.name) + '</b><small class="eval-tag">' + (s.strategies.length > 1 || b.name.indexOf(s.strategies[0]) < 0 ? esc(s.strategies.join(', ')) + ' · ' : '') + 'enregistré le ' +
-        new Date(b.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + '</small></td>' +
+        new Date(b.at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + '</small>' +
+        '<div class="batch-acts"><button type="button" class="reload" data-batch-load="' + i + '">Recharger</button>' +
+        '<button type="button" class="reload batch-fx" data-batch-fx="' + i + '" title="Créer un FX (plan d\'investissement) avec les simulations de ce batch seulement">💼 Créer un FX</button>' +
+        '<button type="button" class="ghost small" data-batch-ren="' + i + '" title="Renommer" aria-label="Renommer le batch">✏️</button>' +
+        '<button type="button" class="ghost small" data-batch-del="' + i + '" title="Supprimer" aria-label="Supprimer le batch">🗑</button></div></td>' +
         '<td class="l">' + esc(s.pairs) + '</td><td class="l">' + esc(s.span) + '<small class="eval-tag">' + frDate(s.from) + ' → ' + frDate(s.to) + '</small></td>' +
         '<td>' + s.n + '</td><td title="Moyenne des résultats de chaque simulation (rendement global : ' + signed(s.globalReturn, num1) + ' %)">' + p(s.avgReturn) + '</td>' +
         '<td><span class="batch-rate ' + (s.winRate >= 50 ? 'pos' : 'neg') + '">' + Math.round(s.winRate) + ' %</span></td>' +
         '<td title="Capital de départ moyen : ' + money.format(s.avgStart) + '">' + money.format(s.avgFinal) + '<small class="eval-tag">départ ' + money.format(s.avgStart) + '</small></td>' +
-        '<td>−' + num1.format(s.avgDD) + ' %</td><td class="l">' + (b.entries.length ? batchDotsSvg(b.entries, gy0, gy1) : '') + '</td>' +
-        '<td class="batch-acts"><button type="button" class="reload" data-batch-load="' + i + '">Recharger</button>' +
-        '<button type="button" class="ghost small" data-batch-ren="' + i + '" title="Renommer" aria-label="Renommer le batch">✏️</button>' +
-        '<button type="button" class="ghost small" data-batch-del="' + i + '" title="Supprimer" aria-label="Supprimer le batch">🗑</button></td></tr>';
+        '<td>−' + num1.format(s.avgDD) + ' %</td><td class="l">' + (b.entries.length ? batchDotsSvg(b.entries, gy0, gy1) : '') + '</td></tr>';
     }).join('');
     $('evalBody').innerHTML = '<p class="hint">Un batch est un lot de simulations enregistré ensemble (par exemple un lot de tests aléatoires). « Recharger » remet la stratégie dans le formulaire ' +
       'et affiche les simulations du batch dans les graphiques (avec l\'analyse temporelle), où vous pouvez les prolonger, les améliorer, etc.</p>' +
       '<div class="table-wrap"><table class="eval batch-table"><thead><tr><th class="l">Batch</th><th class="l">Devise</th><th class="l">Période des simulations</th><th>Simulations</th>' +
-      '<th>Rendement moyen</th><th>Probabilité de gain</th><th>Capital moyen (final)</th><th>Drawdown moyen</th><th class="l" title="Un point par simulation, placé à l\'année du milieu de sa période (même échelle pour tous les batchs) ; en haut vert = gagnante, en bas rouge = perdante">Dans le temps</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+      '<th>Rendement moyen</th><th>Probabilité de gain</th><th>Capital moyen (final)</th><th>Drawdown moyen</th><th class="l" title="Un point par simulation, placé à l\'année du milieu de sa période (même échelle pour tous les batchs) ; en haut vert = gagnante, en bas rouge = perdante">Dans le temps</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
   function loadBatch(b) {
     // les simulations du batch retournent dans l'historique si elles en ont été effacées
@@ -4674,6 +4779,7 @@
     });
     evalBatch = { id: b.id, keys: new Set(b.entries.map((e) => e.key)) };
     activeBatchId = b.id;
+    evalSelFilter = null;
     evalScope = 'current';
     evalView = 'charts';
     document.querySelectorAll('.eval-views [data-view]').forEach((x) => x.setAttribute('aria-selected', x.dataset.view === 'charts'));
@@ -4685,13 +4791,16 @@
     if (!b) { evalBatch = null; return ''; }
     return '<div class="banner info batch-banner"><span>Batch <b>« ' + esc(b.name) + ' »</b> : seules ses ' + evalBatch.keys.size + ' simulations sont affichées.</span>' +
       '<span class="row buttons"><button type="button" class="secondary small" id="batchUpdate" title="Enregistrer dans ce batch l\'état actuel de ses simulations (prolongées, améliorées…)">Mettre à jour le batch</button>' +
+      '<button type="button" class="primary small" id="batchFx" title="Créer un FX avec les simulations de ce batch seulement">💼 Créer un FX de ce batch</button>' +
       '<button type="button" class="secondary small" id="batchLeave">Voir toutes les simulations</button></span></div>';
   }
   $('evalModal').addEventListener('click', (e) => {
-    const t = e.target.closest('[data-batch-load],[data-batch-ren],[data-batch-del],#batchUpdate,#batchLeave,.batch-save');
+    const t = e.target.closest('[data-batch-load],[data-batch-ren],[data-batch-del],[data-batch-fx],#batchUpdate,#batchLeave,#batchFx,.batch-save');
     if (!t) return;
     const list = batchStore.get();
     if (t.dataset.batchLoad != null) return loadBatch(list[+t.dataset.batchLoad]);
+    if (t.dataset.batchFx != null) { const b = list[+t.dataset.batchFx]; return b && fxFromBatch(b, t); }
+    if (t.id === 'batchFx' && evalBatch) { const b = list.find((x) => x.id === evalBatch.id); return b && fxFromBatch(b, t); }
     if (t.dataset.batchRen != null) {
       const b = list[+t.dataset.batchRen], nm = (prompt('Nouveau nom du batch :', b.name) || '').trim().slice(0, 100);
       if (nm) { b.name = nm; batchStore.set(list); renderEvaluation(); }
@@ -4711,7 +4820,7 @@
       if (b && cur.length) { b.entries = cur.map((x) => Object.assign({}, x)); b.updatedAt = new Date().toISOString(); batchStore.set(list); toast('Batch « ' + b.name + ' » mis à jour.', false); }
       return;
     }
-    if (t.id === 'batchLeave') { evalBatch = null; activeBatchId = ''; return renderEvaluation(); }
+    if (t.id === 'batchLeave') { evalBatch = null; activeBatchId = ''; evalSelFilter = null; return renderEvaluation(); }
     if (t.classList.contains('batch-save')) {
       const shown = evalFiltered(evalList()).map((x) => x.e);
       if (saveBatch(shown) && evalScope === 'batch') renderEvaluation();
@@ -4805,17 +4914,34 @@
     sel.innerHTML = first + values.map((v) => '<option value="' + esc(v) + '">' + esc(v) + '</option>').join('');
     sel.value = values.includes(cur) ? cur : '';
   }
+  /** Filtre temporel (époque et / ou années) : une simulation compte selon le milieu de sa période, comme l'analyse temporelle. */
+  function timeFilterFn() {
+    const era = $('evalFEra').value, y0 = Number($('evalFY0').value) || 0, y1 = Number($('evalFY1').value) || 0;
+    if (!era && !y0 && !y1) return null;
+    const er = era ? F.advisor.normEras(activeEras()).find((x) => x.label === era) : null;
+    return (e) => {
+      if (!e.from || !e.to) return false;
+      const m = F.advisor.midDate(e), y = +m.slice(0, 4);
+      return (!er || (m >= er.fromD && m <= er.toD)) && (!y0 || y >= y0) && (!y1 || y <= y1);
+    };
+  }
+  let evalSelFilter = null; // simulations choisies à la souris (« 🔍 Filtrer sur cette sélection »)
   function evalFiltered(list) {
-    if (evalBatch) return list.map((e, i) => ({ e: e, i: i })).filter(({ e }) => evalBatch.keys.has(e.key));
+    const tf0 = timeFilterFn(), tf = evalSelFilter ? (e) => evalSelFilter.has(e.key) && (!tf0 || tf0(e)) : tf0;
+    if (evalBatch) return list.map((e, i) => ({ e: e, i: i })).filter(({ e }) => evalBatch.keys.has(e.key) && (!tf || tf(e)));
     const fs = evalScope === 'current' ? currentStratName() : $('evalFStrat').value;
     const q = evalScope === 'current' ? '' : $('evalFSearch').value.trim().toLowerCase(), fp = $('evalFPair').value, fd = $('evalFData').value, fr = $('evalFResult').value;
     return list.map((e, i) => ({ e: e, i: i })).filter(({ e }) => (!fs || e.name === fs) && (!q || e.name.toLowerCase().includes(q)) &&
-      (!fp || e.pair === fp) && (!fd || e.data === fd) && (!fr || (fr === 'win' ? e.returnPct > 0 : e.returnPct <= 0)));
+      (!fp || e.pair === fp) && (!fd || e.data === fd) && (!fr || (fr === 'win' ? e.returnPct > 0 : e.returnPct <= 0)) && (!tf || tf(e)));
   }
-  ['evalFStrat', 'evalFPair', 'evalFData', 'evalFResult'].forEach((id) => $(id).addEventListener('change', () => renderEvaluation()));
+  ['evalFStrat', 'evalFPair', 'evalFData', 'evalFResult', 'evalFEra'].forEach((id) => $(id).addEventListener('change', () => renderEvaluation()));
+  let evalYearTimer = null;
+  ['evalFY0', 'evalFY1'].forEach((id) => $(id).addEventListener('input', () => { clearTimeout(evalYearTimer); evalYearTimer = setTimeout(() => { const v = $(id).value; if (!v || (v.length === 4 && +v >= 1971 && +v <= 2100)) renderEvaluation(); }, 350); }));
   $('evalFSearch').addEventListener('input', () => renderEvaluation());
+  $('evalSelChip').addEventListener('click', () => { evalSelFilter = null; renderEvaluation(); });
   $('evalFReset').addEventListener('click', () => {
-    ['evalFStrat', 'evalFPair', 'evalFData', 'evalFResult'].forEach((id) => { $(id).value = ''; });
+    evalSelFilter = null;
+    ['evalFStrat', 'evalFPair', 'evalFData', 'evalFResult', 'evalFEra', 'evalFY0', 'evalFY1'].forEach((id) => { $(id).value = ''; });
     $('evalFSearch').value = '';
     renderEvaluation();
   });
@@ -4823,6 +4949,9 @@
     const all = evalList();
     const uniq = (f) => [...new Set(all.map(f))].sort((a, b) => a.localeCompare(b, 'fr'));
     fillFilter('evalFStrat', [...new Set(all.map((e) => e.name).concat(batchStore.get().flatMap((b) => b.entries.map((e) => e.name))))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'fr'))); fillFilter('evalFPair', uniq((e) => e.pair)); fillFilter('evalFData', uniq((e) => e.data));
+    { const sel = $('evalFEra'), cur = sel.value, labels = F.advisor.normEras(activeEras()).map((x) => x.label);
+      sel.innerHTML = '<option value="">Toutes</option>' + labels.map((l) => '<option value="' + esc(l) + '">' + esc(l) + '</option>').join('');
+      sel.value = labels.includes(cur) ? cur : ''; }
     const name = currentStratName(), mineN = all.filter((e) => e.name === name).length;
     $('evalScopeCurrentN').textContent = mineN; $('evalScopeAllN').textContent = all.length;
     updateBatchCount();
@@ -4832,7 +4961,7 @@
     $('evalClear').hidden = $('evalExport').hidden = isBatch;
     if (evalBatch) { $('evalScopeCurrent').setAttribute('aria-selected', 'false'); $('evalScopeAll').setAttribute('aria-selected', 'false'); $('evalScopeBatch').setAttribute('aria-selected', 'true'); }
     // filtres : dans l'onglet Batchs, seul le choix de la stratégie compte
-    $('evalFilters').querySelectorAll(':scope > .field').forEach((f) => { f.hidden = isBatch && f.id !== 'evalFStratField'; });
+    $('evalFilters').querySelectorAll(':scope > .field').forEach((f) => { f.hidden = isBatch ? f.id !== 'evalFStratField' : !!evalBatch && !f.classList.contains('time-field'); });
     if (isBatch) {
       const st = $('evalFStrat').value;
       $('evalTitle').textContent = st ? 'Batchs de « ' + st + ' »' : 'Batchs enregistrés';
@@ -4844,9 +4973,12 @@
     // dans l'onglet « Stratégie en cours », le choix de stratégie et la recherche n'ont pas lieu d'être
     $('evalFStratField').hidden = evalScope === 'current';
     $('evalFSearch').closest('label').hidden = evalScope === 'current';
-    $('evalFilters').hidden = !all.length || !!evalBatch;
+    $('evalFilters').hidden = !all.length;
+    $('evalResetAll').hidden = !!evalBatch;
     $('evalClear').disabled = $('evalResetAll').disabled = !all.length;
-    $('evalFReset').hidden = !['evalFStrat', 'evalFPair', 'evalFData', 'evalFResult'].some((id) => $(id).value) && !$('evalFSearch').value;
+    $('evalFReset').hidden = !['evalFStrat', 'evalFPair', 'evalFData', 'evalFResult', 'evalFEra', 'evalFY0', 'evalFY1'].some((id) => $(id).value) && !$('evalFSearch').value;
+    $('evalSelChip').hidden = !evalSelFilter; if (evalSelFilter) $('evalSelChip').textContent = '🔍 ' + evalSelFilter.size + ' simulation' + (evalSelFilter.size > 1 ? 's' : '') + ' choisie' + (evalSelFilter.size > 1 ? 's' : '') + ' à la souris ✕';
+    if (evalSelFilter) $('evalFReset').hidden = false;
     if (!all.length) { $('evalExport').disabled = true; $('evalBody').innerHTML = '<p class="eval-empty">Aucune simulation pour l\'instant : lancez un backtest, il s\'ajoutera ici.</p>'; return; }
     const shown = evalFiltered(all);
     $('evalExport').disabled = !shown.length;
@@ -4859,7 +4991,7 @@
       return;
     }
     const list = shown.map((x) => x.e);
-    const filt = shown.length < all.length && !evalBatch;
+    const filt = shown.length < all.length && (!evalBatch || !!timeFilterFn() || !!evalSelFilter);
     if (evalView === 'charts') { renderEvalCharts(list, filt); wireTimeline(); return addBatchBanner(); }
     if (evalView === 'reco') { renderEvalReco(list, filt); return addBatchBanner(); }
     if (evalView === 'time') { renderEvalTime(list, filt); wireTimeline(); return addBatchBanner(); }
@@ -4892,7 +5024,8 @@
   function renderEvalTime(list, filt) {
     const eras = F.advisor.normEras(activeEras()), inEra = (e, er) => { const m = F.advisor.midDate(e); return m >= er.fromD && m <= er.toD; };
     const pair = $('evalFPair').value, data = $('evalFData').value;
-    const B = batchesShown().map((x) => ({ b: x.b, i: x.i, L: x.b.entries.filter((e) => e.from && e.to && (!pair || e.pair === pair) && (!data || e.data === data)) })).filter((x) => x.L.length);
+    const tf = timeFilterFn();
+    const B = batchesShown().map((x) => ({ b: x.b, i: x.i, L: x.b.entries.filter((e) => e.from && e.to && (!pair || e.pair === pair) && (!data || e.data === data) && (!tf || tf(e))) })).filter((x) => x.L.length);
     const med = (a) => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); return v.length ? (v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : NaN; };
     const cell = (L) => {
       if (!L.length) return '<td class="tb-empty">—</td>';
@@ -5334,6 +5467,7 @@
       : '<b>#' + idx + '</b> ' + esc(e.name) + ' · ' + esc(e.pair) + ' · ' + frDate(e.from) + ' → ' + frDate(e.to) + ' (' + m + ' mois) · capital ' + money.format(e.capital) +
         ' · <span class="' + cls(e.returnPct) + '">' + signed(e.returnPct, num1) + ' %</span>' + (e.extended ? ' <small class="eval-tag">' + esc(changeLabel(e)) + '</small>' : '');
     return '<div class="bar-panel" id="barPanel"><div class="bp-head">' + head +
+      '<button type="button" class="secondary small bp-filter" id="bpFilter" title="N\'afficher que ces simulations partout (tableau, graphiques, analyse temporelle, FX, retraits…)">🔍 Filtrer sur ' + (many ? 'ces ' + chosen.length + ' simulations' : 'cette simulation') + '</button>' +
       '<button type="button" class="ghost bp-close" id="bpClose" aria-label="Fermer">✕</button></div>' +
       '<div class="bp-row"><b>Durée</b><select id="bpDurDir">' + [['none', 'ne pas changer'], ['longer', 'prolonger de'], ['shorter', 'raccourcir de']].map(([v, l]) => '<option value="' + v + '"' + (barOpt.durDir === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' +
       (barOpt.durDir === 'none' ? '' : durSel + '<button type="button" class="secondary small" id="bpDurRun"' + (busy ? ' disabled' : '') + '>' + (barOpt.durDir === 'shorter' ? 'Raccourcir' : 'Prolonger') + ' et simuler</button>') + '</div>' +
@@ -5385,6 +5519,7 @@
   $('evalBody').addEventListener('click', (ev) => {
     const id = ev.target.id;
     if (id === 'bpClose') { barSel = new Set(); renderEvaluation(); }
+    if (id === 'bpFilter') { evalSelFilter = new Set(barSel); barSel = new Set(); renderEvaluation(); }
     if (id === 'bpDurRun') runChecks('ext', { keys: [...barSel], months: +barOpt.dur, sign: barOpt.durDir === 'shorter' ? -1 : 1 });
     if (id === 'bpCap') runChecks('cap', { keys: [...barSel], capMode: barOpt.capMode, capVal: barOpt.capValue });
     if (id === 'bpImprove') improveSelection([...barSel]);

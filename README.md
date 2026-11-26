@@ -77,6 +77,10 @@ type de donnée) et dans le compte en ligne : FX, batchs, époques, événements
 de retrait et leurs résultats, tracés sur les graphiques, dernière simulation. Chaque changement est envoyé dans la
 seconde ; à la connexion, la version la plus récente l'emporte (et, sur un appareil jamais synchronisé, les listes
 sont réunies).
+**Compte en ligne économe** (Supabase) : les données sont regroupées et envoyées au plus une fois par minute (et quand la
+page passe en arrière-plan ou se ferme), rien n'est renvoyé s'il n'a pas changé, le cache des résultats de retrait
+(recalculable) n'y est pas gardé, les simulations y sont envoyées sans leur liste de trades (gardée dans la base de la
+passerelle), et la synchronisation complète n'a lieu qu'à l'ouverture, à la connexion, ou au plus toutes les 10 minutes.
 **La base est la référence, le navigateur n'est qu'une copie.** Pendant la session, chaque donnée est gardée en
 mémoire et envoyée à la base ; le navigateur en garde une copie s'il a de la place. S'il est plein, rien n'échoue et
 rien n'est à supprimer : la donnée reste dans la base et revient à l'ouverture suivante. Sans base connectée, un
@@ -258,6 +262,20 @@ choisit un scénario (du pire au meilleur cas testé) : le gain au bout d'un an 
 
 Un FX construit sur des données simulées est signalé (« à refaire avec les cours réels MT5 avant de le présenter »).
 
+**FX et EA à jour** : un FX se base sur les résultats actuels de ses simulations (ceux du tableau). Si certaines ont été
+faites avec une ancienne version de la stratégie, la page l'indique (avec les changements) et propose de les mettre à
+jour (resimulées avec la version actuelle, mêmes dates, batch mis à jour) avant de créer le FX. « ⬇ EA » d'un FX utilise
+la dernière version de la stratégie ; si elle a changé depuis le FX, la page l'indique et vous choisissez la version.
+
+**Confiance et époques** : un FX utilise vos époques. Si toutes ses simulations sont dans une seule époque (période
+choisie volontairement, par exemple « depuis 2020 »), la régularité dans le temps est mesurée année par année à
+l'intérieur de cette période (« 6 années gagnantes sur 7 (dans votre période) »), au lieu de pénaliser les époques non
+testées.
+
+**FX d'un batch** : « 💼 Créer un FX » sur chaque batch (Évaluation › Batchs) ou « 💼 Créer un FX de ce batch » dans le
+bandeau d'un batch rechargé : le FX est construit avec les simulations de ce batch seulement, avec tous les filtres en cours (paire, données, résultat, époque, années, sélection à la souris) (et « 📂 Voir les
+simulations » rouvre ce batch). « Enregistrer un FX » de l'Évaluation, lui, prend toutes les simulations affichées.
+
 **Sans retrait** : un FX peut ne prévoir **aucun retrait partiel durant la période de trading** (le capital et les
 gains restent sur le compte jusqu'à la fin). Trois façons de l'enregistrer :
 - **Évaluation › 💼 Enregistrer un FX** : à partir des simulations affichées (ou sélectionnées), sans préférence de
@@ -294,6 +312,15 @@ par rapport à la version précédente, la note de l'amélioration, et les simul
 part gagnante). **↩ Revenir à cette version** remet ses règles (et la stratégie enregistrée) ; **↩ Revenir et 🔄
 resimuler** relance aussitôt les simulations affichées avec elle, puis propose Garder / Revenir. Les versions viennent
 du journal des versions (gardé dans la base), des simulations et des copies gardées dans les batchs.
+
+**Filtre temporel** (Évaluation, avec Paire / Données / Résultat) : **Époque** (vos époques) et / ou **Années** (de … à …).
+Une simulation compte selon l'année du milieu de sa période, comme l'analyse temporelle. Tout suit : Tableau,
+Graphiques, Recommandations, Analyse temporelle (batchs compris), écart entre simulations, Resimuler, Resimuler avec un
+retrait, Enregistrer un FX. Il s'applique aussi à un batch rechargé.
+
+**Filtre à la souris** : dans les Graphiques, glissez la souris sur les barres (ou Ctrl+clic), puis **🔍 Filtrer sur ces
+simulations** : seules celles-là restent affichées partout (comme les autres filtres, et combinable avec eux). La
+pastille « 🔍 N simulations choisies à la souris ✕ » dans la barre des filtres retire ce filtre.
 
 ## Écart entre les simulations
 

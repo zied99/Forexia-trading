@@ -77,6 +77,19 @@
     return o;
   }
 
+  /** Ligne recalée sur le résultat enregistré (« résultat actuel » du tableau) quand la simulation relancée diffère
+   *  (données du courtier mises à jour, autre version…) : résultat et baisse maximale enregistrés, courbe mensuelle ajustée
+   *  progressivement (chaque mois reçoit la même part de l'écart, la forme de la courbe est gardée). */
+  function fxRowFromRecord(r, e) {
+    if (!e || !Number.isFinite(e.returnPct) || Math.abs(r.b.ret - e.returnPct) <= 0.5) return r;
+    const L = r.curve.length, last = L ? r.curve[L - 1].acc + r.curve[L - 1].wd - 100 : 0, target = e.returnPct;
+    const g = Math.max(1e-6, 100 + target) / Math.max(1e-6, 100 + last);
+    const fix = (v, k) => (v == null ? v : Math.max(0, v) * Math.pow(g, (k + 1) / Math.max(1, L)));
+    const curve = r.curve.map((pt, k) => Object.assign({}, pt, { acc: Math.round(fix(pt.acc + pt.wd, k) * 10) / 10 - pt.wd, b: pt.b == null ? null : Math.round(fix(pt.b, k) * 10) / 10 }));
+    const dd = Number.isFinite(e.maxDrawdownPct) ? e.maxDrawdownPct : r.w.dd;
+    return Object.assign({}, r, { curve: curve, b: { ret: target, dd: dd }, w: Object.assign({}, r.w, { ret: target, dd: dd, final: r.capital * (1 + target / 100) - (r.w.wd || 0) }) });
+  }
+
   // ---------- FX ----------
   function fxPrinciple(strat, pair) {
     const [a, b] = String(pair || '').toUpperCase().split('/'), na = CUR_NAME[a] || a, nb = CUR_NAME[b] || b;
@@ -133,7 +146,15 @@
     const years = new Set(), eraRes = {};
     const eras = F.advisor.normEras(meta.eras);
     R.forEach((r) => { for (let y = +r.from.slice(0, 4); y <= +r.to.slice(0, 4); y++) years.add(y); const m = F.advisor.midDate(r), er = eras.find((x) => m >= x.fromD && m <= x.toD); if (er) (eraRes[er.label] = eraRes[er.label] || []).push(r.w.ret); });
-    const eraKeys = Object.keys(eraRes), eraWin = eraKeys.filter((k) => pctile(eraRes[k], 0.5) > 0).length;
+    let eraKeys = Object.keys(eraRes), eraUnit = 'époque';
+    // toutes les simulations dans une seule époque (période choisie volontairement) : la régularité se mesure année par
+    // année à l'intérieur de cette période (l'année du milieu de chaque simulation)
+    if (eraKeys.length < 2) {
+      const byYear = {};
+      R.forEach((r) => { const y = F.advisor.midDate(r).slice(0, 4); (byYear[y] = byYear[y] || []).push(r.w.ret); });
+      if (Object.keys(byYear).length >= 2) { for (const k of Object.keys(eraRes)) delete eraRes[k]; Object.assign(eraRes, byYear); eraKeys = Object.keys(eraRes); eraUnit = 'année'; }
+    }
+    const eraWin = eraKeys.filter((k) => pctile(eraRes[k], 0.5) > 0).length;
     const synthetic = !!meta.synthetic;
     const parts = {
       simulations: Math.min(1, n / 40) * 30,
@@ -163,7 +184,7 @@
       riskNote: fxRiskNote(Math.max(0, 100 - p10), ddMed, Math.max(0, 100 - worst)),
       income: { name: mech.name, w: w, desc: wdDesc(w), perMonthPct: (agg.perMonth / capital) * 100, fixedPct: fixedPct, yearly: agg.yearly, kept: agg.kept, other: other.name },
       path: path,
-      solidity: { score: solidity, parts: parts, synthetic: synthetic, eras: eraKeys.length, eraWin: eraWin },
+      solidity: { score: solidity, parts: parts, synthetic: synthetic, eras: eraKeys.length, eraWin: eraWin, unit: eraUnit },
       conditions: { leverage: first.leverage || cfg.leverage || null, spread: cfg.spreadPips != null ? cfg.spreadPips : null, commission: cfg.commission || 0, source: first.data || '' },
     };
   }
@@ -329,7 +350,7 @@
 
   F.fxcore = {
     pctile, mean, median, durationDays, CUR_NAME, RISK_TXT, MINER_LEV,
-    wdApply, wdKey, wdDesc, withdrawLabel, wdRow, wdDerive, wdAgg,
+    wdApply, wdKey, wdDesc, withdrawLabel, wdRow, wdDerive, wdAgg, fxRowFromRecord,
     fxPrinciple, fxRiskNote, fxSimsFromRows, fxFromRows, simsOf, fxPoint, fxConfidence, fxProjection,
     minerMechs, minerScore, minePair, minerPick,
   };

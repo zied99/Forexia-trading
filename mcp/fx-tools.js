@@ -404,6 +404,20 @@ module.exports = function fxTools(ctx) {
   const idOf = (x) => (x && (x.id || x.key || x.name)) || JSON.stringify(x);
   function union(a, b) { const map = new Map(); (a || []).forEach((x) => map.set(idOf(x), x)); (b || []).forEach((x) => map.set(idOf(x), x)); return [...map.values()]; }
 
+  // Ce que l'utilisateur a mis en place dans la page et attend aussi de l'agent (rappelé par fx_method)
+  const NOTIONS = [
+    'Résultat actuel / d\'origine : une simulation modifiée (prolongée, raccourcie, capital changé, améliorée, resimulée) garde son résultat d\'origine (champ « extended », barre pleine dans la page) ; seul le RÉSULTAT ACTUEL compte partout (statistiques, FX, risque, confiance). Quand l\'utilisateur parle de « résultats », ce sont les résultats actuels.',
+    'Versions de stratégie : chaque amélioration ajoutée crée une version (strategy_versions, journal partagé avec la page). Une amélioration se vérifie sur tout le batch (resimulate_batch) ; si elle n\'aide pas l\'ensemble : revert_strategy, et le noter.',
+    'Avant un FX : si build_fx renvoie strategyOutdated (simulations faites avec une ancienne version), le dire à l\'utilisateur avec les changements, et ne mettre à jour (resimulate_batch replace=true) qu\'après son accord.',
+    'FX : construit sur les résultats actuels de ses simulations. Depuis un batch, avec les mêmes filtres que la page (era, yearFrom, yearTo, minReturn, maxReturn, indexes) ; un FX « sans retrait » (mechanic "none") = « pas de retrait partiel durant la période de trading ».',
+    'EA d\'un FX : fx_ea utilise la dernière version enregistrée de la stratégie ; s\'il renvoie changesSinceFx, le signaler à l\'utilisateur et proposer de refaire le FX pour qu\'il corresponde. Le retrait n\'est jamais dans l\'EA (manuel).',
+    'Risque (1 à 7) = la plus forte de : perte dans 1 cas sur 10 à la fin, 0,7 × baisse médiane EN COURS DE ROUTE (drawdown), 0,5 × pire perte. Un plan 100 % gagnant peut donc être « moyen » si le compte passe par des creux ; pour le baisser : levier plus faible, stop-loss ou stop suiveur.',
+    'Confiance = moyenne géométrique de 3 probabilités : Sharpe « dégonflé » (corrigé du nombre de versions / variantes essayées), Student sur le résultat à un an, régularité entre époques. Si toutes les simulations sont dans UNE époque choisie par l\'utilisateur (ex. « depuis 2020 »), la régularité se mesure année par année dans cette période : ne pas pousser l\'utilisateur vers des époques qu\'il a écartées. Les périodes qui se chevauchent comptent une seule fois (mois distincts) ; données simulées × 0,4.',
+    'Époques : celles de l\'utilisateur (get_eras) priment ; s\'il a choisi une période (ex. depuis 2020), travailler dans cette période (yearFrom, era) sauf demande contraire.',
+    'Écart entre simulations (gapBetweenSimulations dans les chiffres d\'un batch) : un écart faible avec chevauchement = mêmes mois regardés plusieurs fois ; pour plus de confiance, des périodes réparties (n plus grand, autre seed) plutôt que des périodes collées.',
+    'Guide de recherche : celui choisi par l\'utilisateur (fx_method) ; en liberté, la Démarche Forexia reste une bonne base.',
+  ];
+
   const strategyArg = strategySchema, marketArg = marketSchema;
   const wArg = { description: 'Mécanique de retrait : nom ou id enregistré (list_withdraw_mechanics), ou {mode:"periodic", every:"month"|"days", days, type:"excess"|"fixed"|"pct", value} (excess = % du gain du mois au-dessus du capital, fixed = somme en €, pct = % du compte), ou {pct, share, when} (au seuil de gain), ou "none".' };
   const idx = { type: 'array', items: { type: 'number' }, description: 'Index des simulations du batch (défaut : toutes).' };
@@ -426,6 +440,7 @@ module.exports = function fxTools(ctx) {
           guide: g.text,
           source: g.source,
           goal: 'Un FX = stratégie + paire + levier + capital + durée de placement (mois) + manière de retirer, testé sur de nombreuses périodes passées. Il donne ce que le client récupère au bout de la durée (pire cas, mauvais, le plus souvent, bon), le revenu mensuel, le risque (1 à 7) et un score de confiance statistique (DSR, Student, époques, corrigé du nombre d\'essais).',
+          notions: NOTIONS,
           cautions: [
             'N\'invente aucun chiffre : cite les sorties des outils.',
             'Plus on essaie de combinaisons, plus un bon résultat peut venir du hasard : le score de confiance en tient compte.',
@@ -682,9 +697,13 @@ module.exports = function fxTools(ctx) {
       inputSchema: obj(Object.assign({ id: { type: 'string' }, mechanic: wArg, indexes: idx, capital: { type: 'number', description: 'capital du client (€) pour les montants (≥ capital des simulations)' }, name: { type: 'string' }, save: { type: 'boolean' },
         trials: { type: 'number', description: 'nombre d\'essais à déclarer pour la confiance (défaut : variantes de la stratégie dans l\'historique × 2 + batchs comparés)' } }, FILT), ['id', 'mechanic']),
       handler: async (a) => {
-        const b = getBatch(a.id), w = normW(a.mechanic), L = pickEntries(b, a.indexes, a), R = await wdRows(L, w);
+        const b = getBatch(a.id), w = normW(a.mechanic), L = pickEntries(b, a.indexes, a);
+        let R = await wdRows(L, w);
+        // sans retrait : le FX reprend les résultats actuels enregistrés (comme « Créer un FX » dans la page)
+        if (!w) { const byE = new Map(L.map((e) => [e.key, e])); R = R.map((r) => FC.fxRowFromRecord(r, byE.get(r.key))); }
         if (R.length < 3) fail('Il faut au moins 3 simulations relancées (batch plus grand).');
         const e0 = L[0], nameW = a.mechanic === 'none' || !w ? 'Sans retrait' : wName(a.mechanic, w);
+        const savedS = store.strategies().find((x) => x.name === e0.name), outdated = savedS ? L.filter((e) => e.strategy && verSig(e.strategy) !== verSig(savedS)).length : 0;
         const fx = FC.fxFromRows(R, { name: e0.name, strategy: e0.strategy, config: e0.config, pair: e0.pair, leverage: e0.leverage, dataLabel: e0.data, synthetic: L.some((e) => /simul/i.test(e.data || '')),
           mech: { name: nameW, w: w || { on: false, mode: 'periodic', type: 'none', value: 0 } }, other: { name: '—' }, trials: a.trials || trialsFor(e0.name, batches.get().length), eras: eraStore.get().length ? eraStore.get() : undefined });
         if (!w) fx.income = Object.assign(fx.income, { desc: 'pas de retrait partiel durant la période de trading', perMonthPct: 0, fixedPct: null });
@@ -692,7 +711,7 @@ module.exports = function fxTools(ctx) {
         fx.batch = b.id; fx.keys = R.map((r) => r.key);
         const capital = Math.max(fx.capital, Number(a.capital) || fx.capital);
         if (a.save) saveFx(fx);
-        return Object.assign({ saved: !!a.save }, fxView(fx, capital, true));
+        return Object.assign({ saved: !!a.save, strategyOutdated: outdated ? { simulations: outdated + ' / ' + L.length, changes: versionDiff(L.find((e) => e.strategy && verSig(e.strategy) !== verSig(savedS)).strategy, savedS).map((d) => d.t + ' ' + d.txt), hint: 'Ces simulations utilisent une ancienne version de la stratégie : demander à l\'utilisateur, puis resimulate_batch replace=true avant build_fx.' } : undefined }, fxView(fx, capital, true));
       },
     },
     {
@@ -904,15 +923,20 @@ module.exports = function fxTools(ctx) {
     {
       name: 'fx_ea',
       description: '« ⬇ EA (.mq5) » d\'un FX : l\'Expert Advisor MetaTrader 5 du plan (stratégie, paire, levier, capital ; taille des positions comme le backtest). Le retrait n\'est pas dans l\'EA : il se fait à la main.',
-      inputSchema: obj({ id: { type: 'string' }, timeframe: { type: 'string', enum: ['M15', 'M30', 'H1', 'H4', 'D1'] }, maxLots: { type: 'number' }, outputPath: { type: 'string' }, includeCode: { type: 'boolean' } }, ['id']),
+      inputSchema: obj({ id: { type: 'string' }, latest: { type: 'boolean', description: 'défaut true : EA avec la dernière version enregistrée de la stratégie ; false : version du FX' }, timeframe: { type: 'string', enum: ['M15', 'M30', 'H1', 'H4', 'D1'] }, maxLots: { type: 'number' }, outputPath: { type: 'string' }, includeCode: { type: 'boolean' } }, ['id']),
       handler: async (a) => {
         const fx = getFx(a.id);
         if (!fx.strategy.data) fail('Ce FX n\'a pas gardé sa stratégie.');
         const c = fx.strategy.config || {}, br = c.broker || {};
-        const r = await callTool('generate_ea', { strategy: Object.assign(strategyView(fx.strategy.data), { name: fx.strategy.data.name || fx.strategy.name }), pair: fx.strategy.pair || c.pair || 'EUR/USD',
+        // l'EA suit la dernière version enregistrée de la stratégie (latest=false : version du FX)
+        const savedS = store.strategies().find((x) => x.name === fx.strategy.name), newer = savedS && verSig(savedS) !== verSig(fx.strategy.data);
+        const useS = newer && a.latest !== false ? savedS : fx.strategy.data;
+        const r = await callTool('generate_ea', { strategy: Object.assign(strategyView(useS), { name: fx.strategy.name }), pair: fx.strategy.pair || c.pair || 'EUR/USD',
           timeframe: a.timeframe || br.tf || 'D1', sizing: 'backtest', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, maxLots: a.maxLots || Number(br.maxLots) || 10,
           outputPath: a.outputPath, includeCode: a.includeCode });
-        return Object.assign({ fx: fx.name, capital: Math.round(fx.capital), withdrawal: fx.income.desc + ' (à faire à la main)' }, r);
+        return Object.assign({ fx: fx.name, capital: Math.round(fx.capital), withdrawal: fx.income.desc + ' (à faire à la main)',
+          strategyVersion: newer ? (a.latest !== false ? 'version actuelle (plus récente que le FX : à signaler à l\'utilisateur, et refaire le FX pour qu\'il corresponde)' : 'version du FX (une version plus récente existe)') : 'version du FX (à jour)',
+          changesSinceFx: newer ? versionDiff(fx.strategy.data, savedS).map((d) => d.t + ' ' + d.txt) : undefined }, r);
       },
     },
     {
