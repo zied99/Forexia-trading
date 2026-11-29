@@ -1,4 +1,4 @@
-@import url("planview.css?v=1.2.114");
+@import url("planview.css?v=1.2.115");
 :root {
   --pv-bg: #f5f3ee; --pv-panel: #ffffff; --pv-soft: #f1efe9; --pv-text: #13231f; --pv-muted: #5f6b67; --pv-border: #e4e0d6;
   --pv-accent: #0f6e56; --pv-accent-ink: #ffffff; --pv-accent-ink2: #0f6e56; --pv-accent-soft: #d5ece4;
@@ -137,3 +137,32 @@ button { font: inherit; }
   #clFolio .cl-table td.cl-acts-td { display: block; border-top: 1px solid var(--pv-border); padding-top: 10px; }
   #clFolio .cl-acts { justify-content: stretch; } #clFolio .cl-acts button { flex: 1; padding: 9px 12px; }
 }
+
+/* suivi d'un plan : barre de progression (ne recule jamais), courbe, historique */
+.cl-bar { display: grid; gap: 4px; margin: 2px 0 4px; min-width: 120px; }
+.cl-bar small { color: var(--pv-muted); font-size: 11.5px; }
+.cl-bar-track { position: relative; height: 8px; border-radius: 999px; background: var(--pv-soft); border: 1px solid var(--pv-border); }
+.cl-bar.big .cl-bar-track { height: 30px; border-radius: 8px; border: 2px solid var(--pv-text); background: var(--pv-panel); }
+.cl-bar-fill { position: absolute; inset: 0 auto 0 0; background: var(--pv-accent); border-radius: inherit; transition: width .4s ease; }
+.cl-bar.big .cl-bar-fill { border-radius: 5px 0 0 5px; background: linear-gradient(90deg, var(--pv-accent), color-mix(in srgb, var(--pv-accent) 70%, #2fb487)); }
+.cl-bar-wd { position: absolute; top: -6px; bottom: -6px; width: 3px; margin-left: -1px; background: #e8772e; border-radius: 2px; }
+.cl-bar-wds { position: relative; height: 18px; }
+.cl-bar-wds span { position: absolute; transform: translateX(-50%); color: #e8772e; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.cl-bar-time, .cl-bar-labels { position: relative; display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; color: var(--pv-text); }
+.cl-bar-labels { margin-top: 6px; min-height: 20px; }
+.cl-bar-now { position: absolute; transform: translateX(-50%); color: var(--pv-muted); font-weight: 600; font-size: 12px; top: 0; }
+.cl-bar-now::after { display: none; }
+.cl-bar-cur { position: absolute; transform: translateX(-50%); color: var(--pv-accent-ink2); white-space: nowrap; }
+.cl-track-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.cl-track-kpis > div { background: var(--pv-soft); border-radius: 12px; padding: 10px 12px; display: grid; gap: 2px; }
+.cl-track-kpis span { font-size: 12px; color: var(--pv-muted); font-weight: 600; } .cl-track-kpis b { font-size: 18px; }
+.cl-track-kpis small.up { color: var(--pv-up); } .cl-track-kpis small.down { color: var(--pv-down); }
+.cl-curve { width: 100%; height: 120px; display: block; background: var(--pv-soft); border-radius: 12px; margin-top: 8px; }
+.cl-curve path { fill: none; stroke: var(--pv-accent); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.cl-curve line.cap { stroke: var(--pv-muted); stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; opacity: .7; }
+.cl-curve-l { display: flex; justify-content: space-between; font-size: 12px; color: var(--pv-muted); margin-top: 4px; }
+.cl-compare { margin: 8px 0 0; font-size: 15px; } .cl-compare b.up { color: var(--pv-up); } .cl-compare b.down { color: var(--pv-down); }
+.cl-trades { list-style: none; margin: 8px 0 0; padding: 0; display: grid; }
+.cl-trades li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; padding: 8px 0; border-top: 1px solid var(--pv-border); font-size: 14px; }
+.cl-trades li:first-child { border-top: 0; } .cl-trades b.up { color: var(--pv-up); } .cl-trades b.down { color: var(--pv-down); }
+@media (max-width: 640px) { .cl-track-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cl-bar.big .cl-bar-track { height: 24px; } }

@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.1.2"
+VERSION = "2.2"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -859,6 +859,28 @@ class PlanManager:
         return out
 
     def report(self, a, status, reason, state, stop=False):
+        name = a.get("label") or a.get("plan_id") or "plan"
+        if status in ("attente", "à valider"):
+            state.setdefault("waitSince", time.time())
+            if time.time() - state["waitSince"] > 1800 and state.get("waitAlert") != reason:
+                self.agent.alert("plan:%s:wait:%d" % (a["id"], int(state["waitSince"])) + ":" + str(abs(hash(reason)) % 10**8), "plan", "warn",
+                                 "Plan bloqué depuis 30 min : " + name, reason or "", a["id"])
+                state["waitAlert"] = reason
+        else:
+            state.pop("waitSince", None)
+            state.pop("waitAlert", None)
+        prev = a.get("status")
+        if status != prev:
+            acc = state.get("account") or {}
+            if status == "en cours":
+                self.agent.alert("plan:%s:start:%s" % (a["id"], state.get("startedAt") or int(time.time())), "plan", "info", "Plan lancé : " + name,
+                                 "%s sur %s, compte %s, capital %s, numéro magique %s." % (state.get("expert"), state.get("symbol"), acc.get("login"), a.get("capital"), a.get("magic")), a["id"])
+            elif status == "arrêté":
+                bad = "Perte maximale" in (reason or "")
+                self.agent.alert("plan:%s:stop:%d" % (a["id"], int(time.time())), "plan", "bad" if bad else "info",
+                                 ("Perte maximale atteinte : " if bad else "Plan arrêté : ") + name, reason or "", a["id"])
+            elif status == "erreur":
+                self.agent.alert("plan:%s:err:%d" % (a["id"], abs(hash(reason)) % 10**8), "plan", "bad", "Plan en erreur : " + name, reason or "", a["id"])
         old_state = a.get("agent_state") or {}
         if a.get("status") == status and (a.get("reason") or "") == (reason or "") and old_state == state and not stop:
             return
@@ -914,6 +936,12 @@ class PlanManager:
         eas_now = tr.ea_status(magic)
         if eas_now:
             st["ea"] = {k: eas_now.get(k) for k in ("equity", "tradeAllowed", "symbol")}
+            skipped = int(eas_now.get("lotsSkipped") or 0)
+            if skipped > int(st.get("lotsSeen") or 0):
+                self.agent.alert("plan:%s:lots:%d" % (a["id"], skipped), "plan", "warn", "Ordre trop petit : " + (a.get("label") or a.get("plan_id") or "plan"),
+                                 "L'EA n'a pas pu ouvrir de position : la taille calculée sur le capital du plan (%s) est inférieure au minimum du courtier (0,01 lot). "
+                                 "Augmentez le capital du plan ou le levier du FX." % a.get("capital"), a["id"])
+            st["lotsSeen"] = skipped
         if a.get("desired") == "stop" and a.get("status") == "arrêté" and not on_chart:
             return None  # plan terminé : plus rien à faire
         # plan lié à un compte : si ce MT5 est connecté à un autre compte, on ne touche à rien (sauf retirer l'EA)
@@ -958,6 +986,10 @@ class PlanManager:
             st["haltReason"] = "Perte maximale atteinte : l'EA a fermé ses positions et s'est arrêté"
             return self.report(a, "arrêté", st["haltReason"], st, stop=True)
         if on_chart:
+            new = (eas.get(a.get("plan_id")) or {}).get("hash")
+            if new and st.get("eaHash") and new != st["eaHash"]:
+                self.agent.alert("plan:%s:newea:%s" % (a["id"], new), "plan", "info", "Nouvelle version de l'EA : " + (a.get("label") or a.get("plan_id") or "plan"),
+                                 "Le plan tourne avec l'ancienne version. Pour passer à la nouvelle : Pause puis Reprendre.", a["id"])
             reason = ""
             if eas_now and eas_now.get("tradeAllowed") == "0":
                 reason = "L'EA n'a pas l'autorisation de trader : activez « Trading algo » dans MT5"
@@ -1123,6 +1155,16 @@ class Agent:
         self.last_snap = slot
         return True
 
+    def alert(self, key, kind, level, title, body="", activation=None):
+        """Alerte pour la page admin (et l'e-mail si configuré). Une même clé n'est enregistrée qu'une fois."""
+        try:
+            self.cloud.rest("POST", "rpc/agent_alert", {"p_key": key, "p_kind": kind, "p_level": level, "p_title": title[:200],
+                                                        "p_body": (body or "")[:2000], "p_activation": activation})
+        except AgentError as e:
+            if not getattr(self, "_alert_warned", False):
+                log("⚠ Alertes indisponibles (%s) : exécutez à nouveau supabase/schema.sql." % e)
+                self._alert_warned = True
+
     def heartbeat(self, info, positions=None):
         body = {"info": info, "seen_at": utc_now_iso()}
         if positions is not None:
@@ -1175,6 +1217,10 @@ class Agent:
                 self.plans_err = str(e)
             self.heartbeat(info, positions)
             snapped = self.snapshot(acc, positions)
+            if acc.get("margin") and acc.get("marginLevel") and acc["marginLevel"] < 300:
+                self.alert("margin:" + time.strftime("%Y%m%d%H"), "marge", "bad" if acc["marginLevel"] < 150 else "warn",
+                           "Niveau de marge bas : %d %%" % acc["marginLevel"], "Compte %s, valeur %s %s, marge utilisée %s." % (
+                               acc.get("login"), acc.get("equity"), acc.get("currency"), acc.get("margin")))
             msg = "OK : compte %s, valeur %s %s, %d position(s), %d opération(s) envoyée(s)%s" % (
                 acc.get("login"), acc.get("equity"), acc.get("currency"), len(positions), n, ", photo du compte" if snapped else "")
             if msg != self.last_err or n or snapped:
@@ -1184,6 +1230,8 @@ class Agent:
         except AgentError as e:
             if "MetaTrader" in str(e) or "MT5" in str(e):
                 self.reader.close()
+                if self.claimed:
+                    self.alert("mt5:" + time.strftime("%Y%m%d%H"), "mt5", "bad", "MT5 injoignable", str(e))
                 try:
                     self.heartbeat(dict(base, mt5=False, error=str(e)))
                 except AgentError:

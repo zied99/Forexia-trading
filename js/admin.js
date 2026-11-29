@@ -46,6 +46,7 @@
     $('adOps').hidden = which !== 'ops';
     $('adPlans').hidden = which !== 'plans';
     $('adDoc').hidden = which !== 'doc';
+    $('adAlerts').hidden = which !== 'alerts';
     $('adNav').hidden = which === 'login';
     $('adUser').hidden = which === 'login';
     document.querySelectorAll('.cl-tab').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === which)));
@@ -328,13 +329,65 @@
   });
   renderDocCmds();
 
-  function render() { if (view === 'doc') return; if (view === 'ops') renderOps(); else if (view === 'plans') renderPlans(); else renderOverview(); }
+  // ---------- alertes ----------
+  let alerts = [], prefs = null, alertsErr = '';
+  async function loadAlerts() {
+    try { alerts = await C.listAlerts(200); alertsErr = ''; } catch (e) { if (e.code === 'auth') throw e; alerts = []; alertsErr = e.message; }
+    const n = alerts.filter((a) => !a.read_at).length;
+    $('adAlCount').textContent = n; $('adAlCount').hidden = !n;
+    document.title = (n ? '(' + n + ') ' : '') + 'Forexia — Administration';
+  }
+  const LEVEL = { bad: ['bad', 'Critique'], warn: ['warn', 'Avertissement'], info: ['info', 'Info'] };
+  function renderAlerts() {
+    const p = prefs || { email: '', email_on: false, email_levels: ['bad', 'warn'] }, lv = (k) => (p.email_levels || []).includes(k);
+    const byM = new Map(machines.map((m) => [m.id, m.name || m.id]));
+    let h = '<div class="cl-intro"><h1>Alertes</h1><p>Ce que l\'agent et la base signalent : plans lancés, arrêtés, en erreur ou bloqués, ordres trop petits, nouvelle version d\'un EA, marge basse, MT5 injoignable, machine silencieuse, nouvelle demande d\'un client.</p></div>';
+    if (alertsErr) h += '<p class="cl-warn">' + esc(/alerts|schema/.test(alertsErr) ? 'Alertes indisponibles : exécutez à nouveau supabase/schema.sql dans Supabase.' : alertsErr) + '</p>';
+    h += '<details class="ad-card ad-mail"' + (p.email_on ? '' : ' open') + '><summary><b>✉️ Recevoir les alertes par e-mail</b> ' + (p.email_on ? '<span class="ad-badge ok">activé · ' + esc(p.email) + '</span>' : '<span class="ad-badge">désactivé</span>') + '</summary>' +
+      '<div class="ad-mail-row"><label class="cl-field">Adresse e-mail<input id="adMail" type="email" value="' + esc(p.email || '') + '" placeholder="votre adresse"></label>' +
+      '<label class="ad-gen-check"><input type="checkbox" id="adMailOn"' + (p.email_on ? ' checked' : '') + '> Envoyer</label>' +
+      '<span class="ad-mail-lv">Niveaux : <label><input type="checkbox" data-lv="bad"' + (lv('bad') ? ' checked' : '') + '> Critiques</label><label><input type="checkbox" data-lv="warn"' + (lv('warn') ? ' checked' : '') + '> Avertissements</label><label><input type="checkbox" data-lv="info"' + (lv('info') ? ' checked' : '') + '> Infos</label></span>' +
+      '<button type="button" class="cl-primary small" id="adMailSave">Enregistrer</button><button type="button" class="cl-ghost small" id="adMailTest">Envoyer un test</button></div>' +
+      '<ol class="ad-mail-help"><li>Créez un compte gratuit sur <a href="https://resend.com" target="_blank" rel="noopener">resend.com</a> <b>avec l\'adresse qui doit recevoir les alertes</b> (sans domaine à vous, Resend n\'envoie qu\'à cette adresse).</li>' +
+      '<li>Resend → API Keys → Create API Key → copiez la clé (<code>re_…</code>).</li>' +
+      '<li>Supabase → SQL Editor : <code>select vault.create_secret(\'re_VOTRE_CLE\', \'resend_api_key\');</code> → Run (une seule fois ; la clé reste chiffrée dans Supabase, jamais dans la page).</li>' +
+      '<li>Ici : votre adresse, cochez « Envoyer », choisissez les niveaux, Enregistrer, puis « Envoyer un test » (regardez aussi les indésirables).</li></ol></details>';
+    const unread = alerts.filter((a) => !a.read_at).length;
+    h += '<div class="ad-sub"><h3>' + alerts.length + ' alerte(s)' + (unread ? ' · ' + unread + ' non lue(s)' : '') + '</h3>' + (unread ? '<button type="button" class="cl-ghost small" id="adAlRead">Tout marquer comme lu</button>' : '') + '</div>';
+    if (!alerts.length) h += '<p class="ad-empty">Aucune alerte pour l\'instant.</p>';
+    else h += '<ul class="ad-alist">' + alerts.map((a) => { const [cls, txt] = LEVEL[a.level] || LEVEL.info;
+      return '<li class="' + cls + (a.read_at ? '' : ' unread') + '"><div class="ad-al-head"><span class="ad-badge ' + cls + '">' + txt + '</span><b>' + esc(a.title) + '</b><span class="ad-muted">' + fdate(a.at) +
+        (a.machine_id ? ' · ' + esc(byM.get(a.machine_id) || a.machine_id) : '') + (a.emailed_at ? ' · ✉️' : '') + '</span></div>' + (a.body ? '<p>' + esc(a.body) + '</p>' : '') + '</li>'; }).join('') + '</ul>';
+    $('adAlerts').innerHTML = h;
+  }
+  $('adAlerts').addEventListener('click', async (ev) => {
+    const id = ev.target.id;
+    if (id === 'adAlRead') { try { await C.markAlertsRead(); await loadAlerts(); renderAlerts(); } catch (e) { toast(e.message); } }
+    if (id === 'adMailSave' || id === 'adMailTest') {
+      const email = $('adMail').value.trim(), levels = Array.from(document.querySelectorAll('[data-lv]:checked')).map((x) => x.dataset.lv);
+      if ($('adMailOn').checked && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Adresse e-mail invalide.');
+      try {
+        prefs = { email: email, email_on: $('adMailOn').checked, email_levels: levels.length ? levels : ['bad'] };
+        await C.putAdminPrefs(prefs);
+        if (id === 'adMailTest') {
+          if (!prefs.email_on) return toast('Cochez « Envoyer » puis réessayez.');
+          await C.addAlert({ key: 'test:' + Date.now(), kind: 'test', level: prefs.email_levels[0], title: 'Test des alertes Forexia', body: 'Si vous lisez ce message, les alertes par e-mail fonctionnent.' });
+          await loadAlerts(); renderAlerts();
+          const t = alerts.find((a) => a.kind === 'test');
+          toast(t && t.emailed_at ? 'Test envoyé à ' + email + ' (vérifiez aussi les indésirables).' : 'Alerte de test créée, mais pas d\'e-mail : clé Resend absente du Vault, ou script SQL à relancer.');
+        } else { toast('Préférences enregistrées.'); renderAlerts(); }
+      } catch (e) { toast(/admin_prefs|schema/.test(e.message) ? 'Exécutez à nouveau supabase/schema.sql dans Supabase.' : e.message); }
+    }
+  });
+
+  function render() { if (view === 'doc') return; if (view === 'alerts') return renderAlerts(); if (view === 'ops') renderOps(); else if (view === 'plans') renderPlans(); else renderOverview(); }
 
   // ---------- données ----------
   async function refresh(full) {
     $('adLive').classList.add('busy');
     try {
       [machines, acts, settings] = await Promise.all([C.listMachines(), C.listActivations(), C.listSettings().catch(() => [])]);
+      await loadAlerts().catch(() => {});
       const needSnaps = full || Date.now() - snapAt > 5 * 60e3;
       await Promise.all(machines.map(async (m) => {
         // opérations : tout la première fois, ensuite seulement les nouvelles (fusion par ticket)
@@ -346,7 +399,7 @@
       }));
       if (needSnaps) snapAt = Date.now();
       $('adLive').classList.remove('err'); $('adLive').title = 'Actualisé à ' + new Date().toLocaleTimeString('fr-FR') + ' (toutes les ' + REFRESH_S + ' s)';
-      if (!document.querySelector('#adOps input:focus, #adOverview input:focus, #adOverview select:focus') && $('adLink').hidden) render();
+      if (!document.querySelector('#adOps input:focus, #adOverview input:focus, #adOverview select:focus, #adAlerts input:focus') && $('adLink').hidden) render();
     } catch (e) {
       if (e.code === 'auth') { stop(); show('login'); return; }
       $('adLive').classList.add('err'); $('adLive').title = e.message;
@@ -413,6 +466,12 @@
   document.querySelectorAll('.cl-tab').forEach((b) => b.addEventListener('click', async () => {
     view = b.dataset.view; show(view); render();
     if (view === 'plans') { try { await loadPlans(); } catch (e) { return show('login'); } if (view === 'plans') renderPlans(); }
+    if (view === 'alerts') {
+      try { await loadAlerts(); if (!prefs) prefs = await C.getAdminPrefs().catch(() => null); } catch (e) { return show('login'); }
+      if (view !== 'alerts') return;
+      renderAlerts();
+      if (alerts.some((a) => !a.read_at)) setTimeout(async () => { if (view !== 'alerts') return; try { await C.markAlertsRead(); await loadAlerts(); } catch (e) { /* plus tard */ } }, 4000);
+    }
   }));
   $('adOverview').addEventListener('submit', async (ev) => {
     if (ev.target.id !== 'adClaim') return;

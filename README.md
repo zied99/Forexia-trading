@@ -675,3 +675,8 @@ l'arrêt d'urgence. Détails : `docs/pc-trading.md`.
 Plusieurs comptes MT5 : un MT5 installé par compte et un agent par MT5 (`--instance`, `--terminal`). Le client active un
 plan sans choisir de compte : sa demande attend dans la page admin (« Demandes à attribuer »), où l'admin choisit le compte
 de trading, ce qui la valide et la lance, ou la refuse (voir `docs/pc-trading.md`).
+
+#### Étape 3 : suivi client et alertes
+Page client : « Suivi » d'un plan lancé (barre de progression qui ne recule jamais vers le gain médian promis, retraits
+marqués, courbe du plan, comparaison avec la simulation, historique des trades). Page admin : onglet « 🔔 Alertes »
+(agent, nouvelles demandes, machines silencieuses via pg_cron) et envoi par e-mail via Resend (clé dans Supabase Vault).

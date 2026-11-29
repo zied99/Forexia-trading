@@ -138,3 +138,16 @@ compte (numéro et serveur), validé, reçoit son numéro magique, et l'agent de
 « Refuser » (raison affichée au client). Si le MT5 se connecte à un autre compte, l'agent retire l'EA du plan, ne touche
 pas aux positions et affiche « MT5 est connecté au compte X ; ce plan est lié au compte Y ».
 Fichiers de l'exemplaire : `%APPDATA%\Forexia\agent-compte2.json` et `agent-compte2.log`.
+
+## Étape 3 : suivi client et alertes
+
+- **Page client → Suivi** (sur chaque plan lancé) : barre de progression qui ne recule jamais (remplie par le meilleur gain
+  atteint, retraits compris, jusqu'au gain médian promis en fin de plan ; un trait orange marque chaque retrait), courbe
+  de la valeur du plan, comparaison avec la simulation au même mois, historique des trades. Une mini-barre figure aussi
+  dans le portefeuille.
+- **Page admin → 🔔 Alertes** : alertes de l'agent (plan lancé, arrêté, en erreur, bloqué depuis 30 min, perte maximale,
+  ordre trop petit, nouvelle version de l'EA, marge basse, MT5 injoignable), de la base (nouvelle demande d'un client,
+  machine silencieuse : contrôle toutes les 5 minutes par pg_cron). Chaque alerte n'est enregistrée qu'une fois.
+- **E-mail** : compte gratuit Resend (avec l'adresse qui reçoit les alertes), clé API enregistrée dans Supabase Vault
+  (`select vault.create_secret('re_…', 'resend_api_key');`), puis adresse et niveaux dans l'onglet Alertes. L'envoi part
+  de Supabase (pg_net) : rien sur le PC. Supabase → Database → Extensions : pg_cron et pg_net activés.

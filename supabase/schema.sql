@@ -326,3 +326,125 @@ drop trigger if exists activations_magic on public.activations;
 create trigger activations_magic before insert or update of machine_id on public.activations for each row execute function public.activation_magic();
 
 notify pgrst, 'reload schema';
+
+-- ============================================================================
+-- Étape 3 : alertes (page admin, onglet « Alertes ») et envoi par e-mail.
+-- Les alertes viennent de l'agent (plan lancé, arrêté, en erreur, bloqué, taille minimale, marge basse…), de la base
+-- (nouvelle demande d'un client, machine silencieuse) ou de la page admin (test). Chaque alerte a une clé : la même
+-- clé n'est enregistrée qu'une fois (pas de doublons). E-mail : via Resend (clé dans Supabase Vault), voir l'onglet Alertes.
+-- ============================================================================
+create table if not exists public.alerts (
+  id         bigint generated always as identity primary key,
+  owner      uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  machine_id text        references public.machines (id) on delete cascade,
+  activation_id text,
+  key        text        not null,
+  kind       text        not null,
+  level      text        not null default 'info' check (level in ('info', 'warn', 'bad')),
+  title      text        not null check (char_length(title) <= 200),
+  body       text        check (char_length(body) <= 2000),
+  at         timestamptz not null default now(),
+  read_at    timestamptz,
+  emailed_at timestamptz,
+  unique (owner, key)
+);
+create index if not exists alerts_owner_at on public.alerts (owner, at desc);
+
+create table if not exists public.admin_prefs (
+  owner        uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  email        text check (char_length(email) <= 200),
+  email_on     boolean not null default false,
+  email_levels text[]  not null default '{bad,warn}',
+  updated_at   timestamptz not null default now()
+);
+
+alter table public.alerts      enable row level security;
+alter table public.admin_prefs enable row level security;
+drop policy if exists "Forexia : mes alertes"   on public.alerts;
+drop policy if exists "Forexia : mes préférences admin" on public.admin_prefs;
+create policy "Forexia : mes alertes" on public.alerts for all to authenticated using (owner = auth.uid()) with check (owner = auth.uid());
+create policy "Forexia : mes préférences admin" on public.admin_prefs for all to authenticated using (owner = auth.uid()) with check (owner = auth.uid());
+revoke all on public.alerts, public.admin_prefs from anon;
+grant select, insert, update, delete on public.alerts, public.admin_prefs to authenticated;
+
+-- l'agent signale un évènement de sa machine (l'alerte appartient au propriétaire de la machine)
+create or replace function public.agent_alert(p_key text, p_kind text, p_level text, p_title text, p_body text, p_activation text default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare m public.machines;
+begin
+  select * into m from public.machines where agent = auth.uid() and owner is not null order by created_at limit 1;
+  if m.id is null then return; end if;
+  insert into public.alerts (owner, machine_id, activation_id, key, kind, level, title, body)
+  values (m.owner, m.id, p_activation, left(m.id || ':' || p_key, 300), left(p_kind, 40),
+          case when p_level in ('info', 'warn', 'bad') then p_level else 'info' end, left(p_title, 200), left(p_body, 2000))
+  on conflict (owner, key) do nothing;
+end $$;
+revoke all on function public.agent_alert(text, text, text, text, text, text) from public, anon;
+grant execute on function public.agent_alert(text, text, text, text, text, text) to authenticated;
+
+-- nouvelle demande d'un client (plan activé sans compte) → alerte pour l'admin
+create or replace function public.alert_new_request() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.machine_id is null and new.mode = 'auto' then
+    insert into public.alerts (owner, activation_id, key, kind, level, title, body)
+    values (new.owner, new.id, 'request:' || new.id, 'demande', 'warn', 'Nouvelle demande : ' || coalesce(new.label, new.plan_id, 'plan'),
+            'Capital ' || coalesce(new.capital::text, '?') || ' €. À attribuer à un compte de trading dans la page admin.')
+    on conflict (owner, key) do nothing;
+  end if;
+  return new;
+end $$;
+drop trigger if exists activations_alert on public.activations;
+create trigger activations_alert after insert on public.activations for each row execute function public.alert_new_request();
+
+-- machines silencieuses (PC éteint, Internet coupé) : contrôle toutes les 5 minutes par pg_cron
+create or replace function public.check_silent_machines() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.alerts (owner, machine_id, key, kind, level, title, body)
+  select m.owner, m.id, 'silent:' || m.id || ':' || coalesce(m.seen_at::text, 'jamais'), 'silence', 'bad',
+         'Machine silencieuse : ' || coalesce(m.name, m.id),
+         'Dernier relevé de l''agent : ' || coalesce(to_char(m.seen_at at time zone 'Europe/Paris', 'DD/MM HH24:MI'), 'jamais') ||
+         '. Le PC, Internet ou l''agent est arrêté : les plans de ce compte ne sont plus surveillés.'
+    from public.machines m
+   where m.owner is not null and m.seen_at < now() - interval '5 minutes'
+  on conflict (owner, key) do nothing;
+end $$;
+
+-- envoi par e-mail (Resend) : la clé est dans Supabase Vault sous le nom « resend_api_key »
+create or replace function public.alert_email() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare p public.admin_prefs; k text;
+begin
+  select * into p from public.admin_prefs where owner = new.owner;
+  if p.owner is null or not p.email_on or coalesce(p.email, '') = '' or not (new.level = any (p.email_levels)) then return new; end if;
+  begin
+    execute 'select decrypted_secret from vault.decrypted_secrets where name = ''resend_api_key'' limit 1' into k;
+    if k is null then return new; end if;
+    execute 'select net.http_post(url := $1, headers := $2, body := $3)' using
+      'https://api.resend.com/emails',
+      jsonb_build_object('Authorization', 'Bearer ' || k, 'Content-Type', 'application/json'),
+      jsonb_build_object('from', 'Forexia <onboarding@resend.dev>', 'to', jsonb_build_array(p.email),
+        'subject', 'Forexia · ' || new.title,
+        'text', new.title || E'\n\n' || coalesce(new.body, '') || E'\n\nPage admin : https://zied99.github.io/Forexia-trading/admin.html');
+    update public.alerts set emailed_at = now() where id = new.id;
+  exception when others then
+    null;  -- pas d'e-mail possible (extension pg_net ou Vault absente) : l'alerte reste dans la page admin
+  end;
+  return new;
+end $$;
+drop trigger if exists alerts_email on public.alerts;
+create trigger alerts_email after insert on public.alerts for each row execute function public.alert_email();
+
+-- extensions de Supabase (ignorées si absentes)
+do $$ begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_net') then create extension if not exists pg_net with schema extensions; end if;
+  if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
+    create extension if not exists pg_cron;
+    perform cron.unschedule(jobid) from cron.job where jobname = 'forexia-silence';
+    perform cron.schedule('forexia-silence', '*/5 * * * *', 'select public.check_silent_machines()');
+  end if;
+exception when others then raise notice 'Extensions pg_net / pg_cron non activées : %', sqlerrm;
+end $$;
+
+notify pgrst, 'reload schema';

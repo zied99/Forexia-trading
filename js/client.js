@@ -10,6 +10,7 @@
   let plans = [], view = 'plans', authMode = 'signin', choosing = null;
   // trading réel (étape 2) : machines reliées, plans activés, résultats par numéro magique
   let machines = [], acts = [], opsBy = {}, liveErr = '', activating = null, liveTimer = null;
+  const snapsBy = {}, snapsAt = {}; // photos du compte par machine (rechargées toutes les 5 minutes)
   const amounts = {}; // montant saisi par plan
 
   const folio = () => { try { return JSON.parse(localStorage.getItem(FOLIO_KEY)) || []; } catch (e) { return []; } };
@@ -37,7 +38,7 @@
     $('clDetailBody').innerHTML = PV.detailHtml(p, amounts[p.fxId] || p.minCapital, { chosen: !PREVIEW && folio().some((x) => x.planId === p.fxId), preview: PREVIEW });
   }
   function openDetail(id) { detailId = id; renderDetail(); $('clDetail').hidden = false; document.body.style.overflow = 'hidden'; $('clDetailBody').scrollTop = 0; }
-  function closeDetail() { $('clDetail').hidden = true; detailId = null; document.body.style.overflow = ''; }
+  function closeDetail() { $('clDetail').hidden = true; detailId = null; trackId = null; document.body.style.overflow = ''; }
   // ---------- plans activés (lancés par l'agent du PC de trading) ----------
   const STATUS = {
     'à attribuer': ['info', 'Demande transmise'], 'refusé': ['bad', 'Refusée'], attente: ['warn', 'En attente'], 'à valider': ['warn', 'À valider'], 'démarrage': ['info', 'Démarrage'], 'en cours': ['ok', 'En cours'],
@@ -55,7 +56,8 @@
     const m = machines.find((y) => y.id === a.machine_id), L = opsBy[a.id] || [];
     let realized = 0; L.forEach((o) => { if (o.kind !== 'solde') realized += (o.profit || 0) + (o.swap || 0) + (o.commission || 0) + (o.fee || 0); });
     let floating = 0, open = 0; ((m && m.positions) || []).forEach((p) => { if (Number(p.magic) === Number(a.magic)) { floating += (p.profit || 0) + (p.swap || 0); open++; } });
-    return { value: (Number(a.capital) || 0) + realized + floating, result: realized + floating, open: open, trades: L.filter((o) => o.entry !== 'in' && (o.kind === 'achat' || o.kind === 'vente')).length };
+    const withdrawn = ((a.data && a.data.withdrawals) || []).reduce((t, w) => t + (Number(w.amount) || 0), 0);
+    return { value: (Number(a.capital) || 0) + realized + floating - withdrawn, result: realized + floating, withdrawn: withdrawn, open: open, trades: L.filter((o) => o.entry !== 'in' && (o.kind === 'achat' || o.kind === 'vente')).length };
   }
   async function loadLive() {
     if (PREVIEW || !C.session) return;
@@ -68,6 +70,11 @@
       await Promise.all(Object.keys(byM).map(async (mid) => {
         const L = await C.listOpsByMagic(mid, byM[mid].map((a) => a.magic));
         byM[mid].forEach((a) => { opsBy[a.id] = L.filter((o) => Number(o.magic) === Number(a.magic) && o.at >= (a.started_at || '')); });
+        if (!snapsAt[mid] || Date.now() - snapsAt[mid] > 5 * 60e3) {
+          const since = byM[mid].map((a) => a.started_at || '').sort()[0] || new Date(Date.now() - 30 * 86400e3).toISOString();
+          snapsBy[mid] = await C.listSnaps(mid, since).catch(() => snapsBy[mid] || []);
+          snapsAt[mid] = Date.now();
+        }
       }));
       liveErr = '';
     } catch (e) {
@@ -75,6 +82,80 @@
       liveErr = e.code === 'schema' || /activations|machine/.test(e.message) ? 'Suivi du trading indisponible : exécutez à nouveau supabase/schema.sql dans Supabase.' : e.message;
     }
   }
+  // ---------- suivi d'un plan activé : barre de progression, courbe, comparaison, historique ----------
+  const opNet = (o) => (o.profit || 0) + (o.swap || 0) + (o.commission || 0) + (o.fee || 0);
+  /** Objectif (gain médian promis à la fin de la durée conseillée) et progression qui ne recule jamais. */
+  function progressOf(a, series) {
+    const p = (a.data && a.data.plan) || plans.find((x) => x.fxId === a.plan_id) || {};
+    const cap = Number(a.capital) || 0, med = p.withWithdrawal ? p.withWithdrawal.total : p.withoutWithdrawal ? p.withoutWithdrawal.usual : null;
+    const target = med != null ? (cap * (med - 100)) / 100 : 0;
+    const wds = ((a.data && a.data.withdrawals) || []).slice().sort((x, y) => (x.at < y.at ? -1 : 1));
+    const withdrawnAt = (t) => wds.filter((w) => w.at <= t).reduce((s2, w) => s2 + (Number(w.amount) || 0), 0);
+    let best = 0;
+    series.forEach((pt) => { best = Math.max(best, pt.value - cap + withdrawnAt(pt.at)); });
+    const marks = wds.map((w) => { let b2 = 0; series.forEach((pt) => { if (pt.at <= w.at) b2 = Math.max(b2, pt.value - cap + withdrawnAt(pt.at)); }); return { amount: Number(w.amount) || 0, gain: b2 }; });
+    const months = Math.max(0, (Date.now() - new Date(a.started_at || Date.now()).getTime()) / (30.44 * 86400e3));
+    return { p, cap, target, best, pct: target > 0 ? Math.min(100, (best / target) * 100) : 0, over: target > 0 && best > target, marks, months, reco: p.recoMonths || 12, med };
+  }
+  function seriesOf(a, snaps) {
+    const m = machines.find((y) => y.id === a.machine_id), L = (opsBy[a.id] || []).slice().sort((x, y) => (x.at < y.at ? -1 : 1)), cap = Number(a.capital) || 0;
+    const realizedAt = (t) => L.filter((o) => o.at <= t && o.kind !== 'solde').reduce((s2, o) => s2 + opNet(o), 0);
+    const wds = (a.data && a.data.withdrawals) || [], withdrawnAt = (t) => wds.filter((w) => w.at <= t).reduce((s2, w) => s2 + (Number(w.amount) || 0), 0);
+    const out = [{ at: a.started_at, value: cap }];
+    (snaps || []).forEach((sn) => { const b = sn.data && sn.data.byMagic && sn.data.byMagic[String(a.magic)]; out.push({ at: sn.at, value: cap + realizedAt(sn.at) + ((b && b.floating) || 0) - withdrawnAt(sn.at) }); });
+    out.push({ at: new Date().toISOString(), value: liveValue(a).value });
+    return out.filter((x) => x.at >= (a.started_at || ''));
+  }
+  function barHtml(g, big) {
+    const eur0 = (v) => PV.money.format(v);
+    if (!(g.target > 0)) return '<p class="cl-hint">Pas d\'objectif de gain pour ce plan.</p>';
+    const tPos = Math.min(100, (g.months / g.reco) * 100);
+    let h = '<div class="cl-bar' + (big ? ' big' : '') + '">';
+    if (big) h += '<div class="cl-bar-time"><span>0 mois</span><span class="cl-bar-now" style="left:' + Math.max(22, Math.min(78, tPos)).toFixed(1) + '%">mois ' + Math.floor(g.months) + '</span><span>' + PV.months(g.reco) + '</span></div>';
+    h += '<div class="cl-bar-track"><div class="cl-bar-fill" style="width:' + g.pct.toFixed(1) + '%"></div>' +
+      g.marks.map((w) => '<i class="cl-bar-wd" style="left:' + Math.min(100, (w.gain / g.target) * 100).toFixed(1) + '%" title="Retrait de ' + eur0(w.amount) + '"></i>').join('') + '</div>';
+    if (big) {
+      h += '<div class="cl-bar-labels"><span>' + eur0(g.cap) + '</span><span class="cl-bar-cur" style="left:' + Math.max(22, Math.min(74, g.pct)).toFixed(1) + '%">' + eur0(g.cap + g.best) + ' (' + Math.round(g.pct) + ' %)</span><span>' + eur0(g.cap + g.target) + '</span></div>';
+      if (g.marks.length) h += '<div class="cl-bar-wds">' + g.marks.map((w) => '<span style="left:' + Math.max(6, Math.min(94, (w.gain / g.target) * 100)).toFixed(1) + '%">retrait −' + eur0(w.amount) + '</span>').join('') + '</div>';
+    }
+    else h += '<small>' + Math.round(g.pct) + ' % de l\'objectif' + (g.over ? ' · dépassé' : '') + '</small>';
+    return h + '</div>';
+  }
+  function curveHtml(series, cap) {
+    if (series.length < 3) return '<p class="cl-hint">La courbe se dessine au fil des relevés (un toutes les 15 minutes).</p>';
+    const W = 600, H = 120, t0 = new Date(series[0].at).getTime(), t1 = new Date(series[series.length - 1].at).getTime() || t0 + 1;
+    let lo = Math.min(cap, ...series.map((x) => x.value)), hi = Math.max(cap, ...series.map((x) => x.value)); if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+    const X = (x) => ((new Date(x.at).getTime() - t0) / Math.max(1, t1 - t0)) * W, Y = (v) => H - 6 - ((v - lo) / (hi - lo)) * (H - 12);
+    const d = series.map((x, i) => (i ? 'L' : 'M') + X(x).toFixed(1) + ' ' + Y(x.value).toFixed(1)).join(' ');
+    return '<svg class="cl-curve" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Valeur du plan"><line x1="0" x2="' + W + '" y1="' + Y(cap).toFixed(1) + '" y2="' + Y(cap).toFixed(1) + '" class="cap"/><path d="' + d + '"/></svg>' +
+      '<div class="cl-curve-l"><span>' + new Date(series[0].at).toLocaleDateString('fr-FR') + '</span><span>— valeur du plan · - - capital</span><span>aujourd\'hui</span></div>';
+  }
+  let trackId = null;
+  async function openTrack(id) {
+    const a = acts.find((x) => x.id === id);
+    if (!a) return;
+    trackId = id; detailId = null;
+    $('clDetailBody').innerHTML = '<div class="cl-empty">Chargement…</div>'; $('clDetail').hidden = false; document.body.style.overflow = 'hidden';
+    let snaps = snapsBy[a.machine_id];
+    if (!snaps) { try { snaps = await C.listSnaps(a.machine_id, a.started_at || new Date(Date.now() - 30 * 86400e3).toISOString()); } catch (e) { snaps = []; } }
+    if (trackId !== id) return;
+    const series = seriesOf(a, snaps), g = progressOf(a, series), v = liveValue(a), p = g.p, [cls, txt] = statusOf(a);
+    const y1 = p.oneYear ? p.oneYear.usual - 100 : null, end = g.med != null ? g.med - 100 : null;
+    const ref = y1 == null ? null : g.months <= 12 ? (y1 * g.months) / 12 : end == null ? y1 : y1 + ((end - y1) * (g.months - 12)) / Math.max(1, g.reco - 12);
+    const now = g.cap ? (v.result / g.cap) * 100 : 0, sign = (x) => (x >= 0 ? '+' : '−') + PV.num1.format(Math.abs(x)) + ' %';
+    const closes = (opsBy[a.id] || []).filter((o) => (o.kind === 'achat' || o.kind === 'vente') && o.entry !== 'in').slice().sort((x, y) => (x.at < y.at ? 1 : -1));
+    let h = '<div class="pv-det"><header class="pv-det-head"><h2>' + PV.esc(a.label || p.title || 'Plan') + '</h2><p class="pv-pitch"><span class="cl-st ' + cls + '">' + txt + '</span> ' + (a.reason ? PV.esc(a.reason) : '') + '</p></header>';
+    h += '<section class="pv-block"><h4>Progression vers l\'objectif</h4><p class="pv-hint">La barre se remplit avec le gain au-dessus de votre capital, jusqu\'au résultat habituel de fin de plan (' + PV.money.format(g.cap + g.target) + ' après ' + PV.months(g.reco) + '). Elle ne recule jamais : c\'est le meilleur niveau atteint.</p>' + barHtml(g, true) +
+      '<div class="cl-track-kpis"><div><span>Valeur actuelle</span><b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)) + ' de gain' + (v.withdrawn ? ', dont ' + PV.money.format(v.withdrawn) + ' retirés' : '') + '</small></div>' +
+      '<div><span>Meilleur niveau atteint</span><b>' + PV.money.format(g.cap + g.best) + '</b><small>retraits compris</small></div><div><span>Positions ouvertes</span><b>' + v.open + '</b></div><div><span>Trades clôturés</span><b>' + v.trades + '</b></div></div></section>';
+    h += '<section class="pv-block"><h4>Valeur du plan</h4>' + curveHtml(series, g.cap) + '</section>';
+    if (ref != null) h += '<section class="pv-block"><h4>Comparaison avec la simulation</h4><p class="cl-compare">Mois ' + Math.floor(g.months) + ' sur ' + g.reco + ' : votre plan est à <b class="' + (now >= 0 ? 'up' : 'down') + '">' + sign(now) + '</b>, la simulation prévoyait le plus souvent <b>' + sign(ref) + '</b> à ce stade.</p><p class="pv-hint">Repère indicatif : les résultats réels varient beaucoup d\'un mois à l\'autre.</p></section>';
+    h += '<section class="pv-block"><h4>Historique des trades</h4>' + (closes.length ? '<ul class="cl-trades">' + closes.slice(0, 100).map((o) => { const n = opNet(o);
+      return '<li><span>' + new Date(o.at).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + '</span><span>' + PV.esc(o.symbol || '') + '</span><b class="' + (n > 0.004 ? 'up' : n < -0.004 ? 'down' : '') + '">' + (n >= 0 ? '+' : '−') + PV.money.format(Math.abs(n)) + '</b></li>'; }).join('') + '</ul>' : '<p class="cl-hint">Aucun trade clôturé pour l\'instant.</p>') + '</section>';
+    h += '<p class="pv-legal">Valeurs relevées sur le compte de trading toutes les 30 secondes à 15 minutes. Les résultats passés ne préjugent pas des résultats futurs.</p></div>';
+    $('clDetailBody').innerHTML = h;
+  }
+
   function startLive() {
     clearInterval(liveTimer);
     liveTimer = setInterval(async () => {
@@ -132,12 +213,13 @@
         state = '<span class="cl-st ' + cls + '">' + txt + '</span>' + (a.reason ? '<small>' + PV.esc(a.reason) + '</small>' : '') +
           (acc && acc.login ? '<small>compte ' + PV.esc(acc.login) + (acc.tradeMode ? ' (' + PV.esc(acc.tradeMode) + ')' : '') + '</small>' : '') +
           (a.status === 'en cours' || v.open || v.trades ? '<small>' + v.open + ' position(s) · ' + v.trades + ' trade(s)</small>' : '');
-        val = !a.machine_id ? '—' : '<b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)).replace('€', '').trim() + ' €</small>';
+        const g0 = a.machine_id ? progressOf(a, seriesOf(a, snapsBy[a.machine_id])) : null;
+        val = !a.machine_id ? '—' : (g0 && g0.target > 0 ? barHtml(g0, false) : '') + '<b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)).replace('€', '').trim() + ' €</small>';
         if (a.machine_id && (a.status !== 'arrêté' || a.desired !== 'stop')) { live += v.value; liveN++; }
         if (!a.machine_id && a.status !== 'refusé') btns = '<button type="button" class="cl-ghost small cl-danger" data-cancel="' + PV.esc(a.id) + '">Annuler la demande</button>';
         else if (a.status === 'refusé' || (a.desired === 'stop' && a.status === 'arrêté')) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">' + (a.status === 'refusé' ? 'Redemander' : 'Réactiver') + '</button>';
         else if (a.desired === 'stop') btns = '';
-        else btns = (a.desired === 'pause' ? '<button type="button" class="cl-ghost small" data-act="' + PV.esc(a.id) + '|run">Reprendre</button>' : '<button type="button" class="cl-ghost small" data-act="' + PV.esc(a.id) + '|pause">Pause</button>') +
+        else btns = '<button type="button" class="cl-primary small" data-track="' + PV.esc(a.id) + '">Suivi</button>' + (a.desired === 'pause' ? '<button type="button" class="cl-ghost small" data-act="' + PV.esc(a.id) + '|run">Reprendre</button>' : '<button type="button" class="cl-ghost small" data-act="' + PV.esc(a.id) + '|pause">Pause</button>') +
           '<button type="button" class="cl-ghost small cl-danger" data-act="' + PV.esc(a.id) + '|stop">Arrêter</button>';
       } else if (!PREVIEW) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">Activer</button>';
       if (!a || a.status === 'refusé' || (a.desired === 'stop' && a.status === 'arrêté')) btns += '<button type="button" class="cl-ghost small" data-remove="' + PV.esc(x.id) + '" aria-label="Retirer">Retirer</button>';
@@ -241,6 +323,8 @@
   $('clChoose').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) { $('clChoose').hidden = true; choosing = null; } });
   document.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape') return; if (!$('clActivate').hidden) { $('clActivate').hidden = true; activating = null; } else if (!$('clChoose').hidden) { $('clChoose').hidden = true; choosing = null; } else if (!$('clDetail').hidden) closeDetail(); });
   $('clFolio').addEventListener('click', async (ev) => {
+    const tk = ev.target.closest('[data-track]');
+    if (tk) return openTrack(tk.dataset.track);
     const cn = ev.target.closest('[data-cancel]');
     if (cn) { const a = acts.find((y) => y.id === cn.dataset.cancel); if (a) cancelRequest(a); return; }
     const ac = ev.target.closest('[data-activate]');

@@ -1118,6 +1118,7 @@ void FxPlanWrite(const double eq)
    FileWriteString(fh, "equity=" + DoubleToString(eq, 2) + "\\n");
    FileWriteString(fh, "capital=" + DoubleToString(InpPlanCapital, 2) + "\\n");
    FileWriteString(fh, "halted=" + (g_planHalted ? "1" : "0") + "\\n");
+   FileWriteString(fh, "lotsSkipped=" + IntegerToString(g_cntLots) + "\\n");
    FileWriteString(fh, "tradeAllowed=" + IntegerToString(MQLInfoInteger(MQL_TRADE_ALLOWED)) + "\\n");
    FileWriteString(fh, "last=" + g_last + "\\n");
    FileClose(fh);

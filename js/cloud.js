@@ -191,6 +191,12 @@
       if (!magics.length) return [];
       return rest('GET', 'trade_ops?select=*&machine_id=eq.' + enc(machineId) + '&magic=in.(' + magics.map(Number).join(',') + ')&order=at.asc&limit=10000');
     },
+    // alertes (page admin) et préférences d'envoi par e-mail
+    async listAlerts(limit) { return rest('GET', 'alerts?select=*&order=at.desc&limit=' + (limit || 200)); },
+    async markAlertsRead() { await rest('PATCH', 'alerts?read_at=is.null', { read_at: now() }, 'return=minimal'); },
+    async addAlert(a) { await rest('POST', 'alerts', [a], 'return=minimal'); },
+    async getAdminPrefs() { const r = await rest('GET', 'admin_prefs?select=*'); return r[0] || null; },
+    async putAdminPrefs(p) { await rest('POST', 'admin_prefs?on_conflict=owner', [Object.assign({ updated_at: now() }, p)], 'resolution=merge-duplicates,return=minimal'); },
     async counts() {
       const one = async (t) => {
         const token = await freshToken();

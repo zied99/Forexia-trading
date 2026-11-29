@@ -64,6 +64,9 @@ class Fake(BaseHTTPRequestHandler):
         if not user:
             return self._send(401, {"message": "JWT expired"})
         table = u.path.split("/")[-1]
+        if table == "agent_alert":
+            DB.setdefault("alerts", {}).setdefault(body["p_key"], body)
+            return self._send(204)
         if table == "agent_report":
             a = next((x for x in DB["activations"] if x["id"] == body["p_id"]), None)
             if not a:
@@ -343,6 +346,17 @@ with open(os.path.join(SDIR, "ea_5001.txt"), "w") as f:
 run()
 check("EA sans autorisation de trader signalé", "autorisation de trader" in (act["reason"] or "") and act["agent_state"]["ea"]["equity"] == "104.20", act)
 
+check("alerte « plan lancé »", any(k.startswith("plan:a1:start") for k in DB.get("alerts", {})), list(DB.get("alerts", {})))
+with open(os.path.join(SDIR, "ea_5001.txt"), "w") as f:
+    f.write("time=1\nmagic=5001\nequity=104.20\ntradeAllowed=1\nhalted=0\nlotsSkipped=2\n")
+run()
+run()
+check("alerte « ordre trop petit » (une seule fois)", sum(1 for k in DB["alerts"] if k.startswith("plan:a1:lots")) == 1, list(DB["alerts"]))
+DB["plan_eas"]["fx1"]["ea"] = dict(DB["plan_eas"]["fx1"]["ea"], hash="ffff0000aa")
+DB["plan_eas"]["fx1"]["updated_at"] = "2026-11-29T11:00:00Z"
+run()
+check("alerte « nouvelle version de l'EA »", "plan:a1:newea:ffff0000aa" in DB["alerts"], list(DB["alerts"]))
+
 # pause, reprise
 act["desired"] = "pause"
 run()
@@ -420,6 +434,7 @@ with open(os.path.join(SDIR, "ea_5004.txt"), "w") as f:
 PILOT["charts"][str(act4["agent_state"]["chart"])] = ("EURUSD", "16408", "")  # l'EA a quitté le graphique
 time.sleep(0.2)
 run()
+check("alerte « perte maximale » (critique)", any(k.startswith("plan:a4:stop") and v["p_level"] == "bad" for k, v in DB["alerts"].items()), list(DB["alerts"]))
 check("perte max : arrêté et plus relancé", act4["status"] == "arrêté" and act4["desired"] == "stop" and "Perte maximale" in act4["reason"], (act4["status"], act4["desired"], act4["reason"]))
 
 # arrêt d'un plan : graphique fermé + positions fermées
@@ -440,6 +455,7 @@ DB["plan_eas"]["fx2"] = {"plan_id": "fx2", "updated_at": "t", "ea": {"code": "ER
 act6 = mk(magic=5006, plan_id="fx2", label="Ne compile pas", approved_at="x")
 DB["activations"].append(act6)
 run()
+check("alerte « plan en erreur »", any(k.startswith("plan:a6:err") for k in DB["alerts"]))
 check("EA qui ne compile pas : erreur avec la ligne fautive", act6["status"] == "erreur" and "undeclared identifier" in act6["reason"], act6["reason"])
 n = len(COMPILED)
 run()
