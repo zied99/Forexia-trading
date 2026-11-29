@@ -44,6 +44,7 @@
     $('adLogin').hidden = which !== 'login';
     $('adOverview').hidden = which !== 'overview';
     $('adOps').hidden = which !== 'ops';
+    $('adPlans').hidden = which !== 'plans';
     $('adNav').hidden = which === 'login';
     $('adUser').hidden = which === 'login';
     document.querySelectorAll('.cl-tab').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === which)));
@@ -233,7 +234,51 @@
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  function render() { if (view === 'ops') renderOps(); else renderOverview(); }
+  // ---------- plans publiés sur la page client ----------
+  let myPlans = null, planEas = [], plansErr = '';
+  async function loadPlans() {
+    try { [myPlans, planEas] = await Promise.all([C.listMyPlans(), C.listPlanEas().catch(() => [])]); plansErr = ''; }
+    catch (e) { if (e.code === 'auth') throw e; myPlans = []; plansErr = e.message; }
+  }
+  function renderPlans() {
+    if (!myPlans) { $('adPlans').innerHTML = '<div class="cl-empty">Chargement…</div>'; return; }
+    const live = (id) => acts.filter((a) => a.plan_id === id && a.mode === 'auto' && !(a.desired === 'stop' && a.status === 'arrêté'));
+    let h = '<div class="cl-intro"><h1>Plans publiés</h1><p>Les FX mis en avant (⭐) dans Forexia et visibles sur la page client. Retirer un plan l\'efface de la page client et efface son EA pour l\'agent ; ' +
+      'pour le remettre, republiez le FX avec ⭐ dans Forexia (cela renvoie aussi un EA à jour).</p></div>';
+    if (plansErr) h += '<p class="cl-warn">' + esc(plansErr) + '</p>';
+    if (!myPlans.length) return void ($('adPlans').innerHTML = h + '<p class="ad-empty">Aucun plan publié.</p>');
+    h += '<div class="ad-sub"><h3>' + myPlans.length + ' plan(s)</h3><button type="button" class="cl-ghost small ad-danger" id="adPlansAll">Tout retirer</button></div>';
+    h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan</th><th>Publié le</th><th class="l">EA pour l\'agent</th><th>Dès</th><th>Plans activés</th><th></th></tr></thead><tbody>' +
+      myPlans.map((r) => {
+        const d = r.data || {}, ea = planEas.find((x) => x.plan_id === r.id), n = live(r.id).length;
+        return '<tr><td class="l"><b>' + esc(d.title || r.id) + '</b><small>' + esc(r.id) + (r.published ? '' : ' · non publié') + '</small></td><td>' + fdate(r.updated_at) + '</td>' +
+          '<td class="l">' + (ea ? '<span class="ad-badge ok">Présent</span><small>' + esc(ea.fileName || '') + ' · ' + fdate(ea.updated_at) + '</small>' : '<span class="ad-badge warn">Absent</span><small>publié avant l\'étape 2 : à republier</small>') + '</td>' +
+          '<td>' + (d.minCapital ? cur(d.minCapital, 'EUR') : '—') + '</td><td>' + (n ? '<b>' + n + '</b>' : '0') + '</td>' +
+          '<td><div class="ad-ctl"><a class="cl-ghost small" href="client.html" target="_blank" rel="noopener">Voir</a><button type="button" class="cl-ghost small ad-danger" data-unpub="' + esc(r.id) + '">Retirer</button></div></td></tr>';
+      }).join('') + '</tbody></table></div>';
+    $('adPlans').innerHTML = h;
+  }
+  async function unpublish(ids) {
+    const running = acts.filter((a) => ids.includes(a.plan_id) && a.mode === 'auto' && !(a.desired === 'stop' && a.status === 'arrêté'));
+    const names = ids.map((id) => { const r = myPlans.find((x) => x.id === id); return '« ' + ((r && r.data && r.data.title) || id) + ' »'; });
+    let msg = (ids.length === 1 ? 'Retirer ' + names[0] + ' de la page client ?' : 'Retirer les ' + ids.length + ' plans publiés de la page client ?') +
+      '\n\nLe plan et son EA pour l\'agent sont effacés en ligne. Le FX reste dans Forexia : vous pourrez le republier avec ⭐.';
+    if (running.length) msg += '\n\n' + running.length + ' plan(s) activé(s) utilisent ce(s) plan(s) : ils seront ARRÊTÉS (EA retiré, positions fermées).';
+    if (!confirm(msg)) return;
+    try {
+      for (const a of running) await C.updateActivation(a.id, { desired: 'stop' });
+      for (const id of ids) await C.deletePlan(id);
+      toast(ids.length === 1 ? 'Plan retiré de la page client.' : ids.length + ' plans retirés de la page client.');
+      await refresh(); await loadPlans(); renderPlans();
+    } catch (e) { toast(e.message); }
+  }
+  $('adPlans').addEventListener('click', (ev) => {
+    const u = ev.target.closest('[data-unpub]');
+    if (u) return unpublish([u.dataset.unpub]);
+    if (ev.target.id === 'adPlansAll') return unpublish(myPlans.map((r) => r.id));
+  });
+
+  function render() { if (view === 'ops') renderOps(); else if (view === 'plans') renderPlans(); else renderOverview(); }
 
   // ---------- données ----------
   async function refresh(full) {
@@ -315,7 +360,10 @@
     finally { $('adSubmit').disabled = false; }
   });
   $('adOut').addEventListener('click', async () => { stop(); await C.signOut(); machines = []; show('login'); });
-  document.querySelectorAll('.cl-tab').forEach((b) => b.addEventListener('click', () => { view = b.dataset.view; show(view); render(); }));
+  document.querySelectorAll('.cl-tab').forEach((b) => b.addEventListener('click', async () => {
+    view = b.dataset.view; show(view); render();
+    if (view === 'plans') { try { await loadPlans(); } catch (e) { return show('login'); } if (view === 'plans') renderPlans(); }
+  }));
   $('adOverview').addEventListener('submit', async (ev) => {
     if (ev.target.id !== 'adClaim') return;
     ev.preventDefault();

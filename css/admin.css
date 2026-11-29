@@ -99,3 +99,6 @@
   .ad .cl-user a.cl-ghost { display: none; }
   .ad-filters .cl-field { flex: 1 1 140px; min-width: 0; }
 }
+.ad-ctl a.cl-ghost { text-decoration: none; font-size: 13px; }
+.cl-warn { margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; background: var(--pv-warn-soft); font-size: 14px; }
+#adPlans .ad-sub { margin-bottom: 10px; }

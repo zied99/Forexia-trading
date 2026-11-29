@@ -149,6 +149,10 @@
     async listPlans() { return (await rest('GET', 'plans?select=id,data,updated_at&published=eq.true&order=updated_at.desc')).map((r) => r.data); },
     async putPlan(p) { await rest('POST', 'plans?on_conflict=id', [{ id: p.fxId, data: p, published: true, updated_at: now() }], 'resolution=merge-duplicates,return=minimal'); },
     async deletePlan(id) { await rest('DELETE', 'plans?id=eq.' + enc(id), undefined, 'return=minimal'); },
+    async listMyPlans() {
+      const uid = session && session.user && session.user.id;
+      return rest('GET', 'plans?select=id,data,published,updated_at&order=updated_at.desc' + (uid ? '&owner=eq.' + enc(uid) : ''));
+    },
     // trading réel : machines (agent Windows), opérations MT5, photos du compte, plans rattachés
     async listMachines() {
       const uid = session && session.user && session.user.id;
