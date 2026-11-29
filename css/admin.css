@@ -102,3 +102,8 @@
 .ad-ctl a.cl-ghost { text-decoration: none; font-size: 13px; }
 .cl-warn { margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; background: var(--pv-warn-soft); font-size: 14px; }
 #adPlans .ad-sub { margin-bottom: 10px; }
+.ad-requests { background: var(--pv-panel); border: 1px solid var(--pv-warn); border-radius: 20px; padding: 18px 22px; margin-bottom: 20px; box-shadow: var(--pv-shadow); }
+.ad-requests h2 { margin: 0; font-size: 19px; display: flex; align-items: center; gap: 8px; }
+.ad-requests > p { margin: 4px 0 12px; }
+.ad-acc { font: inherit; font-size: 13.5px; color: var(--pv-text); background: var(--pv-panel); border: 1px solid var(--pv-border); border-radius: 10px; padding: 7px 8px; max-width: 420px; width: 100%; }
+.ad .cl-count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--pv-accent); color: var(--pv-accent-ink); font-size: 12px; text-align: center; }

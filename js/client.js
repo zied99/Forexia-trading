@@ -40,10 +40,11 @@
   function closeDetail() { $('clDetail').hidden = true; detailId = null; document.body.style.overflow = ''; }
   // ---------- plans activés (lancés par l'agent du PC de trading) ----------
   const STATUS = {
-    attente: ['warn', 'En attente'], 'à valider': ['warn', 'À valider'], 'démarrage': ['info', 'Démarrage'], 'en cours': ['ok', 'En cours'],
+    'à attribuer': ['info', 'Demande transmise'], 'refusé': ['bad', 'Refusée'], attente: ['warn', 'En attente'], 'à valider': ['warn', 'À valider'], 'démarrage': ['info', 'Démarrage'], 'en cours': ['ok', 'En cours'],
     pause: ['muted', 'En pause'], 'arrêt': ['warn', 'Arrêt en cours'], 'arrêté': ['muted', 'Arrêté'], erreur: ['bad', 'Erreur'], manuel: ['muted', 'Manuel'],
   };
   function statusOf(a) {
+    if (a.status === 'refusé') return STATUS['refusé'];
     if (a.desired === 'stop' && a.status !== 'arrêté') return ['warn', 'Arrêt demandé'];
     if (a.desired === 'pause' && a.status !== 'pause') return ['warn', 'Pause demandée'];
     if (a.desired === 'run' && (a.status === 'pause' || a.status === 'arrêté')) return ['info', 'Reprise demandée'];
@@ -83,15 +84,11 @@
   }
   function openActivate(x) {
     const p = plans.find((y) => y.fxId === x.planId) || x.plan;
-    const ms = machines.filter((y) => y.info && y.info.login).sort((a, b) => (b.seen_at || '').localeCompare(a.seen_at || ''));
-    if (!ms.length) return toast('Aucun compte de trading relié : reliez votre PC Windows dans la page admin.');
-    activating = { x, p, ms };
-    const accLabel = (y) => { const i = y.info; return (i.tradeMode === 'réel' ? 'Réel' : 'Démo') + ' · compte ' + i.login + (i.server ? ' · ' + i.server : '') + ' · ' + (y.name || y.id) + (i.currency ? ' (' + i.currency + ')' : ''); };
+    activating = { x, p };
     $('clActivateBody').innerHTML = '<p><b>' + PV.esc(p.title) + '</b></p>' +
       '<label class="cl-field">Capital confié au plan<span class="pv-input"><input type="number" id="clActAmt" min="' + p.minCapital + '" value="' + x.amount + '"><b>€</b></span></label>' +
       '<label class="cl-field">Arrêt automatique si la perte dépasse<span class="pv-input"><input type="number" id="clActLoss" min="5" max="95" step="5" value="50"><b>%</b></span></label>' +
-      '<label class="cl-field">Compte de trading<select id="clActAcc">' + ms.map((y, k) => '<option value="' + k + '">' + PV.esc(accLabel(y)) + '</option>').join('') + '</select></label>' +
-      '<p class="cl-hint">Le plan est lié à ce compte : il ne trade que dessus. Il démarre tout seul dès que les conditions sont réunies (MT5 connecté, capital disponible…). Vous pourrez le mettre en pause ou l\'arrêter à tout moment.</p>';
+      '<p class="cl-hint">Votre demande est transmise au gestionnaire, qui l\'attribue à un compte de trading : le plan démarre alors automatiquement. Vous suivez son état ici, et pouvez le mettre en pause ou l\'arrêter à tout moment.</p>';
     $('clActivate').hidden = false; $('clActAmt').focus();
   }
   $('clActivateOk').addEventListener('click', async () => {
@@ -101,15 +98,23 @@
     if (!(loss >= 5 && loss <= 95)) return toast('Perte maximale : entre 5 et 95 %.');
     $('clActivateOk').disabled = true;
     try {
-      const m = t.ms[Number($('clActAcc').value) || 0], acc = { login: m.info.login, server: m.info.server || '', tradeMode: m.info.tradeMode || '' };
-      const a = await C.createActivation({ machine_id: m.id, plan_id: t.p.fxId, capital: Math.round(v), label: t.p.title, data: { maxLossPct: loss, folioId: t.x.id, plan: t.p, account: acc } });
+      const a = await C.createActivation({ plan_id: t.p.fxId, capital: Math.round(v), label: t.p.title, status: 'à attribuer',
+        reason: 'En attente d\'attribution à un compte de trading', data: { maxLossPct: loss, folioId: t.x.id, plan: t.p } });
       setFolio(folio().map((y) => (y.id === t.x.id ? Object.assign({}, y, { amount: Math.round(v), activationId: a.id }) : y)));
       $('clActivate').hidden = true; activating = null;
-      toast('« ' + t.p.title + ' » activé : il démarre dès que les conditions sont réunies.');
+      toast('Demande envoyée pour « ' + t.p.title + ' » : elle démarre dès qu\'elle est attribuée à un compte.');
       await loadLive(); renderFolio();
     } catch (e) { toast(/activations|schema/.test(e.message) ? 'Activation impossible : exécutez à nouveau supabase/schema.sql dans Supabase.' : e.message); }
     finally { $('clActivateOk').disabled = false; }
   });
+  async function cancelRequest(a) {
+    if (!confirm('Annuler la demande pour « ' + (a.label || 'ce plan') + ' » ?')) return;
+    try {
+      await C.deleteActivation(a.id);
+      setFolio(folio().map((y) => (y.activationId === a.id ? Object.assign({}, y, { activationId: null }) : y)));
+      toast('Demande annulée.'); await loadLive(); renderFolio();
+    } catch (e) { toast(e.message); }
+  }
   $('clActivate').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) { $('clActivate').hidden = true; activating = null; } });
 
   function renderFolio() {
@@ -127,14 +132,15 @@
         state = '<span class="cl-st ' + cls + '">' + txt + '</span>' + (a.reason ? '<small>' + PV.esc(a.reason) + '</small>' : '') +
           (acc && acc.login ? '<small>compte ' + PV.esc(acc.login) + (acc.tradeMode ? ' (' + PV.esc(acc.tradeMode) + ')' : '') + '</small>' : '') +
           (a.status === 'en cours' || v.open || v.trades ? '<small>' + v.open + ' position(s) · ' + v.trades + ' trade(s)</small>' : '');
-        val = '<b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)).replace('€', '').trim() + ' €</small>';
-        if (a.status !== 'arrêté' || a.desired !== 'stop') { live += v.value; liveN++; }
-        if (a.desired === 'stop' && a.status === 'arrêté') btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">Réactiver</button>';
+        val = !a.machine_id ? '—' : '<b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)).replace('€', '').trim() + ' €</small>';
+        if (a.machine_id && (a.status !== 'arrêté' || a.desired !== 'stop')) { live += v.value; liveN++; }
+        if (!a.machine_id && a.status !== 'refusé') btns = '<button type="button" class="cl-ghost small cl-danger" data-cancel="' + PV.esc(a.id) + '">Annuler la demande</button>';
+        else if (a.status === 'refusé' || (a.desired === 'stop' && a.status === 'arrêté')) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">' + (a.status === 'refusé' ? 'Redemander' : 'Réactiver') + '</button>';
         else if (a.desired === 'stop') btns = '';
         else btns = (a.desired === 'pause' ? '<button type="button" class="cl-ghost small" data-act="' + PV.esc(a.id) + '|run">Reprendre</button>' : '<button type="button" class="cl-ghost small" data-act="' + PV.esc(a.id) + '|pause">Pause</button>') +
           '<button type="button" class="cl-ghost small cl-danger" data-act="' + PV.esc(a.id) + '|stop">Arrêter</button>';
       } else if (!PREVIEW) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">Activer</button>';
-      if (!a || (a.desired === 'stop' && a.status === 'arrêté')) btns += '<button type="button" class="cl-ghost small" data-remove="' + PV.esc(x.id) + '" aria-label="Retirer">Retirer</button>';
+      if (!a || a.status === 'refusé' || (a.desired === 'stop' && a.status === 'arrêté')) btns += '<button type="button" class="cl-ghost small" data-remove="' + PV.esc(x.id) + '" aria-label="Retirer">Retirer</button>';
       return '<tr><td class="l cl-name"><b>' + PV.esc(p.title) + '</b><small>ajouté le ' + new Date(x.at).toLocaleDateString('fr-FR') + (byId.has(x.planId) ? '' : ' · plan retiré de l\'offre') + '</small></td>' +
         '<td data-l="Montant">' + PV.money.format(x.amount) + '</td><td class="l cl-state" data-l="État">' + state + '</td><td class="cl-val" data-l="Valeur actuelle">' + val + '</td><td data-l="Période">' + PV.months(p.recoMonths) + '</td><td data-l="Au bout d\'un an">' + PV.eur(x.amount, p.oneYear.usual) + '</td><td data-l="À la fin">' + PV.eur(x.amount, end) + '</td>' +
         '<td data-l="Risque"><span class="pv-badge r' + p.risk.note + '">' + p.risk.note + '/7</span></td><td class="cl-acts-td"><div class="cl-acts">' + btns + '</div></td></tr>';
@@ -235,6 +241,8 @@
   $('clChoose').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) { $('clChoose').hidden = true; choosing = null; } });
   document.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape') return; if (!$('clActivate').hidden) { $('clActivate').hidden = true; activating = null; } else if (!$('clChoose').hidden) { $('clChoose').hidden = true; choosing = null; } else if (!$('clDetail').hidden) closeDetail(); });
   $('clFolio').addEventListener('click', async (ev) => {
+    const cn = ev.target.closest('[data-cancel]');
+    if (cn) { const a = acts.find((y) => y.id === cn.dataset.cancel); if (a) cancelRequest(a); return; }
     const ac = ev.target.closest('[data-activate]');
     if (ac) { const x = folio().find((y) => y.id === ac.dataset.activate); if (x) openActivate(x); return; }
     const d = ev.target.closest('[data-act]');

@@ -72,7 +72,8 @@ Forexia. Son seul lien avec le reste est **Supabase**.
 ## Étape 2 : lancement automatique des plans (agent 2.0)
 
 ```
-Page client « Activer »  ──►  Supabase (activations : plan, capital, perte max, demandé = run/pause/stop)
+Page client « Activer »  ──►  Supabase (demande : plan, capital, perte max, sans compte)
+Page admin « Attribuer et lancer »  ──►  compte choisi (machine), numéro magique, validé
                                    │
 Agent 2.0 (toutes les 30 s) ◄──────┘  vérifie les conditions, récupère l'EA du plan (table plan_eas)
    │ compile Experts\Forexia\FxPlan_<empreinte>.mq5 (MetaEditor)
@@ -128,7 +129,10 @@ Ajouter un compte :
    `py -3.12 forexia_agent.py --instance compte2 --demarrage-auto`.
 4. Dans ce MT5, poser le Pilote (Navigateur → Expert Advisors → Forexia → ForexiaPilote).
 
-Chaque compte apparaît comme une machine dans la page admin. En activant un plan, le client **choisit le compte** :
-le plan y est lié (numéro et serveur). Si le MT5 se connecte à un autre compte, l'agent retire l'EA du plan, ne touche
+Chaque compte apparaît comme une machine dans la page admin. Le client active un plan **sans choisir de compte** :
+sa demande arrive dans la page admin (« Demandes à attribuer ») et reste « Demande transmise » chez lui. L'admin choisit
+le compte (le capital disponible de chaque compte est affiché) et clique « Attribuer et lancer » : le plan est lié à ce
+compte (numéro et serveur), validé, reçoit son numéro magique, et l'agent de ce compte le lance. L'admin peut aussi
+« Refuser » (raison affichée au client). Si le MT5 se connecte à un autre compte, l'agent retire l'EA du plan, ne touche
 pas aux positions et affiche « MT5 est connecté au compte X ; ce plan est lié au compte Y ».
 Fichiers de l'exemplaire : `%APPDATA%\Forexia\agent-compte2.json` et `agent-compte2.log`.

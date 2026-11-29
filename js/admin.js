@@ -167,13 +167,37 @@
     }
     const sg = setOf(m.id), tg = (k, label, hint) => '<label class="ad-toggle"><input type="checkbox" data-set="' + esc(m.id) + '|' + k + '"' + (sg[k] ? ' checked' : '') + '><span><b>' + label + '</b><small>' + hint + '</small></span></label>';
     h += '<div class="ad-settings">' + tg('allow_real', 'Autoriser le compte réel', 'Sinon, les plans ne démarrent que sur un compte démo.') +
-      tg('manual_validation', 'Validation manuelle', 'Chaque plan activé attend votre « Valider » avant de démarrer.') +
+
       (sg.halt ? '<button type="button" class="cl-primary ad-halt off" data-halt="' + esc(m.id) + '|0">Lever l\'arrêt d\'urgence</button>'
         : '<button type="button" class="cl-ghost ad-halt" data-halt="' + esc(m.id) + '|1">⏻ Arrêt d\'urgence</button>') + '</div>';
     h += '<details class="ad-more"><summary>Plus</summary><p class="ad-muted">Machine <code>' + esc(m.id) + '</code> · enregistrée le ' + fdate(m.created_at) +
       (i.serverOffsetKnown ? ' · heure du courtier UTC' + (i.serverOffsetH >= 0 ? '+' : '') + i.serverOffsetH : i.login ? ' · heure du courtier pas encore détectée' : '') + (i.terminalBuild ? ' · MT5 build ' + esc(i.terminalBuild) : '') + '</p>' +
       '<button type="button" class="cl-ghost small ad-danger" data-forget="' + esc(m.id) + '">Retirer cette machine</button> <span class="ad-muted">(efface aussi ses opérations relevées ; MT5 n\'est pas touché)</span></details>';
     return h + '</article>';
+  }
+
+  // ---------- demandes des clients à attribuer à un compte ----------
+  const pending = () => acts.filter((a) => a.mode === 'auto' && !a.machine_id && a.status !== 'refusé');
+  function freeOf(m) {
+    const i = m.info || {}, busy = acts.filter((a) => a.machine_id === m.id && a.mode === 'auto' && a.desired !== 'stop').reduce((t, a) => t + (Number(a.capital) || 0), 0);
+    return (Number(i.equity) || 0) - busy;
+  }
+  function requestsHtml() {
+    const L = pending();
+    if (!L.length) return '';
+    const accs = machines.filter((m) => m.info && m.info.login);
+    const opt = (a) => accs.map((m) => {
+      const i = m.info, free = freeOf(m), ok = free >= (Number(a.capital) || 0);
+      return '<option value="' + esc(m.id) + '"' + (ok ? '' : ' disabled') + '>' + (i.tradeMode === 'réel' ? 'Réel' : 'Démo') + ' · compte ' + esc(i.login) + ' · ' + esc(m.name || m.id) +
+        ' · disponible ' + cur(Math.max(0, free), i.currency) + (ok ? '' : ' (insuffisant)') + '</option>';
+    }).join('');
+    return '<section class="ad-requests"><div class="ad-sub"><h2>Demandes à attribuer <span class="cl-count">' + L.length + '</span></h2></div>' +
+      '<p class="ad-muted">Plans activés par les clients. Choisissez le compte de trading : le plan y est lié, validé, et l\'agent le lance.</p>' +
+      '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan demandé</th><th>Capital</th><th>Perte max</th><th>Demandé le</th><th class="l">Compte de trading</th><th></th></tr></thead><tbody>' +
+      L.map((a) => '<tr><td class="l"><b>' + esc(a.label || a.plan_id) + '</b><small>' + esc(a.plan_id || '') + '</small></td><td>' + cur(a.capital, 'EUR') + '</td><td>' + esc((a.data && a.data.maxLossPct) || 50) + ' %</td>' +
+        '<td>' + fdate(a.started_at) + '</td><td class="l">' + (accs.length ? '<select class="ad-acc" data-acc="' + esc(a.id) + '">' + opt(a) + '</select>' : '<span class="ad-badge warn">Aucun compte relié</span>') + '</td>' +
+        '<td><div class="ad-ctl">' + (accs.length ? '<button type="button" class="cl-primary small" data-assign="' + esc(a.id) + '">Attribuer et lancer</button>' : '') +
+        '<button type="button" class="cl-ghost small ad-danger" data-refuse="' + esc(a.id) + '">Refuser</button></div></td></tr>').join('') + '</tbody></table></div></section>';
   }
 
   function addMachineHtml(first) {
@@ -184,13 +208,17 @@
 
   function renderOverview() {
     const all = machines.flatMap(alertsOf);
+    if (pending().length) all.unshift(['warn', '<b>' + pending().length + ' demande(s) de client</b> à attribuer à un compte de trading (ci-dessous).']);
     let h = '<div class="cl-intro"><h1>Vue d\'ensemble</h1><p>L\'agent de chaque PC relit MT5 toutes les 30 secondes et lance les plans activés dans la page client. Ici, vous suivez, mettez en pause, arrêtez, et recevez les alertes.</p></div>';
     if (all.length) h += '<ul class="ad-alerts">' + all.map(([k, t]) => '<li class="' + k + '">' + t + '</li>').join('') + '</ul>';
     else if (machines.length) h += '<p class="ad-allgood">✓ Tout fonctionne : machines en ligne, MT5 connecté.</p>';
+    h += requestsHtml();
     h += machines.map(machineHtml).join('');
     h += addMachineHtml(!machines.length);
     const open = Array.from(document.querySelectorAll('#adOverview details[open]')).map((d) => d.closest('[data-mid]') && d.closest('[data-mid]').dataset.mid);
+    const chosen = Array.from(document.querySelectorAll('#adOverview [data-acc]')).map((x) => [x.dataset.acc, x.value]);
     $('adOverview').innerHTML = h;
+    chosen.forEach(([id, v]) => { const x = document.querySelector('#adOverview [data-acc="' + id + '"]'); if (x && Array.from(x.options).some((o) => o.value === v && !o.disabled)) x.value = v; });
     open.forEach((id) => { const d = document.querySelector('#adOverview [data-mid="' + id + '"] details'); if (d) d.open = true; });
   }
 
@@ -297,7 +325,7 @@
       }));
       if (needSnaps) snapAt = Date.now();
       $('adLive').classList.remove('err'); $('adLive').title = 'Actualisé à ' + new Date().toLocaleTimeString('fr-FR') + ' (toutes les ' + REFRESH_S + ' s)';
-      if (!document.querySelector('#adOps input:focus, #adOverview input:focus') && $('adLink').hidden) render();
+      if (!document.querySelector('#adOps input:focus, #adOverview input:focus, #adOverview select:focus') && $('adLink').hidden) render();
     } catch (e) {
       if (e.code === 'auth') { stop(); show('login'); return; }
       $('adLive').classList.add('err'); $('adLive').title = e.message;
@@ -377,6 +405,28 @@
     const t = ev.target;
     const l = t.closest('[data-link]'); if (l) { const [mid, k] = l.dataset.link.split('|'); return openLink(mid, Number(k)); }
     const n = t.closest('[data-link-new]'); if (n) return openLink(n.dataset.linkNew, null);
+    const as = t.closest('[data-assign]');
+    if (as) {
+      const a = acts.find((x) => x.id === as.dataset.assign), sel = document.querySelector('[data-acc="' + as.dataset.assign + '"]'), m = sel && machines.find((x) => x.id === sel.value);
+      if (!a || !m || (sel.selectedOptions[0] && sel.selectedOptions[0].disabled)) return toast('Choisissez un compte avec assez de capital disponible.');
+      const i = m.info;
+      if (!confirm('Attribuer « ' + (a.label || a.plan_id) + ' » (' + cur(a.capital, i.currency) + ') au compte ' + (i.tradeMode === 'réel' ? 'RÉEL ' : 'démo ') + i.login + ' (' + (m.name || m.id) + ') ?\nL\'agent le lance dès que les conditions sont réunies.')) return;
+      try {
+        await C.updateActivation(a.id, { machine_id: m.id, status: 'attente', reason: 'Attribué : lancement par l\'agent', approved_at: new Date().toISOString(),
+          data: Object.assign({}, a.data || {}, { account: { login: i.login, server: i.server || '', tradeMode: i.tradeMode || '' } }) });
+        toast('Plan attribué au compte ' + i.login + ' : l\'agent le lance au prochain relevé.'); await refresh();
+      } catch (e) { toast(e.message); }
+      return;
+    }
+    const rf = t.closest('[data-refuse]');
+    if (rf) {
+      const a = acts.find((x) => x.id === rf.dataset.refuse);
+      if (!a) return;
+      const why = prompt('Refuser la demande « ' + (a.label || a.plan_id) + ' » ? Raison affichée au client :', 'Capital ou compte indisponible pour le moment');
+      if (why == null) return;
+      try { await C.updateActivation(a.id, { status: 'refusé', desired: 'stop', reason: why.trim() || 'Demande refusée' }); toast('Demande refusée.'); await refresh(); } catch (e) { toast(e.message); }
+      return;
+    }
     const c = t.closest('[data-ctl]');
     if (c) {
       const [id, what] = c.dataset.ctl.split('|'), a = acts.find((x) => x.id === id);

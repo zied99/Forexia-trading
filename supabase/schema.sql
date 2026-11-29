@@ -297,3 +297,32 @@ revoke all on public.plan_eas from anon;
 grant select, insert, update, delete on public.plan_eas to authenticated;
 
 notify pgrst, 'reload schema';
+
+-- ============================================================================
+-- Demandes des clients : un plan activé dans la page client arrive SANS compte de trading (machine_id vide,
+-- statut « à attribuer ») ; l'admin l'attribue à un compte (machine), ce qui le valide et le lance.
+-- Le numéro magique est attribué à ce moment-là.
+-- ============================================================================
+alter table public.activations alter column machine_id drop not null;
+drop policy if exists "Forexia : activations (propriétaire)" on public.activations;
+create policy "Forexia : activations (propriétaire)" on public.activations for all to authenticated
+  using (owner = auth.uid() and (machine_id is null or public.machine_role(machine_id) = 'owner'))
+  with check (owner = auth.uid() and (machine_id is null or public.machine_role(machine_id) = 'owner'));
+create or replace function public.activation_magic() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare m bigint;
+begin
+  if new.magic is null and new.machine_id is not null then
+    select greatest(coalesce(max(a.magic), 5000), 5000) + 1 into m from public.activations a where a.machine_id = new.machine_id and a.magic >= 5000;
+    while exists (select 1 from public.activations a where a.machine_id = new.machine_id and a.magic = m)
+       or exists (select 1 from public.trade_ops o where o.machine_id = new.machine_id and o.magic = m) loop
+      m := m + 1;
+    end loop;
+    new.magic := m;
+  end if;
+  return new;
+end $$;
+drop trigger if exists activations_magic on public.activations;
+create trigger activations_magic before insert or update of machine_id on public.activations for each row execute function public.activation_magic();
+
+notify pgrst, 'reload schema';
