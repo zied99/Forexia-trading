@@ -1215,7 +1215,7 @@ def setup(args, cfg):
     cfg["login"] = login
     if args.terminal:
         cfg["terminal"] = args.terminal
-    if args.portable:
+    if getattr(args, "portable", False):
         cfg["portable"] = True
     if args.depuis:
         cfg["history_days"] = args.depuis
