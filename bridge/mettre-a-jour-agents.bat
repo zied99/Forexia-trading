@@ -11,7 +11,8 @@ rem
 rem  ---- AJOUTER UN NOUVEAU COMPTE ----
 rem  1. Brancher le compte une premiere fois a la main (page admin > Documentation > 4) :
 rem       demarrer-agent.bat --instance compte3 --terminal "C:\...\terminal64.exe"
-rem  2. Puis, dans la LISTE DES AGENTS ci-dessous, copier la ligne de compte2 et adapter :
+rem  2. Puis, dans la LISTE DES AGENTS ci-dessous, copier la ligne de compte2 et adapter
+rem     (chaque ligne DOIT avoir le --terminal de son propre MT5) :
 rem       - le titre de la fenetre ("Agent Forexia compte3"),
 rem       - le nom apres --instance (le meme qu'a l'etape 1),
 rem       - le chemin de terminal64.exe du MT5 de ce compte,
@@ -55,8 +56,9 @@ echo Relance des agents...
 rem ================================ LISTE DES AGENTS ====================================
 rem  Une ligne par compte MT5. Garder les guillemets exactement comme dans les exemples.
 
-rem  Compte 1 (MT5 principal, agent sans --instance)
-start "Agent Forexia" /min cmd /c ""%DIR%demarrer-agent.bat""
+rem  Compte 1 (MT5 principal, agent sans --instance). Toujours indiquer son MT5 avec --terminal :
+rem  sans lui, l'agent se branche sur le dernier MT5 ouvert, qui peut etre celui d'un autre compte.
+start "Agent Forexia" /min cmd /c ""%DIR%demarrer-agent.bat" --terminal "C:\Program Files\MetaTrader 5\terminal64.exe""
 
 rem  Compte 2
 start "Agent Forexia compte2" /min cmd /c ""%DIR%demarrer-agent.bat" --instance compte2 --terminal "C:\Program Files\MetaTrader 5-2\terminal64.exe""
