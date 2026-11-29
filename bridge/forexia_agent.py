@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -746,6 +746,26 @@ fixed_height=-1
                 f.write(data)
         return ["\\Files\\Forexia\\tpl\\" + name, name, "Files\\Forexia\\tpl\\" + name]
 
+    def mt5_logs(self, words, since, limit=6):
+        """Lignes des journaux de MT5 (Journal et Experts) écrites depuis since et contenant un des mots."""
+        p, out = self.paths(), []
+        day = time.strftime("%Y%m%d")
+        for folder in (os.path.join(p["data"], "logs"), os.path.join(p["data"], "MQL5", "Logs")):
+            f = os.path.join(folder, day + ".log")
+            try:
+                if not os.path.exists(f) or os.path.getmtime(f) < since - 5:
+                    continue
+                for line in read_text_file(f).splitlines()[-400:]:
+                    low = line.lower()
+                    if any(w.lower() in low for w in words):
+                        out.append(re.sub(r"\s+", " ", line.strip())[:220])
+            except OSError:
+                continue
+        return out[-limit:]
+
+    def ea_file(self, expert):
+        return os.path.join(self.paths()["experts"], expert + ".ex5")
+
     def ea_status(self, magic):
         p = self.paths()
         f = os.path.join(p["status"], "ea_%d.txt" % magic)
@@ -978,10 +998,16 @@ class PlanManager:
         tpl, tpl2, tpl3 = tr.write_template(magic, expert, symbol, tf, digits, inputs)
         self.report(a, "démarrage", "Ouverture de l'EA sur %s" % symbol, st)
         a["status"], a["reason"], a["agent_state"] = "démarrage", "Ouverture de l'EA sur %s" % symbol, dict(st)
+        t0 = time.time()
         r = tr.pilot_cmd("open", timeout=45, symbol=symbol, period=period, template=tpl, template2=tpl2, template3=tpl3, expert=expert)
         if not r["ok"]:
             st["errorAt"] = time.time()
-            return self.report(a, "erreur", "Lancement par le pilote : " + r["msg"], st)
+            ex5 = tr.ea_file(expert)
+            detail = [] if os.path.exists(ex5) else ["fichier %s absent" % ex5]
+            detail += tr.mt5_logs([expert, "template", "modèle", "expert", "cannot", "failed", "error"], t0)
+            for d in detail:
+                log("   MT5 : " + d)
+            return self.report(a, "erreur", ("Lancement par le pilote : " + r["msg"] + (" | Journal MT5 : " + " / ".join(detail) if detail else ""))[:900], st)
         starts.append(time.time())  # seuls les lancements réussis comptent (EA disparu ensuite = arrêt)
         st.update(chart=r["chart"], expert=expert, symbol=symbol, eaHash=ea.get("hash"), startedAt=utc_now_iso(),
                   account={"login": acc.get("login"), "server": acc.get("server")})
