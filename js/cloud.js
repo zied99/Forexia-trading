@@ -191,6 +191,10 @@
       if (!magics.length) return [];
       return rest('GET', 'trade_ops?select=*&machine_id=eq.' + enc(machineId) + '&magic=in.(' + magics.map(Number).join(',') + ')&order=at.asc&limit=10000');
     },
+    // portefeuille du client (plans choisis), le même sur tous ses appareils
+    async listPortfolio() { return rest('GET', 'client_portfolio?select=*&order=at.asc'); },
+    async putPortfolio(items) { if (items.length) await rest('POST', 'client_portfolio?on_conflict=id', items, 'resolution=merge-duplicates,return=minimal'); },
+    async deletePortfolio(id) { await rest('DELETE', 'client_portfolio?id=eq.' + enc(id), undefined, 'return=minimal'); },
     // alertes (page admin) et préférences d'envoi par e-mail
     async listAlerts(limit) { return rest('GET', 'alerts?select=*&order=at.desc&limit=' + (limit || 200)); },
     async markAlertsRead() { await rest('PATCH', 'alerts?read_at=is.null', { read_at: now() }, 'return=minimal'); },

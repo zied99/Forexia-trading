@@ -467,3 +467,20 @@ drop trigger if exists activations_stop_request on public.activations;
 create trigger activations_stop_request after update of data on public.activations for each row execute function public.alert_stop_request();
 
 notify pgrst, 'reload schema';
+
+-- portefeuille du client (plans choisis), en ligne : le même sur tous ses appareils
+create table if not exists public.client_portfolio (
+  id            text primary key check (char_length(id) between 1 and 60),
+  owner         uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  plan_id       text        not null,
+  amount        double precision not null,
+  activation_id text,
+  plan          jsonb,
+  at            timestamptz not null default now()
+);
+alter table public.client_portfolio enable row level security;
+drop policy if exists "Forexia : mon portefeuille" on public.client_portfolio;
+create policy "Forexia : mon portefeuille" on public.client_portfolio for all to authenticated using (owner = auth.uid()) with check (owner = auth.uid());
+revoke all on public.client_portfolio from anon;
+grant select, insert, update, delete on public.client_portfolio to authenticated;
+notify pgrst, 'reload schema';

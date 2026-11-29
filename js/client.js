@@ -13,8 +13,41 @@
   const snapsBy = {}, snapsAt = {}; // photos du compte par machine (rechargées toutes les 5 minutes)
   const amounts = {}; // montant saisi par plan
 
-  const folio = () => { try { return JSON.parse(localStorage.getItem(FOLIO_KEY)) || []; } catch (e) { return []; } };
-  const setFolio = (l) => { try { localStorage.setItem(FOLIO_KEY, JSON.stringify(l)); } catch (e) { /* ignoré */ } updateCount(); };
+  // Portefeuille : en ligne (table client_portfolio), le même sur ordinateur et téléphone. Repli sur ce navigateur si la
+  // table n'existe pas encore. Les plans activés absents du portefeuille (activés depuis un autre appareil) y sont ajoutés.
+  let folioItems = [], folioCloud = false;
+  const localFolio = () => { try { return JSON.parse(localStorage.getItem(FOLIO_KEY)) || []; } catch (e) { return []; } };
+  const toRow = (x) => ({ id: x.id, plan_id: x.planId, amount: x.amount, activation_id: x.activationId || null, plan: x.plan || null, at: x.at });
+  const fromRow = (r) => ({ id: r.id, planId: r.plan_id, amount: r.amount, activationId: r.activation_id, plan: r.plan, at: r.at });
+  function folio() {
+    if (PREVIEW) return [];
+    const extra = acts.filter((a) => a.mode === 'auto' && !folioItems.some((x) => x.activationId === a.id) && a.status !== 'refusé' && !(a.desired === 'stop' && a.status === 'arrêté'))
+      .map((a) => ({ id: 'a-' + a.id, planId: a.plan_id, amount: Number(a.capital) || 0, at: a.started_at, activationId: a.id, plan: a.data && a.data.plan, fromActivation: true }));
+    return folioItems.concat(extra);
+  }
+  function setFolio(l) {
+    const before = new Map(folioItems.map((x) => [x.id, JSON.stringify(x)]));
+    folioItems = l.map((x) => { const y = Object.assign({}, x); delete y.fromActivation; return y; });
+    updateCount();
+    if (!folioCloud) { try { localStorage.setItem(FOLIO_KEY, JSON.stringify(folioItems)); } catch (e) { /* ignoré */ } return; }
+    const now2 = new Set(folioItems.map((x) => x.id));
+    const changed = folioItems.filter((x) => before.get(x.id) !== JSON.stringify(x));
+    Promise.all([C.putPortfolio(changed.map(toRow))].concat(Array.from(before.keys()).filter((id) => !now2.has(id)).map((id) => C.deletePortfolio(id))))
+      .catch((e) => toast('Portefeuille non enregistré en ligne : ' + e.message));
+  }
+  async function loadFolio() {
+    try {
+      folioItems = (await C.listPortfolio()).map(fromRow);
+      folioCloud = true;
+      const local = localFolio().filter((x) => !folioItems.some((y) => y.id === x.id));
+      if (local.length) { await C.putPortfolio(local.map(toRow)); folioItems = folioItems.concat(local); }
+      try { localStorage.removeItem(FOLIO_KEY); } catch (e) { /* ignoré */ }
+    } catch (e) {
+      if (e.code === 'auth') throw e;
+      folioCloud = false; folioItems = localFolio();
+    }
+    updateCount();
+  }
   function toast(msg) { const t = $('clToast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3500); }
   function updateCount() { $('clCount').textContent = PREVIEW ? 0 : folio().length; }
 
@@ -77,6 +110,7 @@
         }
       }));
       liveErr = '';
+      updateCount();
     } catch (e) {
       if (e.code === 'auth') throw e;
       liveErr = e.code === 'schema' || /activations|machine/.test(e.message) ? 'Suivi du trading indisponible : exécutez à nouveau supabase/schema.sql dans Supabase.' : e.message;
@@ -271,7 +305,7 @@
     if (!C.session) return show('login');
     $('clUser').hidden = false; $('clName').textContent = C.user ? C.user.name : '';
     $('clGrid').innerHTML = '<div class="cl-empty">Chargement des plans…</div>'; show('plans');
-    try { plans = await C.listPlans(); }
+    try { plans = await C.listPlans(); await loadFolio(); await loadLive(); }
     catch (e) {
       if (e.code === 'auth') { $('clUser').hidden = true; return show('login'); }
       plans = [];
