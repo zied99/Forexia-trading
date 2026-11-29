@@ -130,7 +130,7 @@
       if (s.deposits || s.withdrawals) h += '<p class="ad-muted ad-foot">Versements sur le compte : ' + cur(s.deposits, cy) + (s.withdrawals ? ' · retraits : ' + cur(s.withdrawals, cy) : '') + ' (période relevée par l\'agent).</p>';
     }
     h += '<details class="ad-more"><summary>Plus</summary><p class="ad-muted">Machine <code>' + esc(m.id) + '</code> · enregistrée le ' + fdate(m.created_at) +
-      (i.serverOffsetH != null ? ' · heure du courtier UTC' + (i.serverOffsetH >= 0 ? '+' : '') + i.serverOffsetH : '') + (i.terminalBuild ? ' · MT5 build ' + esc(i.terminalBuild) : '') + '</p>' +
+      (i.serverOffsetKnown ? ' · heure du courtier UTC' + (i.serverOffsetH >= 0 ? '+' : '') + i.serverOffsetH : i.login ? ' · heure du courtier pas encore détectée' : '') + (i.terminalBuild ? ' · MT5 build ' + esc(i.terminalBuild) : '') + '</p>' +
       '<button type="button" class="cl-ghost small ad-danger" data-forget="' + esc(m.id) + '">Retirer cette machine</button> <span class="ad-muted">(efface aussi ses opérations relevées ; MT5 n\'est pas touché)</span></details>';
     return h + '</article>';
   }
