@@ -1,4 +1,4 @@
-@import url("planview.css?v=1.2.115");
+@import url("planview.css?v=1.2.116");
 :root {
   --pv-bg: #f5f3ee; --pv-panel: #ffffff; --pv-soft: #f1efe9; --pv-text: #13231f; --pv-muted: #5f6b67; --pv-border: #e4e0d6;
   --pv-accent: #0f6e56; --pv-accent-ink: #ffffff; --pv-accent-ink2: #0f6e56; --pv-accent-soft: #d5ece4;
@@ -153,7 +153,7 @@ button { font: inherit; }
 .cl-bar-now { position: absolute; transform: translateX(-50%); color: var(--pv-muted); font-weight: 600; font-size: 12px; top: 0; }
 .cl-bar-now::after { display: none; }
 .cl-bar-cur { position: absolute; transform: translateX(-50%); color: var(--pv-accent-ink2); white-space: nowrap; }
-.cl-track-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.cl-track-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
 .cl-track-kpis > div { background: var(--pv-soft); border-radius: 12px; padding: 10px 12px; display: grid; gap: 2px; }
 .cl-track-kpis span { font-size: 12px; color: var(--pv-muted); font-weight: 600; } .cl-track-kpis b { font-size: 18px; }
 .cl-track-kpis small.up { color: var(--pv-up); } .cl-track-kpis small.down { color: var(--pv-down); }

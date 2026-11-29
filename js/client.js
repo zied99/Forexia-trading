@@ -143,15 +143,12 @@
     const y1 = p.oneYear ? p.oneYear.usual - 100 : null, end = g.med != null ? g.med - 100 : null;
     const ref = y1 == null ? null : g.months <= 12 ? (y1 * g.months) / 12 : end == null ? y1 : y1 + ((end - y1) * (g.months - 12)) / Math.max(1, g.reco - 12);
     const now = g.cap ? (v.result / g.cap) * 100 : 0, sign = (x) => (x >= 0 ? '+' : '−') + PV.num1.format(Math.abs(x)) + ' %';
-    const closes = (opsBy[a.id] || []).filter((o) => (o.kind === 'achat' || o.kind === 'vente') && o.entry !== 'in').slice().sort((x, y) => (x.at < y.at ? 1 : -1));
     let h = '<div class="pv-det"><header class="pv-det-head"><h2>' + PV.esc(a.label || p.title || 'Plan') + '</h2><p class="pv-pitch"><span class="cl-st ' + cls + '">' + txt + '</span> ' + (a.reason ? PV.esc(a.reason) : '') + '</p></header>';
     h += '<section class="pv-block"><h4>Progression vers l\'objectif</h4><p class="pv-hint">La barre se remplit avec le gain au-dessus de votre capital, jusqu\'au résultat habituel de fin de plan (' + PV.money.format(g.cap + g.target) + ' après ' + PV.months(g.reco) + '). Elle ne recule jamais : c\'est le meilleur niveau atteint.</p>' + barHtml(g, true) +
       '<div class="cl-track-kpis"><div><span>Valeur actuelle</span><b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)) + ' de gain' + (v.withdrawn ? ', dont ' + PV.money.format(v.withdrawn) + ' retirés' : '') + '</small></div>' +
-      '<div><span>Meilleur niveau atteint</span><b>' + PV.money.format(g.cap + g.best) + '</b><small>retraits compris</small></div><div><span>Positions ouvertes</span><b>' + v.open + '</b></div><div><span>Trades clôturés</span><b>' + v.trades + '</b></div></div></section>';
+      '<div><span>Meilleur niveau atteint</span><b>' + PV.money.format(g.cap + g.best) + '</b><small>retraits compris</small></div></div></section>';
     h += '<section class="pv-block"><h4>Valeur du plan</h4>' + curveHtml(series, g.cap) + '</section>';
     if (ref != null) h += '<section class="pv-block"><h4>Comparaison avec la simulation</h4><p class="cl-compare">Mois ' + Math.floor(g.months) + ' sur ' + g.reco + ' : votre plan est à <b class="' + (now >= 0 ? 'up' : 'down') + '">' + sign(now) + '</b>, la simulation prévoyait le plus souvent <b>' + sign(ref) + '</b> à ce stade.</p><p class="pv-hint">Repère indicatif : les résultats réels varient beaucoup d\'un mois à l\'autre.</p></section>';
-    h += '<section class="pv-block"><h4>Historique des trades</h4>' + (closes.length ? '<ul class="cl-trades">' + closes.slice(0, 100).map((o) => { const n = opNet(o);
-      return '<li><span>' + new Date(o.at).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + '</span><span>' + PV.esc(o.symbol || '') + '</span><b class="' + (n > 0.004 ? 'up' : n < -0.004 ? 'down' : '') + '">' + (n >= 0 ? '+' : '−') + PV.money.format(Math.abs(n)) + '</b></li>'; }).join('') + '</ul>' : '<p class="cl-hint">Aucun trade clôturé pour l\'instant.</p>') + '</section>';
     h += '<p class="pv-legal">Valeurs relevées sur le compte de trading toutes les 30 secondes à 15 minutes. Les résultats passés ne préjugent pas des résultats futurs.</p></div>';
     $('clDetailBody').innerHTML = h;
   }
@@ -211,8 +208,7 @@
         const [cls, txt] = statusOf(a), v = liveValue(a);
         const acc = (a.data && a.data.account) || (a.agent_state && a.agent_state.account);
         state = '<span class="cl-st ' + cls + '">' + txt + '</span>' + (a.reason ? '<small>' + PV.esc(a.reason) + '</small>' : '') +
-          (acc && acc.login ? '<small>compte ' + PV.esc(acc.login) + (acc.tradeMode ? ' (' + PV.esc(acc.tradeMode) + ')' : '') + '</small>' : '') +
-          (a.status === 'en cours' || v.open || v.trades ? '<small>' + v.open + ' position(s) · ' + v.trades + ' trade(s)</small>' : '');
+          (acc && acc.login ? '<small>compte ' + PV.esc(acc.login) + (acc.tradeMode ? ' (' + PV.esc(acc.tradeMode) + ')' : '') + '</small>' : '');
         const g0 = a.machine_id ? progressOf(a, seriesOf(a, snapsBy[a.machine_id])) : null;
         val = !a.machine_id ? '—' : (g0 && g0.target > 0 ? barHtml(g0, false) : '') + '<b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)).replace('€', '').trim() + ' €</small>';
         if (a.machine_id && (a.status !== 'arrêté' || a.desired !== 'stop')) { live += v.value; liveN++; }

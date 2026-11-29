@@ -143,7 +143,7 @@ Fichiers de l'exemplaire : `%APPDATA%\Forexia\agent-compte2.json` et `agent-comp
 
 - **Page client → Suivi** (sur chaque plan lancé) : barre de progression qui ne recule jamais (remplie par le meilleur gain
   atteint, retraits compris, jusqu'au gain médian promis en fin de plan ; un trait orange marque chaque retrait), courbe
-  de la valeur du plan, comparaison avec la simulation au même mois, historique des trades. Une mini-barre figure aussi
+  de la valeur du plan, comparaison avec la simulation au même mois (pas d'historique des trades : le client suit sa barre). Une mini-barre figure aussi
   dans le portefeuille.
 - **Page admin → 🔔 Alertes** : alertes de l'agent (plan lancé, arrêté, en erreur, bloqué depuis 30 min, perte maximale,
   ordre trop petit, nouvelle version de l'EA, marge basse, MT5 injoignable), de la base (nouvelle demande d'un client,

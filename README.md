@@ -678,5 +678,5 @@ de trading, ce qui la valide et la lance, ou la refuse (voir `docs/pc-trading.md
 
 #### Étape 3 : suivi client et alertes
 Page client : « Suivi » d'un plan lancé (barre de progression qui ne recule jamais vers le gain médian promis, retraits
-marqués, courbe du plan, comparaison avec la simulation, historique des trades). Page admin : onglet « 🔔 Alertes »
+marqués, courbe du plan, comparaison avec la simulation). Page admin : onglet « 🔔 Alertes »
 (agent, nouvelles demandes, machines silencieuses via pg_cron) et envoi par e-mail via Resend (clé dans Supabase Vault).
