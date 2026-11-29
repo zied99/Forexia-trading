@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -335,6 +335,8 @@ struct FxPending
    long     chart;
    string   id;
    string   expert;
+   string   tpls;   // modèles à essayer, séparés par |
+   int      k;      // modèle en cours d'essai
    datetime until;
   };
 FxPending g_pend[];
@@ -461,41 +463,65 @@ void FxHandle(const string name)
          FxResult(id, false, 0, "ChartOpen " + symbol + " : erreur " + IntegerToString(GetLastError()));
          return;
         }
-      bool ok = ChartApplyTemplate(chart, FxGet(keys, vals, "template"));
-      if(!ok && FxGet(keys, vals, "template2") != "") ok = ChartApplyTemplate(chart, FxGet(keys, vals, "template2"));
-      if(!ok)
-        {
-         int err = GetLastError();
-         ChartClose(chart);
-         FxResult(id, false, 0, "ChartApplyTemplate : erreur " + IntegerToString(err));
-         return;
-        }
-      ChartRedraw(chart);
+      string tpls = FxGet(keys, vals, "template");
+      if(FxGet(keys, vals, "template2") != "") tpls += "|" + FxGet(keys, vals, "template2");
+      if(FxGet(keys, vals, "template3") != "") tpls += "|" + FxGet(keys, vals, "template3");
       int n = ArraySize(g_pend);
       ArrayResize(g_pend, n + 1);
       g_pend[n].chart = chart;
       g_pend[n].id = id;
       g_pend[n].expert = expert;
-      g_pend[n].until = TimeLocal() + 20;
+      g_pend[n].tpls = tpls;
+      g_pend[n].k = -1;
+      g_pend[n].until = 0;
+      FxNextTemplate(n);
       return;
      }
    FxResult(id, false, 0, "action inconnue : " + action);
   }
 
-// L'EA d'un modèle s'attache en différé : on vérifie qu'il tourne avant de répondre.
+// Essaie le modèle suivant de la liste ; renvoie false s'il n'y en a plus.
+bool FxNextTemplate(const int i)
+  {
+   string parts[];
+   int cnt = StringSplit(g_pend[i].tpls, '|', parts);
+   while(g_pend[i].k + 1 < cnt)
+     {
+      g_pend[i].k++;
+      string t = parts[g_pend[i].k];
+      ResetLastError();
+      bool ok = ChartApplyTemplate(g_pend[i].chart, t);
+      PrintFormat("Pilote : modèle %s sur le graphique %I64d → %s (erreur %d)", t, g_pend[i].chart, ok ? "accepté" : "refusé", GetLastError());
+      if(ok)
+        {
+         ChartRedraw(g_pend[i].chart);
+         g_pend[i].until = TimeLocal() + 8;
+         return true;
+        }
+     }
+   return false;
+  }
+
+// L'EA d'un modèle s'attache en différé : on vérifie qu'il tourne avant de répondre, sinon on essaie le modèle suivant.
 void FxCheckPending()
   {
    for(int i = ArraySize(g_pend) - 1; i >= 0; i--)
      {
       string name = ChartGetString(g_pend[i].chart, CHART_EXPERT_NAME);
       bool done = (name == g_pend[i].expert);
-      bool late = (TimeLocal() > g_pend[i].until);
+      bool late = (g_pend[i].until == 0 || TimeLocal() > g_pend[i].until);
       if(!done && !late) continue;
-      if(done) FxResult(g_pend[i].id, true, g_pend[i].chart, "EA " + name + " lancé");
+      if(!done && FxNextTemplate(i)) continue;
+      if(done)
+        {
+         PrintFormat("Pilote : EA %s lancé sur le graphique %I64d", name, g_pend[i].chart);
+         FxResult(g_pend[i].id, true, g_pend[i].chart, "EA " + name + " lancé");
+        }
       else
         {
+         PrintFormat("Pilote : l'EA %s ne s'est pas lancé (modèles essayés : %s)", g_pend[i].expert, g_pend[i].tpls);
          ChartClose(g_pend[i].chart);
-         FxResult(g_pend[i].id, false, 0, "l'EA ne s'est pas lancé sur le graphique (EA trouvé : '" + name + "'), voir l'onglet Experts de MT5");
+         FxResult(g_pend[i].id, false, 0, "l'EA ne s'est lancé avec aucun des modèles essayés (EA trouvé : '" + name + "'), voir les onglets Experts et Journal de MT5");
         }
       for(int j = i; j < ArraySize(g_pend) - 1; j++) g_pend[j] = g_pend[j + 1];
       ArrayResize(g_pend, ArraySize(g_pend) - 1);
@@ -709,7 +735,7 @@ fixed_height=-1
             os.makedirs(folder, exist_ok=True)
             with open(os.path.join(folder, name), "wb") as f:
                 f.write(data)
-        return "\\Files\\Forexia\\tpl\\" + name, name
+        return ["\\Files\\Forexia\\tpl\\" + name, name, "Files\\Forexia\\tpl\\" + name]
 
     def ea_status(self, magic):
         f = os.path.join(self.paths()["status"], "ea_%d.txt" % magic)
@@ -923,10 +949,10 @@ class PlanManager:
         data = a.get("data") or {}
         inputs = {"InpMagic": magic, "InpPlanId": str(a.get("plan_id") or "")[:20], "InpPlanCapital": float(a.get("capital") or 0),
                   "InpPlanMaxLossPct": float(data.get("maxLossPct") or 50), "InpAllowRealAccount": bool(settings.get("allow_real"))}
-        tpl, tpl2 = tr.write_template(magic, expert, symbol, tf, digits, inputs)
+        tpl, tpl2, tpl3 = tr.write_template(magic, expert, symbol, tf, digits, inputs)
         self.report(a, "démarrage", "Ouverture de l'EA sur %s" % symbol, st)
         a["status"], a["reason"], a["agent_state"] = "démarrage", "Ouverture de l'EA sur %s" % symbol, dict(st)
-        r = tr.pilot_cmd("open", symbol=symbol, period=period, template=tpl, template2=tpl2, expert=expert)
+        r = tr.pilot_cmd("open", timeout=45, symbol=symbol, period=period, template=tpl, template2=tpl2, template3=tpl3, expert=expert)
         starts.append(time.time())
         if not r["ok"]:
             st["errorAt"] = time.time()
