@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="fr" data-version="1.2.113">
+<html lang="fr" data-version="1.2.114">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forexia — Administration</title>
   <meta name="description" content="Suivi des machines de trading Forexia (agent MT5).">
   <meta name="robots" content="noindex">
-  <link rel="stylesheet" href="css/client.css?v=1.2.113">
-  <link rel="stylesheet" href="css/admin.css?v=1.2.113">
+  <link rel="stylesheet" href="css/client.css?v=1.2.114">
+  <link rel="stylesheet" href="css/admin.css?v=1.2.114">
 </head>
 <body class="ad">
   <header class="cl-top">
@@ -16,6 +16,7 @@
       <button type="button" class="cl-tab" data-view="overview" aria-pressed="true">Vue d'ensemble</button>
       <button type="button" class="cl-tab" data-view="ops" aria-pressed="false">Opérations</button>
       <button type="button" class="cl-tab" data-view="plans" aria-pressed="false">Plans publiés</button>
+      <button type="button" class="cl-tab" data-view="doc" aria-pressed="false">Documentation</button>
     </nav>
     <div class="cl-user" id="adUser" hidden><span class="ad-live" id="adLive" title="Actualisation automatique toutes les 20 secondes"></span><a class="cl-ghost" href="client.html">Page client</a><span id="adName"></span><button type="button" class="cl-ghost" id="adOut">Se déconnecter</button></div>
   </header>
@@ -42,6 +43,157 @@
     <section id="adOverview" hidden></section>
     <section id="adOps" hidden></section>
     <section id="adPlans" hidden></section>
+    <section id="adDoc" class="ad-doc" hidden>
+      <div class="cl-intro"><h1>Documentation</h1><p>Brancher un PC de trading, ajouter un compte MT5, régler et dépanner. Chaque compte MT5 = un MT5 installé + un agent + un Pilote, et apparaît comme une machine dans la vue d'ensemble.</p></div>
+
+      <nav class="ad-toc">
+        <a href="#doc-schema">1. Principe</a><a href="#doc-pc">2. Préparer le PC</a><a href="#doc-first">3. Premier compte</a><a href="#doc-new">4. Ajouter un compte</a>
+        <a href="#doc-plans">5. Lancer des plans</a><a href="#doc-settings">6. Réglages</a><a href="#doc-update">7. Mettre à jour</a><a href="#doc-help">8. Dépannage</a><a href="#doc-files">9. Fichiers</a>
+      </nav>
+
+      <article class="ad-card" id="doc-schema">
+        <h2>1. Principe</h2>
+<pre class="ad-pre">Page client « Activer »  ─►  Supabase  ◄─  Page admin « Attribuer et lancer » (choix du compte)
+                                 ▲  │
+                     état, opérations │  plans à lancer / mettre en pause / arrêter
+                                 │  ▼
+PC de trading :   Agent Forexia (un par MT5)  ─►  Pilote (EA ForexiaPilote)  ─►  graphique + EA du plan  ─►  courtier
+                   lit MT5, compile, rend compte     ouvre / ferme les graphiques      trade (numéro magique)</pre>
+        <ul>
+          <li>Le PC n'ouvre aucun port : l'agent va lui-même vers Supabase. Le mot de passe MT5 reste dans MT5.</li>
+          <li>L'agent ne passe aucun ordre d'ouverture ; il ferme seulement les positions d'un plan qu'on arrête.</li>
+          <li>Un MT5 n'est connecté qu'à <b>un compte à la fois</b> : plusieurs comptes en même temps = plusieurs MT5 installés, un agent par MT5.</li>
+        </ul>
+      </article>
+
+      <article class="ad-card" id="doc-pc">
+        <h2>2. Préparer le PC (une seule fois)</h2>
+        <ol>
+          <li><b>Windows</b> : Paramètres → Système → Alimentation → mise en veille <b>Jamais</b> ; session ouverte, mot de passe Windows (qui accède au PC accède aux comptes).</li>
+          <li><b>Python 3.12</b> (le module MetaTrader5 n'existe que jusqu'à 3.13) :
+            <a href="https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe" target="_blank" rel="noopener">python-3.12.10-amd64.exe</a>, cocher « Add python.exe to PATH ». Il cohabite avec une version plus récente. Vérifier : <code>py -3.12 --version</code>.</li>
+          <li><b>Dossier de l'agent</b> <code>C:\ForexiaAgent</code> avec deux fichiers (clic droit → Enregistrer le lien sous, vérifier les extensions .py et .bat) :
+            <a href="https://raw.githubusercontent.com/zied99/Forexia-trading/ccr-c3454898-ixmbff/bridge/forexia_agent.py" target="_blank" rel="noopener">forexia_agent.py</a> ·
+            <a href="https://raw.githubusercontent.com/zied99/Forexia-trading/ccr-c3454898-ixmbff/bridge/demarrer-agent.bat" target="_blank" rel="noopener">demarrer-agent.bat</a>.</li>
+          <li><b>Supabase</b> (depuis n'importe quel PC) : SQL Editor → coller tout <code>supabase/schema.sql</code> → Run. À refaire après chaque mise à jour de Forexia qui le demande (sans risque pour les données).</li>
+          <li>Supabase → Authentication → Sign In / Providers → Email : <b>« Confirm email » désactivé</b>.</li>
+        </ol>
+      </article>
+
+      <article class="ad-card" id="doc-first">
+        <h2>3. Brancher le premier compte</h2>
+        <ol>
+          <li><b>MT5</b> : installer MT5 (site du courtier), se connecter au compte. Outils → Options → Expert Advisors → cocher « Autoriser le trading algorithmique ». Compte <b>hedging</b> (sinon plusieurs plans sur un même symbole se mélangent).</li>
+          <li><b>Compte de l'agent</b> dans Supabase : Authentication → Users → <b>Add user → Create new user</b>, e-mail <code>agent-forexia-trading@forexia.app</code>, un mot de passe propre à l'agent, cocher <b>Auto Confirm User</b>. (Supabase refuse que l'agent crée lui-même une adresse @forexia.app.)</li>
+          <li><b>Lancer l'agent</b> : double-clic sur <code>demarrer-agent.bat</code> (ou, dans une invite de commandes ouverte dans C:\ForexiaAgent, <code>demarrer-agent.bat</code> ; dans PowerShell, <code>.\demarrer-agent.bat</code>). Identifiant : <code>agent-forexia-trading</code>, mot de passe de l'étape 2.</li>
+          <li>L'agent affiche un <b>code d'appairage</b> (ABCD-EFGH, valable 24 h) : le saisir dans « Ajouter une machine » (vue d'ensemble) → <b>Relier</b>.</li>
+          <li><b>Pilote</b> : dans MT5, Navigateur (Ctrl+N) → Expert Consultants → Forexia (clic droit → Actualiser si besoin) → glisser <b>ForexiaPilote</b> sur un graphique dédié (ex. EURUSD,H1), onglet Commun : « Autoriser le trading algorithmique » → OK. Ne plus fermer ce graphique.</li>
+          <li><b>Démarrage avec Windows</b> : <code>py -3.12 forexia_agent.py --demarrage-auto</code> (dans C:\ForexiaAgent) ; et un raccourci de MT5 dans le dossier <code>shell:startup</code> (Windows + R).</li>
+          <li><b>Vérifier</b> dans la vue d'ensemble : machine en vert, badges Compte démo/réel, Hedging, Trading algo activé, <b>Pilote actif</b>.</li>
+        </ol>
+      </article>
+
+      <article class="ad-card" id="doc-new">
+        <h2>4. Ajouter un nouveau compte MT5</h2>
+        <div class="ad-gen">
+          <b>Préparer les commandes</b>
+          <div class="ad-gen-row">
+            <label class="cl-field">Nom de l'exemplaire<input id="docInst" value="compte2" maxlength="30"></label>
+            <label class="cl-field ad-gen-path">Chemin de terminal64.exe du nouveau MT5<input id="docTerm" value="C:\Program Files\MetaTrader 5-2\terminal64.exe"></label>
+            <label class="ad-gen-check"><input type="checkbox" id="docPortable"> MT5 copié en mode portable</label>
+          </div>
+        </div>
+        <ol>
+          <li><b>Installer un 2ᵉ MT5</b> dans un autre dossier :
+            <ul>
+              <li>relancer l'installateur ; sur le premier écran, bouton <b>« Paramètres »</b> → dossier d'installation (ex. <code>C:\Program Files\MetaTrader 5-2</code>) ;</li>
+              <li>autre courtier : son installateur s'installe dans son propre dossier ;</li>
+              <li>à défaut : copier le dossier de MT5 vers un nouveau dossier et le lancer avec <code>"…\terminal64.exe" /portable</code> (cocher « mode portable » ci-dessus).</li>
+            </ul>
+            Ouvrir ce MT5 → Fichier → Se connecter à un compte de trading → le nouveau compte. Activer le trading algorithmique (Outils → Options → Expert Advisors).</li>
+          <li><b>Compte de l'agent</b> dans Supabase : Authentication → Users → Add user → e-mail <code class="doc-email">agent-compte2@forexia.app</code>, mot de passe, <b>Auto Confirm User</b>. Un compte d'agent <b>différent</b> par MT5.</li>
+          <li><b>Lancer l'agent de ce compte</b> (invite de commandes ouverte dans C:\ForexiaAgent ; dans PowerShell, préfixer par <code>.\</code>) :
+            <div class="ad-cmd"><code id="docCmd1"></code><button type="button" class="cl-ghost small" data-copy="docCmd1">Copier</button></div>
+            Identifiant : <code class="doc-login">agent-compte2</code>, mot de passe de l'étape 2. Garder cette fenêtre ouverte (une fenêtre par compte).</li>
+          <li><b>Code d'appairage</b> affiché → « Ajouter une machine » → Relier. La machine apparaît sous le nom « PC · <span class="doc-inst">compte2</span> » (✎ pour la renommer).</li>
+          <li><b>Pilote</b> dans <b>ce</b> MT5 (vérifier le numéro de compte en haut du Navigateur) : Navigateur → Expert Consultants → Forexia → ForexiaPilote sur un graphique dédié, trading algorithmique autorisé → OK. Badge <b>Pilote actif</b>.</li>
+          <li><b>Démarrage avec Windows</b> :
+            <div class="ad-cmd"><code id="docCmd2"></code><button type="button" class="cl-ghost small" data-copy="docCmd2">Copier</button></div>
+            et un raccourci de ce MT5 dans <code>shell:startup</code><span class="doc-port"> (cible : <code>"…\terminal64.exe" /portable</code>)</span>.</li>
+          <li><b>Vérifier</b> : nouvelle machine en vert, bon numéro de compte, Hedging, Trading algo activé, Pilote actif. Le compte apparaît dans la liste « Compte de trading » des demandes à attribuer.</li>
+        </ol>
+        <p class="ad-note">Les numéros magiques sont propres à chaque compte : deux comptes peuvent avoir chacun un plan 5001 sans se mélanger. Fichiers de cet agent : <code>%APPDATA%\Forexia\agent-<span class="doc-inst">compte2</span>.json</code> et <code>.log</code>.</p>
+      </article>
+
+      <article class="ad-card" id="doc-plans">
+        <h2>5. Lancer des plans</h2>
+        <ol>
+          <li><b>Forexia</b> (PC de test) : 💼 FX → ⭐ sur le FX → Publier. Le message doit dire « EA du plan envoyé à l'agent ». Onglet <b>Plans publiés</b> ici : colonne EA « Présent ».</li>
+          <li><b>Page client</b> : ajouter le plan au portefeuille → <b>Activer</b> (capital, perte maximale). La demande s'affiche « Demande transmise ».</li>
+          <li><b>Ici</b>, bloc « Demandes à attribuer » : choisir le compte (capital disponible affiché, comptes insuffisants grisés) → <b>Attribuer et lancer</b>. Ou <b>Refuser</b> (raison affichée au client).</li>
+          <li>L'agent vérifie les conditions, compile l'EA, le Pilote ouvre le graphique : le plan passe « En cours » (30 s à 1 min).</li>
+        </ol>
+        <p class="ad-note">Conditions avant lancement : pas d'arrêt d'urgence, MT5 connecté au bon compte, trading algo, hedging, compte réel seulement si autorisé, Pilote actif, EA publié, capital du plan ≤ valeur du compte moins les plans déjà lancés, symbole disponible. Sinon « En attente » avec la raison. Petits capitaux : en dessous de 0,01 lot (≈ 1 000 € exposés sur EURUSD), l'EA n'ouvre rien.</p>
+      </article>
+
+      <article class="ad-card" id="doc-settings">
+        <h2>6. Réglages et commandes</h2>
+        <table class="cl-table ad-table"><tbody>
+          <tr><td class="l"><b>Pause</b></td><td class="l">L'EA est retiré du graphique, les positions restent ouvertes. « Reprendre » le relance.</td></tr>
+          <tr><td class="l"><b>Arrêter</b></td><td class="l">L'EA est retiré et les positions <b>de ce plan</b> sont fermées au prix du marché. « Relancer » est possible ensuite.</td></tr>
+          <tr><td class="l"><b>Fermer les positions</b></td><td class="l">Seulement les positions du plan ; l'EA continue et peut rouvrir au prochain signal.</td></tr>
+          <tr><td class="l"><b>Perte maximale</b></td><td class="l">Choisie par le client à l'activation (50 % par défaut). Au-delà, l'EA ferme ses positions et s'arrête ; le plan passe « Arrêté » et n'est pas relancé.</td></tr>
+          <tr><td class="l"><b>Autoriser le compte réel</b></td><td class="l">Par machine, désactivé par défaut : sans lui, aucun plan ne démarre sur un compte réel.</td></tr>
+          <tr><td class="l"><b>⏻ Arrêt d'urgence</b></td><td class="l">Tous les plans de la machine sont arrêtés (positions fermées) ; aucun ne redémarre avant « Lever l'arrêt d'urgence » ; les plans se relancent ensuite un par un.</td></tr>
+        </tbody></table>
+      </article>
+
+      <article class="ad-card" id="doc-update">
+        <h2>7. Mettre à jour l'agent</h2>
+        <ol>
+          <li>Retélécharger <code>forexia_agent.py</code> dans C:\ForexiaAgent (le même fichier sert à tous les comptes). La version est en haut du fichier (<code>VERSION = …</code>) et affichée sur chaque machine (« agent x.y »).</li>
+          <li>Fermer <b>toutes</b> les fenêtres d'agent et les relancer (une par compte, avec les mêmes options).</li>
+          <li>Si la mise à jour change le Pilote, l'agent le recompile ; reposer ForexiaPilote sur son graphique dans chaque MT5 si le badge passe à « Pilote absent ».</li>
+          <li>Si demandé : relancer <code>supabase/schema.sql</code> dans Supabase.</li>
+        </ol>
+      </article>
+
+      <article class="ad-card" id="doc-help">
+        <h2>8. Dépannage</h2>
+        <table class="cl-table ad-table"><thead><tr><th class="l">Symptôme</th><th class="l">Cause et solution</th></tr></thead><tbody>
+          <tr><td class="l">« Could not find a version that satisfies MetaTrader5 »</td><td class="l">Python trop récent : installer Python 3.12 (section 2).</td></tr>
+          <tr><td class="l">« Email address … is invalid » à la création de l'agent</td><td class="l">Créer le compte de l'agent dans Supabase (Add user, Auto Confirm), puis relancer avec le même identifiant.</td></tr>
+          <tr><td class="l">« demarrer-agent.bat n'est pas reconnu »</td><td class="l">PowerShell : taper <code>.\demarrer-agent.bat</code>.</td></tr>
+          <tr><td class="l">Machine « Silencieuse »</td><td class="l">PC éteint ou en veille, Internet coupé, ou fenêtre de l'agent fermée.</td></tr>
+          <tr><td class="l">« MT5 injoignable »</td><td class="l">MT5 fermé ou pas connecté au compte ; avec plusieurs MT5, vérifier <code>--terminal</code>.</td></tr>
+          <tr><td class="l">« Pilote absent »</td><td class="l">ForexiaPilote pas posé, son graphique fermé, ou trading algo coupé dans ce MT5. Le reposer (section 3 ou 4).</td></tr>
+          <tr><td class="l">ForexiaPilote invisible dans le Navigateur</td><td class="l">Clic droit sur Expert Consultants → Actualiser ; vérifier qu'on est dans le bon MT5 (numéro de compte). Fichiers : Fichier → Ouvrir le dossier des données → MQL5 → Experts → Forexia.</td></tr>
+          <tr><td class="l">« Lancement par le pilote : l'EA ne s'est lancé avec aucun des modèles »</td><td class="l">Pause puis Reprendre ; lire la partie « Journal MT5 » du message ; vérifier dans l'onglet Experts de MT5 les lignes « Pilote : … ».</td></tr>
+          <tr><td class="l">« Compilation de l'EA : … »</td><td class="l">Erreur dans le code de l'EA : republier le plan avec ⭐ ; si elle persiste, transmettre le message.</td></tr>
+          <tr><td class="l">« EA du plan absent »</td><td class="l">Plan publié avant l'étape 2 : le republier avec ⭐ (onglet Plans publiés : EA « Absent »).</td></tr>
+          <tr><td class="l">« MT5 est connecté au compte X ; ce plan est lié au compte Y »</td><td class="l">Ce MT5 a changé de compte : le reconnecter au compte Y. Les positions ne sont pas touchées entre-temps.</td></tr>
+          <tr><td class="l">« Capital insuffisant »</td><td class="l">Valeur du compte moins les plans déjà lancés &lt; capital demandé : attribuer à un autre compte ou alimenter le compte.</td></tr>
+          <tr><td class="l">« Compte en mode netting »</td><td class="l">Demander au courtier un compte hedging.</td></tr>
+          <tr><td class="l">« Trading algorithmique désactivé »</td><td class="l">Bouton « Trading algo » de la barre d'outils de MT5.</td></tr>
+          <tr><td class="l">« base pas à jour : exécutez … schema.sql »</td><td class="l">Relancer <code>supabase/schema.sql</code> dans Supabase.</td></tr>
+          <tr><td class="l">« Un agent Forexia tourne déjà »</td><td class="l">Une fenêtre d'agent est déjà ouverte pour ce compte (ou ce nom d'exemplaire).</td></tr>
+        </tbody></table>
+        <p class="ad-note">Journal de chaque agent : <code>%APPDATA%\Forexia\agent.log</code> (ou <code>agent-&lt;exemplaire&gt;.log</code>).</p>
+      </article>
+
+      <article class="ad-card" id="doc-files">
+        <h2>9. Fichiers et emplacements</h2>
+        <table class="cl-table ad-table"><tbody>
+          <tr><td class="l"><code>C:\ForexiaAgent\</code></td><td class="l">forexia_agent.py, demarrer-agent.bat (communs à tous les comptes)</td></tr>
+          <tr><td class="l"><code>%APPDATA%\Forexia\agent[-exemplaire].json</code></td><td class="l">identifiant de l'agent, machine, jeton (pas de mot de passe), MT5 utilisé</td></tr>
+          <tr><td class="l"><code>%APPDATA%\Forexia\agent[-exemplaire].log</code></td><td class="l">journal de l'agent</td></tr>
+          <tr><td class="l">dossier des données MT5 <code>\MQL5\Experts\Forexia\</code></td><td class="l">ForexiaPilote et les EA des plans FxPlan_… (.mq5 source, .ex5 compilé, .log compilation)</td></tr>
+          <tr><td class="l"><code>\MQL5\Files\Forexia\pilot\</code></td><td class="l">échanges agent ↔ Pilote (commandes, réponses, liste des graphiques)</td></tr>
+          <tr><td class="l"><code>\MQL5\Files\Forexia\agent\</code>, <code>\MQL5\Files\Forexia\tpl\</code></td><td class="l">état de chaque EA de plan ; modèles de graphique des plans</td></tr>
+          <tr><td class="l">Dossier Démarrage (<code>shell:startup</code>)</td><td class="l">« Forexia agent[ exemplaire].bat » et les raccourcis MT5</td></tr>
+        </tbody></table>
+      </article>
+    </section>
   </main>
 
   <!-- rattacher un numéro magique à un plan -->
@@ -56,7 +208,7 @@
   </div>
   <div class="cl-toast" id="adToast" hidden></div>
 
-  <script src="js/cloud.js?v=1.2.113"></script>
-  <script src="js/admin.js?v=1.2.113"></script>
+  <script src="js/cloud.js?v=1.2.114"></script>
+  <script src="js/admin.js?v=1.2.114"></script>
 </body>
 </html>

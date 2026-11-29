@@ -107,3 +107,27 @@
 .ad-requests > p { margin: 4px 0 12px; }
 .ad-acc { font: inherit; font-size: 13.5px; color: var(--pv-text); background: var(--pv-panel); border: 1px solid var(--pv-border); border-radius: 10px; padding: 7px 8px; max-width: 420px; width: 100%; }
 .ad .cl-count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--pv-accent); color: var(--pv-accent-ink); font-size: 12px; text-align: center; }
+
+/* documentation */
+.ad-doc { max-width: 1000px; }
+.ad-toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 18px; }
+.ad-toc a { font-size: 13px; font-weight: 600; color: var(--pv-accent-ink2); background: var(--pv-accent-soft); border-radius: 999px; padding: 5px 12px; text-decoration: none; }
+.ad-card { background: var(--pv-panel); border: 1px solid var(--pv-border); border-radius: 18px; padding: 20px 24px; margin-bottom: 16px; scroll-margin-top: 80px; }
+.ad-card h2 { margin: 0 0 12px; font-size: 19px; }
+.ad-card ol, .ad-card ul { margin: 0; padding-left: 22px; display: grid; gap: 8px; line-height: 1.55; font-size: 14.5px; }
+.ad-card ul ul { margin-top: 6px; gap: 4px; }
+.ad-card code { background: var(--pv-soft); padding: 1px 6px; border-radius: 6px; font-size: 13px; word-break: break-all; }
+.ad-card a { color: var(--pv-accent-ink2); }
+.ad-pre { margin: 0 0 12px; padding: 14px; background: var(--pv-soft); border-radius: 12px; overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
+.ad-note { margin: 12px 0 0; color: var(--pv-muted); font-size: 13.5px; }
+.ad-card .cl-table td { white-space: normal; font-size: 14px; vertical-align: top; }
+.ad-card .cl-table td:first-child { width: 34%; }
+.ad-gen { background: var(--pv-accent-soft); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; }
+.ad-gen-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-top: 8px; }
+.ad-gen input:not([type="checkbox"]) { font: inherit; font-size: 14px; color: var(--pv-text); background: var(--pv-panel); border: 1px solid var(--pv-border); border-radius: 10px; padding: 8px 10px; width: 100%; }
+.ad-gen .cl-field { flex: 0 1 180px; } .ad-gen .ad-gen-path { flex: 1 1 360px; }
+.ad-gen-check { display: flex; gap: 8px; align-items: center; font-size: 14px; padding-bottom: 8px; }
+.ad-cmd { display: flex; gap: 8px; align-items: center; margin: 8px 0; background: #13231f; border-radius: 10px; padding: 8px 8px 8px 12px; }
+.ad-cmd code { background: none; color: #d6efe2; flex: 1; font-size: 13px; padding: 0; }
+.ad-cmd .cl-ghost { flex: none; }
+@media (max-width: 640px) { .ad-card { padding: 16px; } .ad-card .cl-table td:first-child { width: 40%; } }

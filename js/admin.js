@@ -45,6 +45,7 @@
     $('adOverview').hidden = which !== 'overview';
     $('adOps').hidden = which !== 'ops';
     $('adPlans').hidden = which !== 'plans';
+    $('adDoc').hidden = which !== 'doc';
     $('adNav').hidden = which === 'login';
     $('adUser').hidden = which === 'login';
     document.querySelectorAll('.cl-tab').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === which)));
@@ -307,7 +308,27 @@
     if (ev.target.id === 'adPlansAll') return unpublish(myPlans.map((r) => r.id));
   });
 
-  function render() { if (view === 'ops') renderOps(); else if (view === 'plans') renderPlans(); else renderOverview(); }
+  // ---------- documentation : commandes du nouveau compte ----------
+  function renderDocCmds() {
+    const inst = ($('docInst').value || 'compte2').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 30) || 'compte2';
+    const term = $('docTerm').value.trim() || 'C:\\...\\terminal64.exe', port = $('docPortable').checked;
+    $('docCmd1').textContent = 'demarrer-agent.bat --instance ' + inst + ' --terminal "' + term + '"' + (port ? ' --portable' : '');
+    $('docCmd2').textContent = 'py -3.12 forexia_agent.py --instance ' + inst + ' --demarrage-auto';
+    document.querySelectorAll('.doc-inst').forEach((x) => { x.textContent = inst; });
+    document.querySelectorAll('.doc-email').forEach((x) => { x.textContent = 'agent-' + inst.toLowerCase() + '@forexia.app'; });
+    document.querySelectorAll('.doc-login').forEach((x) => { x.textContent = 'agent-' + inst.toLowerCase(); });
+    document.querySelectorAll('.doc-port').forEach((x) => { x.hidden = !port; });
+  }
+  ['docInst', 'docTerm', 'docPortable'].forEach((id) => $(id).addEventListener('input', renderDocCmds));
+  $('docPortable').addEventListener('change', renderDocCmds);
+  $('adDoc').addEventListener('click', async (ev) => {
+    const b = ev.target.closest('[data-copy]');
+    if (!b) return;
+    try { await navigator.clipboard.writeText($(b.dataset.copy).textContent); toast('Commande copiée.'); } catch (e) { toast('Sélectionnez la commande et copiez-la (Ctrl+C).'); }
+  });
+  renderDocCmds();
+
+  function render() { if (view === 'doc') return; if (view === 'ops') renderOps(); else if (view === 'plans') renderPlans(); else renderOverview(); }
 
   // ---------- données ----------
   async function refresh(full) {
