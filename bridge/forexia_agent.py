@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.0.2"
+VERSION = "2.0.3"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -892,6 +892,8 @@ class PlanManager:
             mine = []
         desired = a.get("desired") or "run"
         if desired in ("stop", "pause"):
+            st.pop("starts", None)  # Pause puis Reprendre repart de zéro
+            st.pop("errorAt", None)
             if on_chart:
                 r = tr.pilot_cmd("close", chart=chart)
                 if not r["ok"]:
@@ -925,7 +927,7 @@ class PlanManager:
         starts = [t for t in st.get("starts", []) if time.time() - t < 3600]
         st["starts"] = starts
         if len(starts) >= 3:
-            return self.report(a, "erreur", "Le plan s'est arrêté 3 fois en une heure : vérifiez l'onglet Experts de MT5, puis Pause et Reprendre", st)
+            return self.report(a, "erreur", "L'EA du plan a quitté son graphique 3 fois en une heure : vérifiez l'onglet Experts de MT5, puis Pause et Reprendre", st)
         if a.get("status") == "erreur" and time.time() - (st.get("errorAt") or 0) < 300:
             return None  # nouvel essai 5 minutes après une erreur
         # conditions
@@ -953,10 +955,10 @@ class PlanManager:
         self.report(a, "démarrage", "Ouverture de l'EA sur %s" % symbol, st)
         a["status"], a["reason"], a["agent_state"] = "démarrage", "Ouverture de l'EA sur %s" % symbol, dict(st)
         r = tr.pilot_cmd("open", timeout=45, symbol=symbol, period=period, template=tpl, template2=tpl2, template3=tpl3, expert=expert)
-        starts.append(time.time())
         if not r["ok"]:
             st["errorAt"] = time.time()
             return self.report(a, "erreur", "Lancement par le pilote : " + r["msg"], st)
+        starts.append(time.time())  # seuls les lancements réussis comptent (EA disparu ensuite = arrêt)
         st.update(chart=r["chart"], expert=expert, symbol=symbol, eaHash=ea.get("hash"), startedAt=utc_now_iso())
         st.pop("errorAt", None)
         st.pop("haltReason", None)

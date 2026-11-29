@@ -358,6 +358,18 @@ time.sleep(0.2)
 run()
 check("EA disparu : relancé", act["status"] == "en cours" and str(act["agent_state"].get("chart")) in PILOT["charts"] and str(act["agent_state"].get("chart")) != chart)
 
+# lancements ratés : erreur avec la raison, nouvel essai, Pause/Reprendre remet à zéro
+act["desired"] = "pause"; run(); act["desired"] = "run"
+PILOT["fail"] = True
+PILOT["charts"].pop(str(act["agent_state"].get("chart")), None)
+for _ in range(4):
+    act["agent_state"].pop("errorAt", None)
+    run()
+check("lancement raté : erreur du pilote, pas « arrêté 3 fois »", act["status"] == "erreur" and "pilote" in act["reason"] and not act["agent_state"].get("starts"), act["reason"])
+PILOT["fail"] = False
+act["desired"] = "pause"; run(); act["desired"] = "run"; run()
+check("Pause puis Reprendre : relancé tout de suite", act["status"] == "en cours", (act["status"], act["reason"]))
+
 # fermer les positions du plan (bouton)
 STATE["positions"] = STATE["positions"] + [Pos(71, 5001, "EURUSD", 0, 0.03, 1.1, 1.101, 0, 0, 3.0, 0, now, ""), Pos(72, 1002, "GBPUSD", 1, 0.1, 1.27, 1.268, 0, 0, 2, 0, now, "")]
 act["close_at"] = "2026-11-29T12:00:00Z"
