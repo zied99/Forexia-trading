@@ -448,7 +448,7 @@ check("pilote revenu : lancé", act7["status"] == "en cours", (act7["status"], a
 saved = DB.pop("activations")
 DB["machines"][MID]["seen_at"] = None
 ok = run()
-check("tables de l'étape 2 absentes : suivi du compte maintenu, erreur signalée", ok and DB["machines"][MID]["seen_at"] and "schema.sql" in DB["machines"][MID]["info"].get("plansError", ""), DB["machines"][MID]["info"].get("plansError"))
+check("tables de l'étape 2 absentes : suivi du compte maintenu, erreur signalée", ok and DB["machines"][MID]["seen_at"] and "schema.sql" in DB["machines"][MID]["info"].get("plansError", "") and DB["machines"][MID]["info"].get("pilotBuilt") is not False, DB["machines"][MID]["info"].get("plansError"))
 DB["activations"] = saved
 print("\n%s" % ("Tous les tests de l'agent passent." if not fails else "%d échec(s)." % fails))
 srv.shutdown()

@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.0"
+VERSION = "2.0.1"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -202,8 +202,8 @@ class Cloud:
             status, data = self._http(method, SUPABASE_URL + "/rest/v1/" + path, body, headers)
         if status >= 400:
             msg = (data or {}).get("message") or ("erreur %s" % status)
-            if (data or {}).get("code") in ("PGRST205", "42P01") or "does not exist" in msg or "could not find the table" in msg.lower():
-                msg = "tables absentes : exécutez supabase/schema.sql dans Supabase (SQL Editor)"
+            if (data or {}).get("code") in ("PGRST205", "42P01", "42703", "PGRST202", "PGRST204") or "does not exist" in msg or "could not find" in msg.lower():
+                msg = "base pas à jour : exécutez à nouveau supabase/schema.sql dans Supabase (SQL Editor)"
             raise AgentError("Supabase : " + msg)
         return data
 
@@ -770,11 +770,15 @@ class PlanManager:
         self.agent, self.trader = agent, trader
         self.ea_cache = {}  # plan_id -> (updated_at, ea)
         self.pilot_ok = None
+        self.pilot_logged = None
 
     def ensure_pilot(self):
         if self.pilot_ok:
             return True, ""
-        ok, msg = self.trader.compile(PILOT_NAME, PILOT_MQ5)
+        try:
+            ok, msg = self.trader.compile(PILOT_NAME, PILOT_MQ5)
+        except Exception as e:  # noqa: BLE001  MetaEditor introuvable, dossier protégé…
+            ok, msg = False, str(e)
         self.pilot_ok = ok
         return ok, msg
 
@@ -806,10 +810,17 @@ class PlanManager:
 
     def run(self, acc, positions):
         cloud, mid = self.agent.cloud, self.agent.mid
+        # le pilote d'abord : il doit apparaître dans MT5 même si la base n'est pas encore à jour
+        pilot_built, pilot_msg = self.ensure_pilot()
+        if pilot_built and not self.pilot_logged:
+            log("Pilote prêt : dans MT5, Navigateur → Expert Advisors → Forexia → ForexiaPilote (clic droit → Actualiser si besoin).")
+            self.pilot_logged = True
+        elif not pilot_built and pilot_msg != self.pilot_logged:
+            log("⚠ Pilote non compilé : " + pilot_msg)
+            self.pilot_logged = pilot_msg
         acts = cloud.rest("GET", "activations?select=*&mode=eq.auto&machine_id=eq." + mid + "&order=started_at.asc") or []
         rows = cloud.rest("GET", "machine_settings?select=*&machine_id=eq." + mid) or []
         settings = rows[0] if rows else {}
-        pilot_built, pilot_msg = self.ensure_pilot()
         pilot = self.trader.pilot_state()
         info = {"pilot": pilot["alive"], "pilotBuilt": pilot_built, "pilotError": "" if pilot_built else pilot_msg, "plans": len(acts)}
         # graphiques de plans qui n'ont plus d'activation : on les ferme (les positions restent, visibles dans l'admin)
