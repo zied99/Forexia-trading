@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.3"
+VERSION = "2.3.1"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -1002,13 +1002,23 @@ class PlanManager:
                 reason = "MT5 n'est pas connecté au courtier"
             return self.report(a, "en cours", reason, st)
         if st.get("chart"):
-            # l'EA a disparu (graphique fermé à la main, MT5 redémarré…) : relance limitée
-            log("Plan n° %d : l'EA ne tourne plus (graphique %s), relance." % (magic, st.get("chart")))
+            # l'EA a disparu (graphique fermé à la main, MT5 redémarré, EA arrêté par MT5…) : relance limitée
+            seen = ("graphique %s : %s" % (chart, "EA « %s »" % ch["expert"] if ch["expert"] else "aucun EA")) if ch else "graphique %s fermé" % chart
+            started = st.get("startedAt")
+            try:
+                t0 = dt.datetime.strptime(started, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=dt.timezone.utc).timestamp() if started else time.time() - 3600
+            except ValueError:
+                t0 = time.time() - 3600
+            why = tr.mt5_logs([st.get("expert") or "FxPlan_", "removed", "deinit", "uninit", "failed", "chart"], t0 - 5)
+            log("Plan n° %d : l'EA ne tourne plus (%s), relance." % (magic, seen))
+            for d in why:
+                log("   MT5 : " + d)
+            st["lastGone"] = (seen + (" | " + " / ".join(why) if why else ""))[:600]
             st.pop("chart", None)
         starts = [t for t in st.get("starts", []) if time.time() - t < 3600]
         st["starts"] = starts
         if len(starts) >= 3:
-            return self.report(a, "erreur", "L'EA du plan a quitté son graphique 3 fois en une heure : vérifiez l'onglet Experts de MT5, puis Pause et Reprendre", st)
+            return self.report(a, "erreur", ("L'EA du plan a quitté son graphique 3 fois en une heure (dernière fois : %s). Vérifiez l'onglet Experts de MT5, puis Pause et Reprendre" % (st.get("lastGone") or "?"))[:900], st)
         if a.get("status") == "erreur" and time.time() - (st.get("errorAt") or 0) < 300:
             return None  # nouvel essai 5 minutes après une erreur
         # conditions
