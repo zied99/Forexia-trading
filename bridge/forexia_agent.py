@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.3.1"
+VERSION = "2.4"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -904,14 +904,20 @@ class PlanManager:
         pilot = self.trader.pilot_state()
         info = {"pilot": pilot["alive"], "pilotBuilt": pilot_built, "pilotError": "" if pilot_built else pilot_msg, "plans": len(acts)}
         # graphiques de plans qui n'ont plus d'activation : on les ferme (les positions restent, visibles dans l'admin)
+        # (seulement ceux que CET agent a ouverts : jamais ceux d'un autre agent ou posés à la main)
         known = {str((a.get("agent_state") or {}).get("chart")) for a in acts}
+        opened = self.agent.cfg.get("opened") or []
         for cid, ch in pilot["charts"].items():
-            if ch["expert"].startswith("FxPlan_") and cid not in known and pilot["alive"]:
+            if cid in opened and ch["expert"].startswith("FxPlan_") and cid not in known and pilot["alive"]:
                 try:
                     self.trader.pilot_cmd("close", chart=cid)
                     log("Graphique %s (%s) fermé : plus aucune activation ne le demande." % (cid, ch["expert"]))
                 except AgentError as e:
                     log("⚠ " + str(e))
+        live = [c for c in opened if c in pilot["charts"]] if pilot["alive"] else opened
+        if live != opened:
+            self.agent.cfg["opened"] = live
+            save_config(self.agent.cfg)
         wanted = {a["plan_id"] for a in acts if a.get("desired") == "run" and a.get("plan_id")}
         eas = self.plan_eas(sorted(wanted))
         for a in acts:
@@ -1056,6 +1062,8 @@ class PlanManager:
                 log("   MT5 : " + d)
             return self.report(a, "erreur", ("Lancement par le pilote : " + r["msg"] + (" | Journal MT5 : " + " / ".join(detail) if detail else ""))[:900], st)
         starts.append(time.time())  # seuls les lancements réussis comptent (EA disparu ensuite = arrêt)
+        self.agent.cfg.setdefault("opened", []).append(str(r["chart"]))
+        save_config(self.agent.cfg)
         st.update(chart=r["chart"], expert=expert, symbol=symbol, eaHash=ea.get("hash"), startedAt=utc_now_iso(),
                   account={"login": acc.get("login"), "server": acc.get("server")})
         st.pop("errorAt", None)
@@ -1216,6 +1224,22 @@ class Agent:
                 self.check_claim()
             self.reader.connect()
             acc = self.reader.account()
+            mine = self.cfg.get("account") or {}
+            if not mine.get("login") and acc.get("login"):
+                self.cfg["account"] = {"login": acc["login"], "server": acc.get("server")}
+                save_config(self.cfg)
+                log("Agent lié au compte MT5 %s (%s)." % (acc["login"], acc.get("server")))
+            elif mine.get("login") and str(acc.get("login")) != str(mine["login"]):
+                msg = ("Cet agent est lié au compte %s (%s) mais il est connecté au MT5 du compte %s (%s). Il ne fait plus rien sur ce MT5 "
+                       "(ni relevé, ni plan). Avec plusieurs MT5, indiquez le sien : --terminal \"…\\terminal64.exe\" ; "
+                       "si ce compte a vraiment changé : --accepter-compte." % (mine["login"], mine.get("server") or "?", acc.get("login"), acc.get("server") or "?"))
+                self.alert("wrongacc:%s:%s" % (acc.get("login"), time.strftime("%Y%m%d%H")), "mt5", "bad", "Agent connecté au mauvais MT5", msg)
+                self.heartbeat(dict(base, mt5=True, wrongAccount=True, error=msg, login=mine["login"], connectedLogin=acc.get("login")))
+                self.reader.close()  # se reconnecte au prochain relevé (le bon MT5 a peut-être été rouvert)
+                if msg != self.last_err:
+                    log("✖ " + msg)
+                self.last_err = msg
+                return False
             positions_raw = self.reader.positions(0)
             off, known = self.offset({p["symbol"] for p in positions_raw})
             positions = self.reader.positions(off) if off else positions_raw
@@ -1357,6 +1381,7 @@ def main(argv=None):
     ap.add_argument("--login", help="identifiant de l'agent (avec --setup)")
     ap.add_argument("--name", help="nom de la machine (avec --setup)")
     ap.add_argument("--terminal", help="chemin de terminal64.exe si plusieurs MT5 sont installés")
+    ap.add_argument("--accepter-compte", action="store_true", help="ce MT5 est maintenant connecté à un autre compte : l'accepter")
     ap.add_argument("--portable", action="store_true", help="ce MT5 est lancé en mode portable (terminal64.exe /portable)")
     ap.add_argument("--instance", help="nom de cet agent quand plusieurs MT5 (comptes) tournent sur ce PC, ex. compte2")
     ap.add_argument("--depuis", type=int, help="jours d'historique à envoyer la première fois (365 par défaut)")
@@ -1373,6 +1398,9 @@ def main(argv=None):
         lock = single_instance() if not args.once else None  # noqa: F841
         mt5 = mt5_module()  # avant tout : inutile de configurer sans le module MetaTrader5
         cfg = load_config()
+        if args.accepter_compte:
+            cfg.pop("account", None)
+            save_config(cfg)
         if INSTANCE and not (args.terminal or cfg.get("terminal")):
             raise AgentError('Avec --instance, indiquez le MT5 de ce compte : --terminal "C:\\...\\terminal64.exe" (un MT5 installé par compte)')
         if args.setup or not cfg.get("refresh_token") or not cfg.get("machine_id"):

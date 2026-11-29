@@ -455,11 +455,15 @@ act["desired"] = "stop"
 run()
 check("arrêt : graphique et positions fermés", act["status"] == "arrêté" and c1 not in PILOT["charts"] and 81 in STATE["closed"] and any(p.ticket == 72 for p in STATE["positions"]), (act["status"], act["reason"]))
 
-# graphique orphelin (activation supprimée) : fermé
+# graphique orphelin (activation supprimée) : fermé s'il a été ouvert par CET agent, jamais sinon
 PILOT["charts"]["999"] = ("EURUSD", "16408", "FxPlan_deadbeef")
+PILOT["charts"]["998"] = ("EURUSD", "16408", "FxPlan_autreagent")
+agent.cfg.setdefault("opened", []).append("999")
 time.sleep(0.2)
 run()
-check("graphique d'un plan supprimé : fermé", "999" not in PILOT["charts"])
+check("graphique d'un plan supprimé (ouvert par cet agent) : fermé", "999" not in PILOT["charts"])
+check("graphique FxPlan d'un autre agent : jamais fermé", "998" in PILOT["charts"])
+PILOT["charts"].pop("998")
 
 # erreur de compilation
 DB["plan_eas"]["fx2"] = {"plan_id": "fx2", "updated_at": "t", "ea": {"code": "ERREUR_TEST", "hash": "badbad00", "pair": "EUR/USD", "timeframe": "PERIOD_H1"}}
@@ -482,8 +486,10 @@ check("plan lié au compte : lancé sur ce compte", act8["status"] == "en cours"
 STATE["acc"] = STATE["acc"]._replace(login=777)
 STATE["positions"] = STATE["positions"] + [Pos(91, 5008, "EURUSD", 0, 0.01, 1.1, 1.1, 0, 0, 0.5, 0, now, "")]
 act8["desired"] = "stop"
-run()
-check("autre compte : EA retiré, positions non touchées, raison claire", c8 not in PILOT["charts"] and 91 not in STATE["closed"] and act8["status"] == "arrêt" and "lié au compte 5012345" in act8["reason"], (act8["status"], act8["reason"]))
+ok = run()
+mi = DB["machines"][MID]["info"]
+check("agent connecté au MT5 d'un autre compte : il ne fait plus rien (ni plan, ni graphique, ni position) et le signale",
+      not ok and mi.get("wrongAccount") and c8 in PILOT["charts"] and 91 not in STATE["closed"] and any(k.startswith("wrongacc:777") for k in DB["alerts"]), (ok, mi.get("error")))
 STATE["acc"] = STATE["acc"]._replace(login=5012345)
 run()
 check("retour sur le bon compte : arrêt terminé", act8["status"] == "arrêté" and 91 in STATE["closed"], (act8["status"], act8["reason"]))
