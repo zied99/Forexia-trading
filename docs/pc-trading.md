@@ -119,8 +119,10 @@ PC de trading
 ```
 
 Ajouter un compte :
-1. Installer MT5 une deuxième fois dans un autre dossier (l'installateur du courtier propose de choisir le dossier),
-   l'ouvrir et se connecter au deuxième compte.
+1. Installer MT5 une deuxième fois dans un autre dossier : sur le premier écran de l'installateur, bouton
+   « Paramètres » → dossier d'installation (ex. `C:\MT5-Compte2`). À défaut : copier le dossier de MT5 vers
+   `C:\MT5-Compte2` et le lancer avec `"C:\MT5-Compte2\terminal64.exe" /portable` (ajouter alors `--portable` à l'agent).
+   Se connecter au deuxième compte (Fichier → Se connecter à un compte de trading).
 2. Créer dans Supabase un deuxième compte d'agent (Authentication → Users → Add user, Auto Confirm), par ex.
    `agent-compte2@forexia.app`.
 3. Dans `C:\ForexiaAgent`, une invite de commandes :

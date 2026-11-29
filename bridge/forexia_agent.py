@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.1"
+VERSION = "2.1.1"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -228,15 +228,19 @@ def nt(x):
 
 
 class Reader:
-    def __init__(self, mt5, terminal=None):
+    def __init__(self, mt5, terminal=None, portable=False):
         self.mt5 = mt5
         self.terminal = terminal
+        self.portable = portable
         self.ready = False
 
     def connect(self):
         if self.ready:
             return True
-        ok = self.mt5.initialize(path=self.terminal) if self.terminal else self.mt5.initialize()
+        if self.terminal and self.portable:
+            ok = self.mt5.initialize(path=self.terminal, portable=True)
+        else:
+            ok = self.mt5.initialize(path=self.terminal) if self.terminal else self.mt5.initialize()
         if not ok:
             raise AgentError("MetaTrader 5 injoignable (%s) : MT5 est-il ouvert et connecté au compte ?" % (self.mt5.last_error(),))
         self.ready = True
@@ -1211,6 +1215,8 @@ def setup(args, cfg):
     cfg["login"] = login
     if args.terminal:
         cfg["terminal"] = args.terminal
+    if args.portable:
+        cfg["portable"] = True
     if args.depuis:
         cfg["history_days"] = args.depuis
     mid = cfg.get("machine_id")
@@ -1260,6 +1266,7 @@ def main(argv=None):
     ap.add_argument("--login", help="identifiant de l'agent (avec --setup)")
     ap.add_argument("--name", help="nom de la machine (avec --setup)")
     ap.add_argument("--terminal", help="chemin de terminal64.exe si plusieurs MT5 sont installés")
+    ap.add_argument("--portable", action="store_true", help="ce MT5 est lancé en mode portable (terminal64.exe /portable)")
     ap.add_argument("--instance", help="nom de cet agent quand plusieurs MT5 (comptes) tournent sur ce PC, ex. compte2")
     ap.add_argument("--depuis", type=int, help="jours d'historique à envoyer la première fois (365 par défaut)")
     ap.add_argument("--interval", type=int, default=30, help="secondes entre deux relevés (30)")
@@ -1281,10 +1288,13 @@ def main(argv=None):
             cloud = setup(args, cfg)
         else:
             cloud = Cloud(cfg)
-            if args.terminal:
-                cfg["terminal"] = args.terminal
+            if args.terminal or args.portable:
+                if args.terminal:
+                    cfg["terminal"] = args.terminal
+                if args.portable:
+                    cfg["portable"] = True
                 save_config(cfg)
-        agent = Agent(cfg, cloud, Reader(mt5, cfg.get("terminal")), max(10, args.interval))
+        agent = Agent(cfg, cloud, Reader(mt5, cfg.get("terminal"), bool(cfg.get("portable"))), max(10, args.interval))
     except AgentError as e:
         log("✖ " + str(e))
         return 2  # à corriger par vous : demarrer-agent.bat ne relance pas
