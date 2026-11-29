@@ -218,7 +218,7 @@ def fake_compile(exe, src, logf, inc):
 
 # faux pilote : lit les commandes, ouvre / ferme des graphiques, publie l'état
 PILOT = {"alive": True, "charts": {}, "next": 900, "fail": False, "templates": []}
-PDIR = os.path.join(MT5_COMMON, "Files", "Forexia", "pilot")
+PDIR = os.path.join(MT5_DATA, "MQL5", "Files", "Forexia", "pilot")  # propre au terminal
 
 
 def pilot_loop():
@@ -336,7 +336,7 @@ run()
 check("relevé suivant : rien à refaire (pas de recompilation)", len(COMPILED) == n and act["status"] == "en cours")
 
 # état écrit par l'EA (dossier commun)
-SDIR = os.path.join(MT5_COMMON, "Files", "Forexia", "agent")
+SDIR = os.path.join(MT5_COMMON, "Files", "Forexia", "agent")  # EA d'avant la 2.1 : dossier commun (repli)
 os.makedirs(SDIR, exist_ok=True)
 with open(os.path.join(SDIR, "ea_5001.txt"), "w") as f:
     f.write("time=1\nmagic=5001\nequity=104.20\ntradeAllowed=0\nhalted=0\nsymbol=EURUSD\n")
@@ -413,6 +413,8 @@ DB["settings"][MID]["halt"] = False
 act5["desired"] = "stop"
 
 # perte maximale atteinte (l'EA s'est arrêté seul)
+SDIR = os.path.join(MT5_DATA, "MQL5", "Files", "Forexia", "agent")  # EA 2.1 : dossier du terminal
+os.makedirs(SDIR, exist_ok=True)
 with open(os.path.join(SDIR, "ea_5004.txt"), "w") as f:
     f.write("halted=1\nequity=58\ntradeAllowed=1\n")
 PILOT["charts"][str(act4["agent_state"]["chart"])] = ("EURUSD", "16408", "")  # l'EA a quitté le graphique
@@ -443,6 +445,22 @@ n = len(COMPILED)
 run()
 check("pas de nouvel essai avant 5 minutes", len(COMPILED) == n)
 act6["desired"] = "stop"
+
+# plan lié à un compte : MT5 passé sur un autre compte
+act8 = mk(magic=5008, label="Lié au compte", approved_at="x", data={"maxLossPct": 30, "account": {"login": 5012345, "server": "Broker-Live"}})
+DB["activations"].append(act8)
+run()
+c8 = str(act8["agent_state"].get("chart"))
+check("plan lié au compte : lancé sur ce compte", act8["status"] == "en cours" and act8["agent_state"]["account"]["login"] == 5012345, (act8["status"], act8["reason"]))
+STATE["acc"] = STATE["acc"]._replace(login=777)
+STATE["positions"] = STATE["positions"] + [Pos(91, 5008, "EURUSD", 0, 0.01, 1.1, 1.1, 0, 0, 0.5, 0, now, "")]
+act8["desired"] = "stop"
+run()
+check("autre compte : EA retiré, positions non touchées, raison claire", c8 not in PILOT["charts"] and 91 not in STATE["closed"] and act8["status"] == "arrêt" and "lié au compte 5012345" in act8["reason"], (act8["status"], act8["reason"]))
+STATE["acc"] = STATE["acc"]._replace(login=5012345)
+run()
+check("retour sur le bon compte : arrêt terminé", act8["status"] == "arrêté" and 91 in STATE["closed"], (act8["status"], act8["reason"]))
+os.makedirs(SDIR, exist_ok=True)
 
 # pilote absent
 PILOT["alive"] = False

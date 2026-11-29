@@ -104,3 +104,31 @@ Agent ──► Supabase (agent_report : en cours, en attente + raison, erreur�
 3. MT5 : Navigateur → Expert Advisors → Forexia → glisser **ForexiaPilote** sur un graphique (n'importe lequel),
    cocher « Autoriser le trading algorithmique ». Le badge « Pilote actif » apparaît dans la page admin.
 4. Forexia : republier chaque plan avec ⭐ (cela envoie son EA dans `plan_eas`).
+
+## Plusieurs comptes MT5 (agent 2.1)
+
+Un MT5 n'est connecté qu'à **un compte à la fois**. Pour faire tourner plusieurs comptes en même temps sur ce PC :
+**un MT5 installé par compte**, et **un agent par MT5** (« exemplaire », option `--instance`).
+
+```
+PC de trading
+ ├─ MT5 n°1 (C:\Program Files\MetaTrader 5\)          compte démo 116379164 ── agent (sans --instance)
+ └─ MT5 n°2 (C:\MT5-Compte2\)                          compte 2              ── agent --instance compte2
+        chacun : son Pilote, ses graphiques, ses fichiers MQL5\Files\Forexia (rien n'est partagé)
+```
+
+Ajouter un compte :
+1. Installer MT5 une deuxième fois dans un autre dossier (l'installateur du courtier propose de choisir le dossier),
+   l'ouvrir et se connecter au deuxième compte.
+2. Créer dans Supabase un deuxième compte d'agent (Authentication → Users → Add user, Auto Confirm), par ex.
+   `agent-compte2@forexia.app`.
+3. Dans `C:\ForexiaAgent`, une invite de commandes :
+   `demarrer-agent.bat --instance compte2 --terminal "C:\MT5-Compte2\terminal64.exe"`
+   → identifiant `agent-compte2`, code d'appairage à saisir dans la page admin. Démarrage avec Windows :
+   `py -3.12 forexia_agent.py --instance compte2 --demarrage-auto`.
+4. Dans ce MT5, poser le Pilote (Navigateur → Expert Advisors → Forexia → ForexiaPilote).
+
+Chaque compte apparaît comme une machine dans la page admin. En activant un plan, le client **choisit le compte** :
+le plan y est lié (numéro et serveur). Si le MT5 se connecte à un autre compte, l'agent retire l'EA du plan, ne touche
+pas aux positions et affiche « MT5 est connecté au compte X ; ce plan est lié au compte Y ».
+Fichiers de l'exemplaire : `%APPDATA%\Forexia\agent-compte2.json` et `agent-compte2.log`.

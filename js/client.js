@@ -83,15 +83,15 @@
   }
   function openActivate(x) {
     const p = plans.find((y) => y.fxId === x.planId) || x.plan;
-    const m = machines.slice().sort((a, b) => (b.seen_at || '').localeCompare(a.seen_at || ''))[0];
-    if (!m) return toast('Aucune machine de trading reliée : reliez votre PC Windows dans la page admin.');
-    activating = { x, p, m };
-    const i = m.info || {};
+    const ms = machines.filter((y) => y.info && y.info.login).sort((a, b) => (b.seen_at || '').localeCompare(a.seen_at || ''));
+    if (!ms.length) return toast('Aucun compte de trading relié : reliez votre PC Windows dans la page admin.');
+    activating = { x, p, ms };
+    const accLabel = (y) => { const i = y.info; return (i.tradeMode === 'réel' ? 'Réel' : 'Démo') + ' · compte ' + i.login + (i.server ? ' · ' + i.server : '') + ' · ' + (y.name || y.id) + (i.currency ? ' (' + i.currency + ')' : ''); };
     $('clActivateBody').innerHTML = '<p><b>' + PV.esc(p.title) + '</b></p>' +
       '<label class="cl-field">Capital confié au plan<span class="pv-input"><input type="number" id="clActAmt" min="' + p.minCapital + '" value="' + x.amount + '"><b>€</b></span></label>' +
       '<label class="cl-field">Arrêt automatique si la perte dépasse<span class="pv-input"><input type="number" id="clActLoss" min="5" max="95" step="5" value="50"><b>%</b></span></label>' +
-      '<p class="cl-hint">Le plan démarre tout seul dès que les conditions sont réunies (MT5 connecté, capital disponible…) sur <b>' + PV.esc(m.name || m.id) + '</b>' +
-      (i.login ? ', compte ' + (i.tradeMode === 'réel' ? '<b>réel</b>' : PV.esc(i.tradeMode || '')) + ' ' + PV.esc(i.login) : '') + '. Vous pourrez le mettre en pause ou l\'arrêter à tout moment.</p>';
+      '<label class="cl-field">Compte de trading<select id="clActAcc">' + ms.map((y, k) => '<option value="' + k + '">' + PV.esc(accLabel(y)) + '</option>').join('') + '</select></label>' +
+      '<p class="cl-hint">Le plan est lié à ce compte : il ne trade que dessus. Il démarre tout seul dès que les conditions sont réunies (MT5 connecté, capital disponible…). Vous pourrez le mettre en pause ou l\'arrêter à tout moment.</p>';
     $('clActivate').hidden = false; $('clActAmt').focus();
   }
   $('clActivateOk').addEventListener('click', async () => {
@@ -101,7 +101,8 @@
     if (!(loss >= 5 && loss <= 95)) return toast('Perte maximale : entre 5 et 95 %.');
     $('clActivateOk').disabled = true;
     try {
-      const a = await C.createActivation({ machine_id: t.m.id, plan_id: t.p.fxId, capital: Math.round(v), label: t.p.title, data: { maxLossPct: loss, folioId: t.x.id, plan: t.p } });
+      const m = t.ms[Number($('clActAcc').value) || 0], acc = { login: m.info.login, server: m.info.server || '', tradeMode: m.info.tradeMode || '' };
+      const a = await C.createActivation({ machine_id: m.id, plan_id: t.p.fxId, capital: Math.round(v), label: t.p.title, data: { maxLossPct: loss, folioId: t.x.id, plan: t.p, account: acc } });
       setFolio(folio().map((y) => (y.id === t.x.id ? Object.assign({}, y, { amount: Math.round(v), activationId: a.id }) : y)));
       $('clActivate').hidden = true; activating = null;
       toast('« ' + t.p.title + ' » activé : il démarre dès que les conditions sont réunies.');
@@ -122,7 +123,9 @@
       let state = '<span class="cl-st muted">Non activé</span>', val = '—', btns = '';
       if (a) {
         const [cls, txt] = statusOf(a), v = liveValue(a);
+        const acc = (a.data && a.data.account) || (a.agent_state && a.agent_state.account);
         state = '<span class="cl-st ' + cls + '">' + txt + '</span>' + (a.reason ? '<small>' + PV.esc(a.reason) + '</small>' : '') +
+          (acc && acc.login ? '<small>compte ' + PV.esc(acc.login) + (acc.tradeMode ? ' (' + PV.esc(acc.tradeMode) + ')' : '') + '</small>' : '') +
           (a.status === 'en cours' || v.open || v.trades ? '<small>' + v.open + ' position(s) · ' + v.trades + ' trade(s)</small>' : '');
         val = '<b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)).replace('€', '').trim() + ' €</small>';
         if (a.status !== 'arrêté' || a.desired !== 'stop') { live += v.value; liveN++; }

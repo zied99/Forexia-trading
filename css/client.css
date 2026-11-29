@@ -1,4 +1,4 @@
-@import url("planview.css?v=1.2.111");
+@import url("planview.css?v=1.2.112");
 :root {
   --pv-bg: #f5f3ee; --pv-panel: #ffffff; --pv-soft: #f1efe9; --pv-text: #13231f; --pv-muted: #5f6b67; --pv-border: #e4e0d6;
   --pv-accent: #0f6e56; --pv-accent-ink: #ffffff; --pv-accent-ink2: #0f6e56; --pv-accent-soft: #d5ece4;
@@ -119,6 +119,7 @@ button { font: inherit; }
 .cl-st.info { background: var(--pv-accent-soft); color: var(--pv-accent-ink2); }
 .cl-warn { margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; background: var(--pv-warn-soft); font-size: 14px; }
 .cl-modal-box .cl-field .pv-input input { width: 120px; font-size: 20px; }
+.cl-modal-box select { font: inherit; font-size: 14px; color: var(--pv-text); background: var(--pv-panel); border: 1px solid var(--pv-border); border-radius: 10px; padding: 9px 10px; width: 100%; }
 @media (max-width: 640px) {
   #clFolio .cl-table-wrap { overflow: visible; background: none; border: 0; }
   #clFolio .cl-table, #clFolio .cl-table tbody, #clFolio .cl-table tr, #clFolio .cl-table td { display: block; width: 100%; }

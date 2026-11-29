@@ -155,6 +155,7 @@
         }
         h += '<tr><td class="l"><b>' + (r.magic || '0') + '</b>' + (auto ? '<small>auto</small>' : '') + '</td><td class="l">' + (r.magic === 0 ? '<span class="ad-muted">Manuel et frais du compte</span>' : a ? '<b>' + esc(a.label || a.plan_id || 'Plan') + '</b>' +
           (auto ? '<small><span class="ad-badge ' + st[0] + '">' + st[1] + '</span></small>' + (a.reason ? '<small>' + esc(a.reason) + '</small>' : '') : '') +
+          (auto && ((a.data && a.data.account) || (a.agent_state && a.agent_state.account)) ? '<small>lié au compte ' + esc(((a.data && a.data.account) || a.agent_state.account).login) + '</small>' : '') +
           '<small>depuis le ' + fdate(a.started_at).slice(0, 8) + '</small>' : '<span class="ad-badge warn">Non rattaché</span>') + '</td>' +
           '<td>' + (a && a.capital ? cur(a.capital, cy) : '—') + '</td><td>' + (r.open ? r.open + ' <small>' + num(r.volume) + ' lot</small>' : '—') + '</td>' +
           '<td class="' + tone(r.floating) + '">' + (r.open ? signed(r.floating, cy) : '—') + '</td><td class="' + tone(r.realized) + '">' + signed(r.realized, cy) + '</td>' +

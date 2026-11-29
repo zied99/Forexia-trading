@@ -671,3 +671,5 @@ ses lots sur ce capital et s'arrête seul au-delà de la perte maximale. Le clie
 en cours, en pause, arrêté) et la valeur actuelle ; il peut mettre en pause ou arrêter. La page admin suit, met en pause,
 arrête, ferme les positions d'un plan, et propose « Autoriser le compte réel », « Validation manuelle » (optionnelle) et
 l'arrêt d'urgence. Détails : `docs/pc-trading.md`.
+Plusieurs comptes MT5 : un MT5 installé par compte et un agent par MT5 (`--instance`, `--terminal`) ; chaque plan est lié
+au compte choisi à l'activation (voir `docs/pc-trading.md`).

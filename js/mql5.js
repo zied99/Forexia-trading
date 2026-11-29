@@ -1105,11 +1105,11 @@ double FxEquity()
    return InpPlanCapital + FxPlanRealized() + FxPlanFloating();
   }
 
-// État du plan pour l'agent Forexia (dossier commun : ...\Terminal\Common\Files\Forexia\agent).
+// État du plan pour l'agent Forexia (dossier du terminal : MQL5\\Files\\Forexia\\agent, propre à chaque MT5).
 void FxPlanWrite(const double eq)
   {
    string f = "Forexia\\\\agent\\\\ea_" + IntegerToString((long)InpMagic) + ".txt";
-   int fh = FileOpen(f, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   int fh = FileOpen(f, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(fh == INVALID_HANDLE) return;
    FileWriteString(fh, "time=" + IntegerToString((long)TimeGMT()) + "\\n");
    FileWriteString(fh, "magic=" + IntegerToString((long)InpMagic) + "\\n");

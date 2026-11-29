@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.0.3"
+VERSION = "2.1"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -62,8 +62,12 @@ def appdata():
     return os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Roaming")
 
 
+INSTANCE = ""  # --instance : un agent par MT5 (un compte chacun) sur le même PC
+
+
 def config_path():
-    return os.environ.get("FOREXIA_AGENT_CONFIG") or os.path.join(appdata(), "Forexia", "agent.json")
+    name = "agent-%s.json" % INSTANCE if INSTANCE else "agent.json"
+    return os.environ.get("FOREXIA_AGENT_CONFIG") or os.path.join(appdata(), "Forexia", name)
 
 
 def load_config():
@@ -87,7 +91,7 @@ def log(msg):
     line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
     print(line, flush=True)
     try:
-        path = os.path.join(os.path.dirname(config_path()), "agent.log")
+        path = os.path.join(os.path.dirname(config_path()), "agent-%s.log" % INSTANCE if INSTANCE else "agent.log")
         if os.path.exists(path) and os.path.getsize(path) > 2_000_000:
             os.replace(path, path + ".1")
         with open(path, "a", encoding="utf-8") as f:
@@ -316,7 +320,7 @@ def deal_row(d, offset_h):
 
 # ---------------------------------------------------------------- étape 2 : lancement des plans
 # Le « Pilote » est un petit EA posé une fois sur un graphique MT5. L'agent lui écrit des commandes dans le dossier
-# commun des terminaux (...\Terminal\Common\Files\Forexia\pilot) : ouvrir un graphique avec l'EA d'un plan (modèle .tpl),
+# du terminal (...\Terminal\<id>\MQL5\Files\Forexia\pilot, propre à chaque MT5) : ouvrir un graphique avec l'EA d'un plan (modèle .tpl),
 # fermer un graphique. Le pilote répond par un fichier et publie la liste des graphiques toutes les 3 secondes.
 PILOT_NAME = "ForexiaPilote"
 PILOT_MQ5 = r'''//+------------------------------------------------------------------+
@@ -325,7 +329,7 @@ PILOT_MQ5 = r'''//+-------------------------------------------------------------
 //| Il ne passe aucun ordre : ce sont les EA des plans qui tradent.
 //+------------------------------------------------------------------+
 #property copyright "Forexia"
-#property version   "1.00"
+#property version   "1.10"
 #property description "Pilote Forexia : ouvre et ferme les graphiques des plans à la demande de l'agent Forexia."
 
 #define PILOT_DIR "Forexia\\pilot\\"
@@ -344,9 +348,9 @@ ulong     g_lastState = 0;
 
 int OnInit()
   {
-   FolderCreate("Forexia", FILE_COMMON);
-   FolderCreate("Forexia\\pilot", FILE_COMMON);
-   FolderCreate("Forexia\\agent", FILE_COMMON);
+   FolderCreate("Forexia", 0);
+   FolderCreate("Forexia\\pilot", 0);
+   FolderCreate("Forexia\\agent", 0);
    if(!EventSetMillisecondTimer(1000)) return INIT_FAILED;
    Print("Pilote Forexia démarré : en attente des commandes de l'agent Forexia.");
    FxWriteState();
@@ -366,7 +370,7 @@ void OnTimer()
   {
    FxCheckPending();
    string name;
-   long h = FileFindFirst(PILOT_DIR + "cmd_*.txt", name, FILE_COMMON);
+   long h = FileFindFirst(PILOT_DIR + "cmd_*.txt", name, 0);
    if(h != INVALID_HANDLE)
      {
       do
@@ -393,13 +397,13 @@ string FxGet(const string &keys[], const string &vals[], const string key)
 void FxResult(const string id, const bool ok, const long chart, const string msg)
   {
    string tmp = PILOT_DIR + "res_" + id + ".tmp";
-   int fh = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   int fh = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(fh == INVALID_HANDLE) return;
    FileWriteString(fh, "ok=" + (ok ? "1" : "0") + "\n");
    FileWriteString(fh, "chart=" + IntegerToString(chart) + "\n");
    FileWriteString(fh, "msg=" + msg + "\n");
    FileClose(fh);
-   FileMove(tmp, FILE_COMMON, PILOT_DIR + "res_" + id + ".txt", FILE_COMMON | FILE_REWRITE);
+   FileMove(tmp, 0, PILOT_DIR + "res_" + id + ".txt", FILE_REWRITE);
   }
 
 void FxHandle(const string name)
@@ -407,7 +411,7 @@ void FxHandle(const string name)
    string path = PILOT_DIR + name;
    string keys[];
    string vals[];
-   int fh = FileOpen(path, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   int fh = FileOpen(path, FILE_READ | FILE_TXT | FILE_ANSI);
    if(fh == INVALID_HANDLE) return;
    while(!FileIsEnding(fh))
      {
@@ -421,7 +425,7 @@ void FxHandle(const string name)
       vals[n] = StringSubstr(line, p + 1);
      }
    FileClose(fh);
-   FileDelete(path, FILE_COMMON);
+   FileDelete(path);
    string id = FxGet(keys, vals, "id");
    string action = FxGet(keys, vals, "action");
    if(id == "") return;
@@ -531,7 +535,7 @@ void FxCheckPending()
 void FxWriteState()
   {
    string tmp = PILOT_DIR + "state.tmp";
-   int fh = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   int fh = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(fh == INVALID_HANDLE) return;
    FileWriteString(fh, "time=" + IntegerToString((long)TimeGMT()) + "\n");
    FileWriteString(fh, "pilot=" + IntegerToString(ChartID()) + "\n");
@@ -539,7 +543,7 @@ void FxWriteState()
       FileWriteString(fh, "chart=" + IntegerToString(c) + "|" + ChartSymbol(c) + "|" + IntegerToString((int)ChartPeriod(c)) + "|" +
                       ChartGetString(c, CHART_EXPERT_NAME) + "\n");
    FileClose(fh);
-   FileMove(tmp, FILE_COMMON, PILOT_DIR + "state.txt", FILE_COMMON | FILE_REWRITE);
+   FileMove(tmp, 0, PILOT_DIR + "state.txt", FILE_REWRITE);
   }
 //+------------------------------------------------------------------+
 '''
@@ -597,7 +601,8 @@ class Trader:
             raise AgentError("MT5 : dossiers du terminal introuvables.")
         return {"data": data, "experts": os.path.join(data, "MQL5", "Experts", "Forexia"),
                 "tpl": os.path.join(data, "MQL5", "Files", "Forexia", "tpl"), "templates": os.path.join(data, "Profiles", "Templates"),
-                "pilot": os.path.join(common, "Files", "Forexia", "pilot"), "status": os.path.join(common, "Files", "Forexia", "agent"),
+                "pilot": os.path.join(data, "MQL5", "Files", "Forexia", "pilot"), "status": os.path.join(data, "MQL5", "Files", "Forexia", "agent"),
+                "statusCommon": os.path.join(common, "Files", "Forexia", "agent"),
                 "metaeditor": os.path.join(install or "", "metaeditor64.exe")}
 
     def compile(self, name, code):
@@ -738,7 +743,10 @@ fixed_height=-1
         return ["\\Files\\Forexia\\tpl\\" + name, name, "Files\\Forexia\\tpl\\" + name]
 
     def ea_status(self, magic):
-        f = os.path.join(self.paths()["status"], "ea_%d.txt" % magic)
+        p = self.paths()
+        f = os.path.join(p["status"], "ea_%d.txt" % magic)
+        if not os.path.exists(f):  # EA généré avant la version 2.1 : dossier commun
+            f = os.path.join(p["statusCommon"], "ea_%d.txt" % magic)
         if not os.path.exists(f):
             return None
         s = kv_file(f)
@@ -882,6 +890,18 @@ class PlanManager:
         eas_now = tr.ea_status(magic)
         if eas_now:
             st["ea"] = {k: eas_now.get(k) for k in ("equity", "tradeAllowed", "symbol")}
+        if a.get("desired") == "stop" and a.get("status") == "arrêté" and not on_chart:
+            return None  # plan terminé : plus rien à faire
+        # plan lié à un compte : si ce MT5 est connecté à un autre compte, on ne touche à rien (sauf retirer l'EA)
+        want = (a.get("data") or {}).get("account") or st.get("account") or {}
+        if want.get("login") and acc.get("login") and str(want["login"]) != str(acc.get("login")):
+            if on_chart:
+                tr.pilot_cmd("close", chart=chart)
+                st.pop("chart", None)
+            reason = "MT5 est connecté au compte %s (%s) ; ce plan est lié au compte %s (%s)" % (
+                acc.get("login"), acc.get("server") or "?", want["login"], want.get("server") or "?")
+            status = {"pause": "pause", "stop": "arrêt"}.get(a.get("desired"), "attente")
+            return self.report(a, status, reason, st)
         # fermeture des positions demandée (bouton « Fermer les positions »)
         if a.get("close_at") and st.get("closeDone") != a["close_at"]:
             errs = tr.close_positions(magic) if mine else []
@@ -959,7 +979,8 @@ class PlanManager:
             st["errorAt"] = time.time()
             return self.report(a, "erreur", "Lancement par le pilote : " + r["msg"], st)
         starts.append(time.time())  # seuls les lancements réussis comptent (EA disparu ensuite = arrêt)
-        st.update(chart=r["chart"], expert=expert, symbol=symbol, eaHash=ea.get("hash"), startedAt=utc_now_iso())
+        st.update(chart=r["chart"], expert=expert, symbol=symbol, eaHash=ea.get("hash"), startedAt=utc_now_iso(),
+                  account={"login": acc.get("login"), "server": acc.get("server")})
         st.pop("errorAt", None)
         st.pop("haltReason", None)
         log("Plan %s lancé : %s sur %s, numéro magique %d, capital %s." % (a.get("label") or a.get("plan_id"), expert, symbol, magic, a.get("capital")))
@@ -1197,7 +1218,7 @@ def setup(args, cfg):
         print("Machine déjà enregistrée : %s" % mid)
     else:
         mid = "m-" + secrets.token_hex(6)
-        name = args.name or socket.gethostname()
+        name = args.name or (socket.gethostname() + (" · " + INSTANCE if INSTANCE else ""))
         cloud.rest("POST", "machines", [{"id": mid, "name": name, "pair_code": new_pair_code(), "pair_until": iso(time.time() + 86400)}], "return=minimal")
         cfg["machine_id"] = mid
         cfg.pop("deals_since_ts", None)
@@ -1212,21 +1233,24 @@ def install_startup():
         raise AgentError("Le démarrage automatique ne concerne que Windows.")
     folder = os.path.join(appdata(), "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
     bat = os.path.join(os.path.dirname(os.path.abspath(__file__)), "demarrer-agent.bat")
-    path = os.path.join(folder, "Forexia agent.bat")
+    path = os.path.join(folder, "Forexia agent%s.bat" % (" " + INSTANCE if INSTANCE else ""))
+    extra = ' --instance %s' % INSTANCE if INSTANCE else ""
     with open(path, "w", encoding="cp1252", errors="replace") as f:
-        f.write('@echo off\r\nstart "Agent Forexia" /min cmd /c "%s"\r\n' % bat)
+        f.write('@echo off\r\nstart "Agent Forexia%s" /min cmd /c ""%s"%s"\r\n' % ((" " + INSTANCE) if INSTANCE else "", bat, extra))
     print("Démarrage automatique installé : %s\nPour l'enlever, supprimez ce fichier." % path)
 
 
 def single_instance():
+    import zlib
+    port = LOCK_PORT + (1 + zlib.crc32(INSTANCE.encode("utf-8")) % 150 if INSTANCE else 0)
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
         s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
     try:
-        s.bind(("127.0.0.1", LOCK_PORT))
+        s.bind(("127.0.0.1", port))
         s.listen(1)
     except OSError:
-        raise AgentError("Un agent Forexia tourne déjà sur ce PC (port %d occupé)." % LOCK_PORT)
+        raise AgentError("Un agent Forexia%s tourne déjà sur ce PC (port %d occupé)." % (" « %s »" % INSTANCE if INSTANCE else "", port))
     return s
 
 
@@ -1236,11 +1260,14 @@ def main(argv=None):
     ap.add_argument("--login", help="identifiant de l'agent (avec --setup)")
     ap.add_argument("--name", help="nom de la machine (avec --setup)")
     ap.add_argument("--terminal", help="chemin de terminal64.exe si plusieurs MT5 sont installés")
+    ap.add_argument("--instance", help="nom de cet agent quand plusieurs MT5 (comptes) tournent sur ce PC, ex. compte2")
     ap.add_argument("--depuis", type=int, help="jours d'historique à envoyer la première fois (365 par défaut)")
     ap.add_argument("--interval", type=int, default=30, help="secondes entre deux relevés (30)")
     ap.add_argument("--once", action="store_true", help="un seul relevé puis arrêt")
     ap.add_argument("--demarrage-auto", action="store_true", help="lancer l'agent à l'ouverture de Windows")
     args = ap.parse_args(argv)
+    global INSTANCE
+    INSTANCE = re.sub(r"[^A-Za-z0-9_-]", "", args.instance or "")[:30]
     try:
         if args.demarrage_auto:
             install_startup()
@@ -1248,6 +1275,8 @@ def main(argv=None):
         lock = single_instance() if not args.once else None  # noqa: F841
         mt5 = mt5_module()  # avant tout : inutile de configurer sans le module MetaTrader5
         cfg = load_config()
+        if INSTANCE and not (args.terminal or cfg.get("terminal")):
+            raise AgentError('Avec --instance, indiquez le MT5 de ce compte : --terminal "C:\\...\\terminal64.exe" (un MT5 installé par compte)')
         if args.setup or not cfg.get("refresh_token") or not cfg.get("machine_id"):
             cloud = setup(args, cfg)
         else:
