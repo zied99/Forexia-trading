@@ -155,6 +155,7 @@ PC de trading :   Agent Forexia (un par MT5)  ─►  Pilote (EA ForexiaPilote) 
       <article class="ad-card" id="doc-update">
         <h2>7. Mettre à jour l'agent</h2>
         <ol>
+          <li><b>Automatique</b> : <a href="https://raw.githubusercontent.com/zied99/Forexia-trading/ccr-c3454898-ixmbff/bridge/mettre-a-jour-agents.bat" target="_blank" rel="noopener">mettre-a-jour-agents.bat</a> dans C:\ForexiaAgent, double-clic : il télécharge la dernière version, vérifie le fichier, arrête et relance tous les agents (liste des comptes en bas du fichier : une ligne par compte ; l'explication pour en ajouter un est en tête du fichier). Peut remplacer les fichiers « Forexia agent*.bat » du dossier Démarrage (raccourci de ce fichier dans <code>shell:startup</code>, en supprimant les autres pour ne pas lancer deux fois). Sinon, à la main :</li>
           <li>Retélécharger <code>forexia_agent.py</code> dans C:\ForexiaAgent (le même fichier sert à tous les comptes). La version est en haut du fichier (<code>VERSION = …</code>) et affichée sur chaque machine (« agent x.y »).</li>
           <li>Fermer <b>toutes</b> les fenêtres d'agent et les relancer (une par compte, avec les mêmes options).</li>
           <li>Si la mise à jour change le Pilote, l'agent le recompile ; reposer ForexiaPilote sur son graphique dans chaque MT5 si le badge passe à « Pilote absent ».</li>
