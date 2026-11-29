@@ -448,3 +448,22 @@ exception when others then raise notice 'Extensions pg_net / pg_cron non activé
 end $$;
 
 notify pgrst, 'reload schema';
+
+-- demande d'arrêt d'un client (activations.data.stopRequest) → alerte pour l'admin
+create or replace function public.alert_stop_request() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.data ? 'stopRequest' and (new.data -> 'stopRequest' ->> 'refused') is null
+     and (old.data -> 'stopRequest' ->> 'at') is distinct from (new.data -> 'stopRequest' ->> 'at') then
+    insert into public.alerts (owner, machine_id, activation_id, key, kind, level, title, body)
+    values (new.owner, new.machine_id, new.id, 'stopreq:' || new.id || ':' || coalesce(new.data -> 'stopRequest' ->> 'at', ''), 'demande', 'warn',
+            'Demande d''arrêt : ' || coalesce(new.label, new.plan_id, 'plan'),
+            coalesce(nullif(new.data -> 'stopRequest' ->> 'reason', ''), 'Sans motif') || '. À accepter ou refuser dans la page admin.')
+    on conflict (owner, key) do nothing;
+  end if;
+  return new;
+end $$;
+drop trigger if exists activations_stop_request on public.activations;
+create trigger activations_stop_request after update of data on public.activations for each row execute function public.alert_stop_request();
+
+notify pgrst, 'reload schema';

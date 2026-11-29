@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.2"
+VERSION = "2.3"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -962,7 +962,12 @@ class PlanManager:
             st["closeDone"] = a["close_at"]
             log("Positions du plan n° %d fermées à la demande." % magic)
             mine = []
+        if mine or magic in self.agent.traded:
+            st["traded"] = True
         desired = a.get("desired") or "run"
+        pause_refused = desired == "pause" and st.get("traded") and a.get("status") != "pause"
+        if pause_refused:
+            desired = "run"  # règle : pas de pause après le premier trade (ni par le client, ni par l'admin)
         if desired in ("stop", "pause"):
             st.pop("starts", None)  # Pause puis Reprendre repart de zéro
             st.pop("errorAt", None)
@@ -990,7 +995,7 @@ class PlanManager:
             if new and st.get("eaHash") and new != st["eaHash"]:
                 self.agent.alert("plan:%s:newea:%s" % (a["id"], new), "plan", "info", "Nouvelle version de l'EA : " + (a.get("label") or a.get("plan_id") or "plan"),
                                  "Le plan tourne avec l'ancienne version. Pour passer à la nouvelle : Pause puis Reprendre.", a["id"])
-            reason = ""
+            reason = "Pause refusée : le plan a déjà passé son premier trade" if pause_refused else ""
             if eas_now and eas_now.get("tradeAllowed") == "0":
                 reason = "L'EA n'a pas l'autorisation de trader : activez « Trading algo » dans MT5"
             elif not acc.get("connected"):
@@ -1089,6 +1094,7 @@ class Agent:
         self.plans = PlanManager(self, trader or Trader(reader.mt5))
         self.plans_err = None
         self.sent = {}  # ticket -> empreinte déjà envoyée
+        self.traded = set()  # numéros magiques qui ont déjà passé au moins un trade
         self.last_snap = None
         self.last_err = None
         self.claimed = None
@@ -1115,6 +1121,7 @@ class Agent:
         if since is None:
             since = time.time() - self.cfg.get("history_days", 365) * 86400
         rows = self.reader.deals(since, offset_h)
+        self.traded.update(int(r["magic"]) for r in rows if r.get("magic") and r.get("kind") in ("achat", "vente"))
         fresh = []
         for r in rows:
             key = json.dumps(r, sort_keys=True)

@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="fr" data-version="1.2.116">
+<html lang="fr" data-version="1.2.117">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forexia — Administration</title>
   <meta name="description" content="Suivi des machines de trading Forexia (agent MT5).">
   <meta name="robots" content="noindex">
-  <link rel="stylesheet" href="css/client.css?v=1.2.116">
-  <link rel="stylesheet" href="css/admin.css?v=1.2.116">
+  <link rel="stylesheet" href="css/client.css?v=1.2.117">
+  <link rel="stylesheet" href="css/admin.css?v=1.2.117">
 </head>
 <body class="ad">
   <header class="cl-top">
@@ -141,7 +141,8 @@ PC de trading :   Agent Forexia (un par MT5)  ─►  Pilote (EA ForexiaPilote) 
       <article class="ad-card" id="doc-settings">
         <h2>6. Réglages et commandes</h2>
         <table class="cl-table ad-table"><tbody>
-          <tr><td class="l"><b>Pause</b></td><td class="l">L'EA est retiré du graphique, les positions restent ouvertes. « Reprendre » le relance.</td></tr>
+          <tr><td class="l"><b>Pause</b></td><td class="l">Seulement <b>avant le premier trade</b> du plan (client comme admin) : l'EA est retiré, « Reprendre » le relance. Après le premier trade, le bouton est inactif et l'agent refuse toute pause.</td></tr>
+          <tr><td class="l"><b>Arrêt par le client</b></td><td class="l">Direct (bouton vert) si le gain actuel atteint le gain médian annoncé ou si la durée du plan est écoulée ; le bouton redevient « Demander l'arrêt » si l'excédent redescend. Sinon, le client envoie une <b>demande d'arrêt</b> : bloc « Demandes d'arrêt » de la vue d'ensemble (alerte), à accepter (plan arrêté, positions fermées) ou refuser (raison affichée au client).</td></tr>
           <tr><td class="l"><b>Arrêter</b></td><td class="l">L'EA est retiré et les positions <b>de ce plan</b> sont fermées au prix du marché. « Relancer » est possible ensuite.</td></tr>
           <tr><td class="l"><b>Fermer les positions</b></td><td class="l">Seulement les positions du plan ; l'EA continue et peut rouvrir au prochain signal.</td></tr>
           <tr><td class="l"><b>Perte maximale</b></td><td class="l">Choisie par le client à l'activation (50 % par défaut). Au-delà, l'EA ferme ses positions et s'arrête ; le plan passe « Arrêté » et n'est pas relancé.</td></tr>
@@ -211,7 +212,7 @@ PC de trading :   Agent Forexia (un par MT5)  ─►  Pilote (EA ForexiaPilote) 
   </div>
   <div class="cl-toast" id="adToast" hidden></div>
 
-  <script src="js/cloud.js?v=1.2.116"></script>
-  <script src="js/admin.js?v=1.2.116"></script>
+  <script src="js/cloud.js?v=1.2.117"></script>
+  <script src="js/admin.js?v=1.2.117"></script>
 </body>
 </html>

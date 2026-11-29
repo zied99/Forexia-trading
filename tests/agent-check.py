@@ -384,6 +384,17 @@ PILOT["fail"] = False
 act["desired"] = "pause"; run(); act["desired"] = "run"; run()
 check("Pause puis Reprendre : relancé tout de suite", act["status"] == "en cours", (act["status"], act["reason"]))
 
+# pas de pause après le premier trade
+STATE["positions"] = STATE["positions"] + [Pos(61, 5001, "EURUSD", 0, 0.03, 1.1, 1.101, 0, 0, 1.0, 0, now, "")]
+run()
+c0 = str(act["agent_state"].get("chart"))
+act["desired"] = "pause"
+run()
+check("pause refusée après le premier trade : le plan continue", act["status"] == "en cours" and c0 in PILOT["charts"] and "Pause refusée" in (act["reason"] or ""), (act["status"], act["reason"]))
+act["desired"] = "run"
+STATE["positions"] = [p for p in STATE["positions"] if p.ticket != 61]
+run()
+
 # fermer les positions du plan (bouton)
 STATE["positions"] = STATE["positions"] + [Pos(71, 5001, "EURUSD", 0, 0.03, 1.1, 1.101, 0, 0, 3.0, 0, now, ""), Pos(72, 1002, "GBPUSD", 1, 0.1, 1.27, 1.268, 0, 0, 2, 0, now, "")]
 act["close_at"] = "2026-11-29T12:00:00Z"

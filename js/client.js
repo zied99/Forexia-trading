@@ -130,6 +130,21 @@
     return '<svg class="cl-curve" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Valeur du plan"><line x1="0" x2="' + W + '" y1="' + Y(cap).toFixed(1) + '" y2="' + Y(cap).toFixed(1) + '" class="cap"/><path d="' + d + '"/></svg>' +
       '<div class="cl-curve-l"><span>' + new Date(series[0].at).toLocaleDateString('fr-FR') + '</span><span>— valeur du plan · - - capital</span><span>aujourd\'hui</span></div>';
   }
+  /** Règles du client : pause seulement avant le premier trade ; arrêt direct seulement si le gain atteint la médiane
+   *  annoncée ou si la durée du plan est écoulée, sinon demande d'arrêt à l'admin. */
+  function rulesOf(a, v, g) {
+    const traded = (opsBy[a.id] || []).some((o) => o.kind === 'achat' || o.kind === 'vente') || v.open > 0 || !!(a.agent_state && a.agent_state.traded);
+    const goal = g && g.target > 0 && v.result >= g.target, ended = g && g.months >= g.reco;
+    return { traded: traded, canStop: !!(goal || ended), why: goal ? 'objectif atteint' : ended ? 'durée du plan écoulée' : '', request: a.data && a.data.stopRequest };
+  }
+  async function askStop(a) {
+    const why = prompt('Demander l\'arrêt de « ' + (a.label || 'ce plan') + ' » ?\nL\'objectif n\'est pas encore atteint : votre demande est transmise au gestionnaire, qui l\'accepte ou la refuse.\n\nMotif (facultatif) :', '');
+    if (why == null) return;
+    try {
+      await C.updateActivation(a.id, { data: Object.assign({}, a.data || {}, { stopRequest: { at: new Date().toISOString(), reason: why.trim().slice(0, 300) } }) });
+      toast('Demande d\'arrêt envoyée.'); await loadLive(); renderFolio();
+    } catch (e) { toast(e.message); }
+  }
   let trackId = null;
   async function openTrack(id) {
     const a = acts.find((x) => x.id === id);
@@ -208,15 +223,24 @@
         const [cls, txt] = statusOf(a), v = liveValue(a);
         const acc = (a.data && a.data.account) || (a.agent_state && a.agent_state.account);
         state = '<span class="cl-st ' + cls + '">' + txt + '</span>' + (a.reason ? '<small>' + PV.esc(a.reason) + '</small>' : '') +
-          (acc && acc.login ? '<small>compte ' + PV.esc(acc.login) + (acc.tradeMode ? ' (' + PV.esc(acc.tradeMode) + ')' : '') + '</small>' : '');
+          (acc && acc.login ? '<small>compte ' + PV.esc(acc.login) + (acc.tradeMode ? ' (' + PV.esc(acc.tradeMode) + ')' : '') + '</small>' : '') +
+          (a.data && a.data.stopRequest && a.data.stopRequest.refused && a.desired !== 'stop' ? '<small>Demande d\'arrêt refusée : ' + PV.esc(a.data.stopRequest.refused) + '</small>' : '') +
+          (a.data && a.data.stopRequest && !a.data.stopRequest.refused && a.desired !== 'stop' ? '<small>Demande d\'arrêt en cours de traitement</small>' : '');
         const g0 = a.machine_id ? progressOf(a, seriesOf(a, snapsBy[a.machine_id])) : null;
         val = !a.machine_id ? '—' : (g0 && g0.target > 0 ? barHtml(g0, false) : '') + '<b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)).replace('€', '').trim() + ' €</small>';
         if (a.machine_id && (a.status !== 'arrêté' || a.desired !== 'stop')) { live += v.value; liveN++; }
         if (!a.machine_id && a.status !== 'refusé') btns = '<button type="button" class="cl-ghost small cl-danger" data-cancel="' + PV.esc(a.id) + '">Annuler la demande</button>';
         else if (a.status === 'refusé' || (a.desired === 'stop' && a.status === 'arrêté')) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">' + (a.status === 'refusé' ? 'Redemander' : 'Réactiver') + '</button>';
         else if (a.desired === 'stop') btns = '';
-        else btns = '<button type="button" class="cl-primary small" data-track="' + PV.esc(a.id) + '">Suivi</button>' + (a.desired === 'pause' ? '<button type="button" class="cl-ghost small" data-act="' + PV.esc(a.id) + '|run">Reprendre</button>' : '<button type="button" class="cl-ghost small" data-act="' + PV.esc(a.id) + '|pause">Pause</button>') +
-          '<button type="button" class="cl-ghost small cl-danger" data-act="' + PV.esc(a.id) + '|stop">Arrêter</button>';
+        else {
+          const r = rulesOf(a, v, g0), id = PV.esc(a.id);
+          btns = '<button type="button" class="cl-primary small" data-track="' + id + '">Suivi</button>';
+          if (a.desired === 'pause') btns += '<button type="button" class="cl-ghost small" data-act="' + id + '|run">Reprendre</button>';
+          else btns += '<button type="button" class="cl-ghost small" data-act="' + id + '|pause"' + (r.traded ? ' disabled title="Pause impossible : le plan a déjà passé son premier trade"' : '') + '>Pause</button>';
+          if (r.canStop) btns += '<button type="button" class="cl-go small" data-act="' + id + '|stop" title="' + PV.esc(r.why) + '">Arrêter · ' + PV.esc(r.why) + '</button>';
+          else if (r.request && !r.request.refused) btns += '<button type="button" class="cl-ghost small" disabled title="Demande envoyée le ' + new Date(r.request.at).toLocaleDateString('fr-FR') + '">Arrêt demandé</button>';
+          else btns += '<button type="button" class="cl-ghost small" data-stopreq="' + id + '">Demander l\'arrêt</button>';
+        }
       } else if (!PREVIEW) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">Activer</button>';
       if (!a || a.status === 'refusé' || (a.desired === 'stop' && a.status === 'arrêté')) btns += '<button type="button" class="cl-ghost small" data-remove="' + PV.esc(x.id) + '" aria-label="Retirer">Retirer</button>';
       return '<tr><td class="l cl-name"><b>' + PV.esc(p.title) + '</b><small>ajouté le ' + new Date(x.at).toLocaleDateString('fr-FR') + (byId.has(x.planId) ? '' : ' · plan retiré de l\'offre') + '</small></td>' +
@@ -319,6 +343,8 @@
   $('clChoose').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) { $('clChoose').hidden = true; choosing = null; } });
   document.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape') return; if (!$('clActivate').hidden) { $('clActivate').hidden = true; activating = null; } else if (!$('clChoose').hidden) { $('clChoose').hidden = true; choosing = null; } else if (!$('clDetail').hidden) closeDetail(); });
   $('clFolio').addEventListener('click', async (ev) => {
+    const sq = ev.target.closest('[data-stopreq]');
+    if (sq) { const a = acts.find((y) => y.id === sq.dataset.stopreq); if (a) askStop(a); return; }
     const tk = ev.target.closest('[data-track]');
     if (tk) return openTrack(tk.dataset.track);
     const cn = ev.target.closest('[data-cancel]');
@@ -329,7 +355,10 @@
     if (d) {
       const [id, want] = d.dataset.act.split('|'), a = acts.find((y) => y.id === id);
       if (!a) return;
-      if (want === 'stop' && !confirm('Arrêter « ' + (a.label || 'ce plan') + ' » ?\nLe robot s\'arrête et ses positions ouvertes sont fermées au prix du marché.')) return;
+      const v0 = liveValue(a), r0 = rulesOf(a, v0, progressOf(a, seriesOf(a, snapsBy[a.machine_id])));
+      if (want === 'pause' && r0.traded) return toast('Pause impossible : le plan a déjà passé son premier trade.');
+      if (want === 'stop' && !r0.canStop) return askStop(a);
+      if (want === 'stop' && !confirm('Arrêter « ' + (a.label || 'ce plan') + ' » (' + r0.why + ') ?\nLe robot s\'arrête et ses positions ouvertes sont fermées au prix du marché.')) return;
       try { await C.updateActivation(id, { desired: want }); toast(want === 'stop' ? 'Arrêt demandé.' : want === 'pause' ? 'Pause demandée : les positions ouvertes sont conservées.' : 'Reprise demandée.'); await loadLive(); renderFolio(); }
       catch (e) { toast(e.message); }
       return;

@@ -1,4 +1,4 @@
-@import url("planview.css?v=1.2.116");
+@import url("planview.css?v=1.2.117");
 :root {
   --pv-bg: #f5f3ee; --pv-panel: #ffffff; --pv-soft: #f1efe9; --pv-text: #13231f; --pv-muted: #5f6b67; --pv-border: #e4e0d6;
   --pv-accent: #0f6e56; --pv-accent-ink: #ffffff; --pv-accent-ink2: #0f6e56; --pv-accent-soft: #d5ece4;
@@ -166,3 +166,5 @@ button { font: inherit; }
 .cl-trades li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; padding: 8px 0; border-top: 1px solid var(--pv-border); font-size: 14px; }
 .cl-trades li:first-child { border-top: 0; } .cl-trades b.up { color: var(--pv-up); } .cl-trades b.down { color: var(--pv-down); }
 @media (max-width: 640px) { .cl-track-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cl-bar.big .cl-bar-track { height: 24px; } }
+.cl-go { border: 0; background: var(--pv-up); color: #fff; border-radius: 10px; padding: 6px 12px; font-size: 13px; font-weight: 700; cursor: pointer; }
+.cl-ghost:disabled { opacity: .45; cursor: not-allowed; }

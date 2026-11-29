@@ -151,3 +151,11 @@ Fichiers de l'exemplaire : `%APPDATA%\Forexia\agent-compte2.json` et `agent-comp
 - **E-mail** : compte gratuit Resend (avec l'adresse qui reçoit les alertes), clé API enregistrée dans Supabase Vault
   (`select vault.create_secret('re_…', 'resend_api_key');`), puis adresse et niveaux dans l'onglet Alertes. L'envoi part
   de Supabase (pg_net) : rien sur le PC. Supabase → Database → Extensions : pg_cron et pg_net activés.
+
+### Règles de pause et d'arrêt
+- **Pause** : uniquement avant le premier trade du plan (client et admin). Ensuite le bouton est inactif, et l'agent 2.3
+  refuse toute pause (« Pause refusée : le plan a déjà passé son premier trade »).
+- **Arrêt par le client** : direct (bouton vert « Arrêter · objectif atteint » / « durée du plan écoulée ») quand le gain
+  actuel atteint le gain médian annoncé ou que la durée conseillée est passée ; sinon « Demander l'arrêt » : la demande
+  (motif facultatif) arrive dans la page admin (bloc « Demandes d'arrêt » + alerte) ; l'admin accepte (arrêt, positions
+  fermées) ou refuse (raison affichée au client). L'admin garde Arrêter, Fermer les positions et l'arrêt d'urgence.

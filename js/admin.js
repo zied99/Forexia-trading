@@ -149,7 +149,8 @@
         let ctl = '';
         if (auto) {
           if (a.status === 'à valider' && !a.approved_at) ctl += '<button type="button" class="cl-primary small" data-ctl="' + esc(a.id) + '|approve">Valider</button>';
-          if (a.desired === 'run') ctl += '<button type="button" class="cl-ghost small" data-ctl="' + esc(a.id) + '|pause">Pause</button>';
+          const traded = !!r.first || r.open > 0 || !!(a.agent_state && a.agent_state.traded);
+          if (a.desired === 'run') ctl += '<button type="button" class="cl-ghost small" data-ctl="' + esc(a.id) + '|pause"' + (traded ? ' disabled title="Pause impossible : le plan a déjà passé son premier trade"' : '') + '>Pause</button>';
           if (a.desired === 'pause' || (a.desired === 'stop' && a.status === 'arrêté')) ctl += '<button type="button" class="cl-ghost small" data-ctl="' + esc(a.id) + '|run">' + (a.desired === 'pause' ? 'Reprendre' : 'Relancer') + '</button>';
           if (r.open) ctl += '<button type="button" class="cl-ghost small" data-ctl="' + esc(a.id) + '|close">Fermer les positions</button>';
           if (a.desired !== 'stop') ctl += '<button type="button" class="cl-ghost small ad-danger" data-ctl="' + esc(a.id) + '|stop">Arrêter</button>';
@@ -184,9 +185,21 @@
     const i = m.info || {}, busy = acts.filter((a) => a.machine_id === m.id && a.mode === 'auto' && a.desired !== 'stop').reduce((t, a) => t + (Number(a.capital) || 0), 0);
     return (Number(i.equity) || 0) - busy;
   }
+  const stopRequests = () => acts.filter((a) => a.mode === 'auto' && a.machine_id && a.desired !== 'stop' && a.data && a.data.stopRequest && !a.data.stopRequest.refused);
+  function stopRequestsHtml() {
+    const L = stopRequests();
+    if (!L.length) return '';
+    return '<section class="ad-requests"><div class="ad-sub"><h2>Demandes d\'arrêt <span class="cl-count">' + L.length + '</span></h2></div>' +
+      '<p class="ad-muted">Le client demande l\'arrêt avant l\'objectif. Accepter arrête le plan (EA retiré, positions fermées au prix du marché).</p>' +
+      '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan</th><th>Capital</th><th class="l">Motif</th><th>Demandé le</th><th></th></tr></thead><tbody>' +
+      L.map((a) => '<tr><td class="l"><b>' + esc(a.label || a.plan_id) + '</b><small>n° ' + esc(a.magic) + ' · ' + esc((machines.find((m) => m.id === a.machine_id) || {}).name || a.machine_id) + '</small></td><td>' + cur(a.capital, 'EUR') + '</td>' +
+        '<td class="l">' + esc(a.data.stopRequest.reason || '—') + '</td><td>' + fdate(a.data.stopRequest.at) + '</td>' +
+        '<td><div class="ad-ctl"><button type="button" class="cl-primary small" data-stopok="' + esc(a.id) + '">Accepter l\'arrêt</button><button type="button" class="cl-ghost small ad-danger" data-stopno="' + esc(a.id) + '">Refuser</button></div></td></tr>').join('') +
+      '</tbody></table></div></section>';
+  }
   function requestsHtml() {
     const L = pending();
-    if (!L.length) return '';
+    if (!L.length) return stopRequestsHtml();
     const accs = machines.filter((m) => m.info && m.info.login);
     const opt = (a) => accs.map((m) => {
       const i = m.info, free = freeOf(m), ok = free >= (Number(a.capital) || 0);
@@ -199,7 +212,7 @@
       L.map((a) => '<tr><td class="l"><b>' + esc(a.label || a.plan_id) + '</b><small>' + esc(a.plan_id || '') + '</small></td><td>' + cur(a.capital, 'EUR') + '</td><td>' + esc((a.data && a.data.maxLossPct) || 50) + ' %</td>' +
         '<td>' + fdate(a.started_at) + '</td><td class="l">' + (accs.length ? '<select class="ad-acc" data-acc="' + esc(a.id) + '">' + opt(a) + '</select>' : '<span class="ad-badge warn">Aucun compte relié</span>') + '</td>' +
         '<td><div class="ad-ctl">' + (accs.length ? '<button type="button" class="cl-primary small" data-assign="' + esc(a.id) + '">Attribuer et lancer</button>' : '') +
-        '<button type="button" class="cl-ghost small ad-danger" data-refuse="' + esc(a.id) + '">Refuser</button></div></td></tr>').join('') + '</tbody></table></div></section>';
+        '<button type="button" class="cl-ghost small ad-danger" data-refuse="' + esc(a.id) + '">Refuser</button></div></td></tr>').join('') + '</tbody></table></div></section>' + stopRequestsHtml();
   }
 
   function addMachineHtml(first) {
@@ -210,6 +223,7 @@
 
   function renderOverview() {
     const all = machines.flatMap(alertsOf);
+    if (stopRequests().length) all.unshift(['warn', '<b>' + stopRequests().length + ' demande(s) d\'arrêt</b> d\'un client à traiter (ci-dessous).']);
     if (pending().length) all.unshift(['warn', '<b>' + pending().length + ' demande(s) de client</b> à attribuer à un compte de trading (ci-dessous).']);
     let h = '<div class="cl-intro"><h1>Vue d\'ensemble</h1><p>L\'agent de chaque PC relit MT5 toutes les 30 secondes et lance les plans activés dans la page client. Ici, vous suivez, mettez en pause, arrêtez, et recevez les alertes.</p></div>';
     if (all.length) h += '<ul class="ad-alerts">' + all.map(([k, t]) => '<li class="' + k + '">' + t + '</li>').join('') + '</ul>';
@@ -498,6 +512,20 @@
       } catch (e) { toast(e.message); }
       return;
     }
+    const sok = t.closest('[data-stopok]'), sno = t.closest('[data-stopno]');
+    if (sok || sno) {
+      const a = acts.find((x) => x.id === (sok || sno).dataset[sok ? 'stopok' : 'stopno']);
+      if (!a) return;
+      if (sok) {
+        if (!confirm('Accepter l\'arrêt de « ' + (a.label || a.plan_id) + ' » ?\nL\'EA est retiré et ses positions sont fermées au prix du marché.')) return;
+        try { await C.updateActivation(a.id, { desired: 'stop', data: Object.assign({}, a.data, { stopRequest: Object.assign({}, a.data.stopRequest, { accepted: new Date().toISOString() }) }) }); toast('Arrêt accepté : l\'agent arrête le plan au prochain relevé.'); await refresh(); } catch (e) { toast(e.message); }
+      } else {
+        const why = prompt('Refuser la demande d\'arrêt ? Raison affichée au client :', 'Le plan doit aller au bout de sa durée conseillée');
+        if (why == null) return;
+        try { await C.updateActivation(a.id, { data: Object.assign({}, a.data, { stopRequest: Object.assign({}, a.data.stopRequest, { refused: why.trim() || 'Refusée' }) }) }); toast('Demande d\'arrêt refusée.'); await refresh(); } catch (e) { toast(e.message); }
+      }
+      return;
+    }
     const rf = t.closest('[data-refuse]');
     if (rf) {
       const a = acts.find((x) => x.id === rf.dataset.refuse);
@@ -512,6 +540,7 @@
       const [id, what] = c.dataset.ctl.split('|'), a = acts.find((x) => x.id === id);
       if (!a) return;
       const name = a.label || a.plan_id || 'ce plan';
+      if (what === 'pause' && c.disabled) return;
       if (what === 'stop' && !confirm('Arrêter « ' + name + ' » ?\nL\'EA est retiré et ses positions sont fermées au prix du marché.')) return;
       if (what === 'close' && !confirm('Fermer maintenant les positions de « ' + name + ' » ?\nL\'EA continue de tourner et pourra rouvrir une position au prochain signal.')) return;
       if (what === 'delete' && !confirm('Effacer « ' + name + ' » de la liste ? Ses opérations restent dans le journal.')) return;
