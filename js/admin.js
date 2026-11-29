@@ -23,7 +23,18 @@
   }
   const TRADE_KINDS = new Set(['achat', 'vente']);
 
-  let machines = [], acts = [], plans = [], view = 'overview', timer = null, snapAt = 0;
+  let machines = [], acts = [], plans = [], settings = [], view = 'overview', timer = null, snapAt = 0;
+  const setOf = (mid) => settings.find((x) => x.machine_id === mid) || {};
+  const STATUS = {
+    attente: ['warn', 'En attente'], 'à valider': ['warn', 'À valider'], 'démarrage': ['info', 'Démarrage'], 'en cours': ['ok', 'En cours'],
+    pause: ['', 'En pause'], 'arrêt': ['warn', 'Arrêt en cours'], 'arrêté': ['', 'Arrêté'], erreur: ['bad', 'Erreur'], manuel: ['', 'Manuel'],
+  };
+  function statusOf(a) {
+    if (a.desired === 'stop' && a.status !== 'arrêté') return ['warn', 'Arrêt demandé'];
+    if (a.desired === 'pause' && a.status !== 'pause') return ['warn', 'Pause demandée'];
+    if (a.desired === 'run' && (a.status === 'pause' || a.status === 'arrêté')) return ['info', 'Reprise demandée'];
+    return STATUS[a.status] || ['', a.status || '—'];
+  }
   const ops = {}, lastAt = {}, snaps = {};
   const opsF = { machine: '', magic: '', q: '' };
   let linking = null;
@@ -74,6 +85,17 @@
       if (i.marginLevel && i.margin > 0 && i.marginLevel < 300) out.push([i.marginLevel < 150 ? 'bad' : 'warn', '<b>' + name + '</b> : niveau de marge bas (' + num(i.marginLevel, 0) + ' %).']);
       if (i.serverOffsetKnown === false) out.push(['info', '<b>' + name + '</b> : heure du serveur du courtier pas encore détectée (marché fermé ?) : les heures des opérations peuvent être décalées.']);
     }
+    const mine = acts.filter((a) => a.machine_id === m.id && a.mode === 'auto' && a.desired !== 'stop');
+    if (setOf(m.id).halt) out.push(['bad', '<b>' + name + '</b> : arrêt d\'urgence actif. Aucun plan ne démarre tant qu\'il n\'est pas levé.']);
+    if (i.plansError) out.push(['bad', '<b>' + name + '</b> : gestion des plans en échec : ' + esc(i.plansError)]);
+    if (i.pilotError) out.push(['bad', '<b>' + name + '</b> : le Pilote ne compile pas : ' + esc(i.pilotError)]);
+    else if (!silent(m) && i.mt5 !== false && i.pilot === false && mine.length) out.push(['warn', '<b>' + name + '</b> : Pilote absent. Dans MT5, glissez « ForexiaPilote » (Navigateur → Expert Advisors → Forexia) sur un graphique.']);
+    if (i.agent && i.agent < '2' && mine.length) out.push(['warn', '<b>' + name + '</b> : agent ' + esc(i.agent) + ' : mettez-le à jour (version 2.0) pour lancer les plans.']);
+    mine.forEach((a) => {
+      if (a.status === 'erreur') out.push(['bad', '<b>' + esc(a.label || a.plan_id) + '</b> : ' + esc(a.reason || 'erreur')]);
+      else if (a.status === 'à valider') out.push(['warn', '<b>' + esc(a.label || a.plan_id) + '</b> attend votre validation.']);
+      else if (a.status === 'attente' && a.reason) out.push(['info', '<b>' + esc(a.label || a.plan_id) + '</b> en attente : ' + esc(a.reason)]);
+    });
     const loose = new Set((m.positions || []).map((p) => Number(p.magic) || 0).filter((k) => k && !actOf(m.id, k)));
     loose.forEach((k) => out.push(['info', '<b>' + name + '</b> : positions ouvertes avec le numéro magique <b>' + k + '</b>, rattaché à aucun plan.']));
     if ((m.positions || []).some((p) => !Number(p.magic))) out.push(['info', '<b>' + name + '</b> : positions ouvertes à la main (numéro magique 0).']);
@@ -104,7 +126,7 @@
       (i.tradeMode ? badge(i.tradeMode === 'réel' ? 'real' : 'demo', i.tradeMode === 'réel' ? 'Compte réel' : 'Compte ' + esc(i.tradeMode)) : '') +
       (i.marginMode ? badge(i.marginMode === 'hedging' ? 'ok' : 'warn', esc(i.marginMode[0].toUpperCase() + i.marginMode.slice(1))) : '') +
       (i.algoTrading != null ? badge(i.algoTrading ? 'ok' : 'warn', 'Trading algo ' + (i.algoTrading ? 'activé' : 'désactivé')) : '') +
-      (i.readOnly ? badge('', 'Lecture seule') : '') + '</div></header>';
+      (i.readOnly ? badge('', 'Lecture seule') : i.agent ? badge(i.pilot ? 'ok' : 'warn', i.pilot ? 'Pilote actif' : 'Pilote absent') : '') + '</div></header>';
     if (i.login) {
       h += '<p class="ad-m-acc">' + ['Compte <b>' + esc(i.login) + '</b>', esc(i.server || ''), esc(i.company || ''), i.leverage ? 'levier 1:' + esc(i.leverage) : '', esc(i.currency || '')].filter(Boolean).join(' · ') + '</p>';
       const k = (l, v, cls, sub) => '<div class="ad-kpi"><span>' + l + '</span><b class="' + (cls || '') + '">' + v + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>';
@@ -120,15 +142,32 @@
       h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Numéro magique</th><th class="l">Plan</th><th>Capital</th><th>Positions</th><th>Latent</th><th>Réalisé</th><th>Total</th><th>Trades</th><th>Dernière opération</th><th></th></tr></thead><tbody>';
       for (const r of s.rows) {
         const a = r.magic ? actOf(m.id, r.magic) : null, tot = r.realized + r.floating, pct = a && a.capital ? (tot / a.capital) * 100 : null;
-        h += '<tr><td class="l"><b>' + (r.magic || '0') + '</b></td><td class="l">' + (r.magic === 0 ? '<span class="ad-muted">Manuel et frais du compte</span>' : a ? '<b>' + esc(a.label || a.plan_id || 'Plan') + '</b><small>depuis le ' + fdate(a.started_at).slice(0, 8) + '</small>' : '<span class="ad-badge warn">Non rattaché</span>') + '</td>' +
+        const auto = a && a.mode === 'auto', st = auto ? statusOf(a) : null;
+        let ctl = '';
+        if (auto) {
+          if (a.status === 'à valider' && !a.approved_at) ctl += '<button type="button" class="cl-primary small" data-ctl="' + esc(a.id) + '|approve">Valider</button>';
+          if (a.desired === 'run') ctl += '<button type="button" class="cl-ghost small" data-ctl="' + esc(a.id) + '|pause">Pause</button>';
+          if (a.desired === 'pause' || (a.desired === 'stop' && a.status === 'arrêté')) ctl += '<button type="button" class="cl-ghost small" data-ctl="' + esc(a.id) + '|run">' + (a.desired === 'pause' ? 'Reprendre' : 'Relancer') + '</button>';
+          if (r.open) ctl += '<button type="button" class="cl-ghost small" data-ctl="' + esc(a.id) + '|close">Fermer les positions</button>';
+          if (a.desired !== 'stop') ctl += '<button type="button" class="cl-ghost small ad-danger" data-ctl="' + esc(a.id) + '|stop">Arrêter</button>';
+          if (a.desired === 'stop' && a.status === 'arrêté' && !r.open) ctl += '<button type="button" class="cl-ghost small" data-ctl="' + esc(a.id) + '|delete">Effacer</button>';
+        }
+        h += '<tr><td class="l"><b>' + (r.magic || '0') + '</b>' + (auto ? '<small>auto</small>' : '') + '</td><td class="l">' + (r.magic === 0 ? '<span class="ad-muted">Manuel et frais du compte</span>' : a ? '<b>' + esc(a.label || a.plan_id || 'Plan') + '</b>' +
+          (auto ? '<small><span class="ad-badge ' + st[0] + '">' + st[1] + '</span></small>' + (a.reason ? '<small>' + esc(a.reason) + '</small>' : '') : '') +
+          '<small>depuis le ' + fdate(a.started_at).slice(0, 8) + '</small>' : '<span class="ad-badge warn">Non rattaché</span>') + '</td>' +
           '<td>' + (a && a.capital ? cur(a.capital, cy) : '—') + '</td><td>' + (r.open ? r.open + ' <small>' + num(r.volume) + ' lot</small>' : '—') + '</td>' +
           '<td class="' + tone(r.floating) + '">' + (r.open ? signed(r.floating, cy) : '—') + '</td><td class="' + tone(r.realized) + '">' + signed(r.realized, cy) + '</td>' +
           '<td class="' + tone(tot) + '"><b>' + signed(tot, cy) + '</b>' + (pct != null ? '<small>' + (pct >= 0 ? '+' : '−') + num(Math.abs(pct), 1) + ' % du capital</small>' : '') + '</td>' +
-          '<td>' + r.closed + '</td><td>' + fdate(r.last) + '</td><td>' + (r.magic ? '<button type="button" class="cl-ghost small" data-link="' + esc(m.id) + '|' + r.magic + '">' + (a ? 'Modifier' : 'Rattacher') + '</button>' : '') + '</td></tr>';
+          '<td>' + r.closed + '</td><td>' + fdate(r.last) + '</td><td><div class="ad-ctl">' + (auto ? ctl : r.magic ? '<button type="button" class="cl-ghost small" data-link="' + esc(m.id) + '|' + r.magic + '">' + (a ? 'Modifier' : 'Rattacher') + '</button>' : '') + '</div></td></tr>';
       }
       h += '</tbody></table></div>';
       if (s.deposits || s.withdrawals) h += '<p class="ad-muted ad-foot">Versements sur le compte : ' + cur(s.deposits, cy) + (s.withdrawals ? ' · retraits : ' + cur(s.withdrawals, cy) : '') + ' (période relevée par l\'agent).</p>';
     }
+    const sg = setOf(m.id), tg = (k, label, hint) => '<label class="ad-toggle"><input type="checkbox" data-set="' + esc(m.id) + '|' + k + '"' + (sg[k] ? ' checked' : '') + '><span><b>' + label + '</b><small>' + hint + '</small></span></label>';
+    h += '<div class="ad-settings">' + tg('allow_real', 'Autoriser le compte réel', 'Sinon, les plans ne démarrent que sur un compte démo.') +
+      tg('manual_validation', 'Validation manuelle', 'Chaque plan activé attend votre « Valider » avant de démarrer.') +
+      (sg.halt ? '<button type="button" class="cl-primary ad-halt off" data-halt="' + esc(m.id) + '|0">Lever l\'arrêt d\'urgence</button>'
+        : '<button type="button" class="cl-ghost ad-halt" data-halt="' + esc(m.id) + '|1">⏻ Arrêt d\'urgence</button>') + '</div>';
     h += '<details class="ad-more"><summary>Plus</summary><p class="ad-muted">Machine <code>' + esc(m.id) + '</code> · enregistrée le ' + fdate(m.created_at) +
       (i.serverOffsetKnown ? ' · heure du courtier UTC' + (i.serverOffsetH >= 0 ? '+' : '') + i.serverOffsetH : i.login ? ' · heure du courtier pas encore détectée' : '') + (i.terminalBuild ? ' · MT5 build ' + esc(i.terminalBuild) : '') + '</p>' +
       '<button type="button" class="cl-ghost small ad-danger" data-forget="' + esc(m.id) + '">Retirer cette machine</button> <span class="ad-muted">(efface aussi ses opérations relevées ; MT5 n\'est pas touché)</span></details>';
@@ -143,7 +182,7 @@
 
   function renderOverview() {
     const all = machines.flatMap(alertsOf);
-    let h = '<div class="cl-intro"><h1>Vue d\'ensemble</h1><p>L\'agent de chaque PC relit MT5 toutes les 30 secondes. Étape 1 : observation seulement, aucun ordre n\'est passé depuis cette page.</p></div>';
+    let h = '<div class="cl-intro"><h1>Vue d\'ensemble</h1><p>L\'agent de chaque PC relit MT5 toutes les 30 secondes et lance les plans activés dans la page client. Ici, vous suivez, mettez en pause, arrêtez, et recevez les alertes.</p></div>';
     if (all.length) h += '<ul class="ad-alerts">' + all.map(([k, t]) => '<li class="' + k + '">' + t + '</li>').join('') + '</ul>';
     else if (machines.length) h += '<p class="ad-allgood">✓ Tout fonctionne : machines en ligne, MT5 connecté.</p>';
     h += machines.map(machineHtml).join('');
@@ -200,7 +239,7 @@
   async function refresh(full) {
     $('adLive').classList.add('busy');
     try {
-      [machines, acts] = await Promise.all([C.listMachines(), C.listActivations()]);
+      [machines, acts, settings] = await Promise.all([C.listMachines(), C.listActivations(), C.listSettings().catch(() => [])]);
       const needSnaps = full || Date.now() - snapAt > 5 * 60e3;
       await Promise.all(machines.map(async (m) => {
         // opérations : tout la première fois, ensuite seulement les nouvelles (fusion par ticket)
@@ -289,6 +328,38 @@
     const t = ev.target;
     const l = t.closest('[data-link]'); if (l) { const [mid, k] = l.dataset.link.split('|'); return openLink(mid, Number(k)); }
     const n = t.closest('[data-link-new]'); if (n) return openLink(n.dataset.linkNew, null);
+    const c = t.closest('[data-ctl]');
+    if (c) {
+      const [id, what] = c.dataset.ctl.split('|'), a = acts.find((x) => x.id === id);
+      if (!a) return;
+      const name = a.label || a.plan_id || 'ce plan';
+      if (what === 'stop' && !confirm('Arrêter « ' + name + ' » ?\nL\'EA est retiré et ses positions sont fermées au prix du marché.')) return;
+      if (what === 'close' && !confirm('Fermer maintenant les positions de « ' + name + ' » ?\nL\'EA continue de tourner et pourra rouvrir une position au prochain signal.')) return;
+      if (what === 'delete' && !confirm('Effacer « ' + name + ' » de la liste ? Ses opérations restent dans le journal.')) return;
+      const patch = { run: { desired: 'run' }, pause: { desired: 'pause' }, stop: { desired: 'stop' }, approve: { approved_at: new Date().toISOString() }, close: { close_at: new Date().toISOString() } }[what];
+      try {
+        if (what === 'delete') await C.deleteActivation(id); else await C.updateActivation(id, patch);
+        toast({ run: 'Reprise demandée.', pause: 'Pause demandée : l\'agent retire l\'EA, les positions restent.', stop: 'Arrêt demandé.', approve: 'Plan validé : il démarre au prochain relevé.', close: 'Fermeture des positions demandée.', delete: 'Effacé.' }[what]);
+        await refresh();
+      } catch (e) { toast(e.message); }
+      return;
+    }
+    const hb = t.closest('[data-halt]');
+    if (hb) {
+      const [mid, on] = hb.dataset.halt.split('|');
+      if (on === '1') {
+        if (!confirm('ARRÊT D\'URGENCE\n\nTous les plans de cette machine sont arrêtés : EA retirés et positions fermées au prix du marché. Aucun plan ne redémarre tant que l\'arrêt n\'est pas levé.\n\nContinuer ?')) return;
+        try {
+          await C.putSettings2(mid, { halt: true });
+          await Promise.all(acts.filter((a) => a.machine_id === mid && a.mode === 'auto' && a.desired !== 'stop').map((a) => C.updateActivation(a.id, { desired: 'stop' })));
+          toast('Arrêt d\'urgence envoyé : l\'agent arrête les plans au prochain relevé (30 s maximum).');
+        } catch (e) { toast(e.message); }
+      } else {
+        try { await C.putSettings2(mid, { halt: false }); toast('Arrêt d\'urgence levé. Les plans arrêtés restent arrêtés : relancez-les un par un.'); } catch (e) { toast(e.message); }
+      }
+      await refresh();
+      return;
+    }
     const r = t.closest('[data-rename]');
     if (r) {
       const m = machines.find((x) => x.id === r.dataset.rename), name = prompt('Nom de la machine', (m && m.name) || '');
@@ -302,6 +373,14 @@
       if (!confirm('Retirer « ' + ((m && m.name) || f.dataset.forget) + ' » ?\nSes opérations relevées seront effacées de Forexia (MT5 n\'est pas touché). L\'agent de ce PC devra être reconfiguré (--setup).')) return;
       try { await C.deleteMachine(f.dataset.forget); delete ops[f.dataset.forget]; delete lastAt[f.dataset.forget]; toast('Machine retirée.'); await refresh(true); } catch (e) { toast(e.message); }
     }
+  });
+  $('adOverview').addEventListener('change', async (ev) => {
+    const k = ev.target.dataset && ev.target.dataset.set;
+    if (!k) return;
+    const [mid, key] = k.split('|'), on = ev.target.checked;
+    if (key === 'allow_real' && on && !confirm('Autoriser le lancement des plans sur un compte RÉEL ?\nLes EA trades avec de l\'argent réel dès qu\'un plan est activé.')) { ev.target.checked = false; return; }
+    try { await C.putSettings2(mid, { [key]: on }); toast('Réglage enregistré.'); await refresh(); }
+    catch (e) { ev.target.checked = !on; toast(/machine_settings|schema/.test(e.message) ? 'Exécutez à nouveau supabase/schema.sql dans Supabase.' : e.message); }
   });
   $('adOps').addEventListener('change', (ev) => { const k = ev.target.dataset.of; if (!k || k === 'q') return; opsF[k] = ev.target.value; if (k === 'machine') opsF.magic = ''; renderOps(); });
   $('adOps').addEventListener('input', (ev) => {

@@ -1,4 +1,4 @@
-@import url("planview.css?v=1.2.109");
+@import url("planview.css?v=1.2.110");
 :root {
   --pv-bg: #f5f3ee; --pv-panel: #ffffff; --pv-soft: #f1efe9; --pv-text: #13231f; --pv-muted: #5f6b67; --pv-border: #e4e0d6;
   --pv-accent: #0f6e56; --pv-accent-ink: #ffffff; --pv-accent-ink2: #0f6e56; --pv-accent-soft: #d5ece4;
@@ -105,3 +105,34 @@ button { font: inherit; }
 @keyframes cl-fade { from { opacity: 0; } to { opacity: 1; } }
 @media (max-width: 640px) { .cl-drawer-body { padding: 16px 14px 32px; } .cl-drawer-bar { padding: 10px 14px; } }
 @media (prefers-reduced-motion: reduce) { .cl-drawer-box, .cl-drawer-bg { animation: none; } .pv-sum { transition: none; } }
+
+/* plans activés (trading réel) */
+.cl-primary.small { padding: 6px 12px; font-size: 13px; border-radius: 10px; }
+.cl-danger { color: var(--pv-down) !important; }
+.cl-acts { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.cl-table td.cl-state { min-width: 170px; max-width: 260px; white-space: normal; }
+.cl-table td.cl-val small.up { color: var(--pv-up); } .cl-table td.cl-val small.down { color: var(--pv-down); }
+.cl-st { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 2px 10px; background: var(--pv-soft); color: var(--pv-muted); }
+.cl-st.ok { background: var(--pv-up-soft); color: var(--pv-up); }
+.cl-st.warn { background: var(--pv-warn-soft); color: var(--pv-warn); }
+.cl-st.bad { background: var(--pv-down-soft); color: var(--pv-down); }
+.cl-st.info { background: var(--pv-accent-soft); color: var(--pv-accent-ink2); }
+.cl-warn { margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; background: var(--pv-warn-soft); font-size: 14px; }
+.cl-modal-box .cl-field .pv-input input { width: 120px; font-size: 20px; }
+@media (max-width: 640px) {
+  #clFolio .cl-table-wrap { overflow: visible; background: none; border: 0; }
+  #clFolio .cl-table, #clFolio .cl-table tbody, #clFolio .cl-table tr, #clFolio .cl-table td { display: block; width: 100%; }
+  #clFolio .cl-table thead { display: none; }
+  #clFolio .cl-table tr { background: var(--pv-panel); border: 1px solid var(--pv-border); border-radius: 14px; padding: 6px 14px; margin-bottom: 12px; }
+  #clFolio .cl-table td { border: 0; padding: 7px 0; text-align: right; white-space: normal; max-width: none; display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  #clFolio .cl-table td::before { content: attr(data-l); color: var(--pv-muted); font-size: 13px; text-align: left; flex: none; }
+  #clFolio .cl-table td.cl-name { display: block; text-align: left; border-bottom: 1px solid var(--pv-border); padding-bottom: 9px; font-size: 16px; }
+  #clFolio .cl-table td.cl-state, #clFolio .cl-table td.cl-val { flex-direction: row; }
+  #clFolio .cl-table td.cl-state > :not(:first-child), #clFolio .cl-table td.cl-val small { display: block; }
+  #clFolio .cl-table td.cl-state { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; text-align: right; }
+  #clFolio .cl-table td.cl-state::before { grid-row: span 4; }
+  #clFolio .cl-table td.cl-val { display: grid; grid-template-columns: auto 1fr; }
+  #clFolio .cl-table td.cl-val::before { grid-row: span 2; }
+  #clFolio .cl-table td.cl-acts-td { display: block; border-top: 1px solid var(--pv-border); padding-top: 10px; }
+  #clFolio .cl-acts { justify-content: stretch; } #clFolio .cl-acts button { flex: 1; padding: 9px 12px; }
+}

@@ -975,6 +975,11 @@ input int InpHistoryBars = 1000; // Nombre de bougies pour calculer les indicate
 input ulong InpMagic = ${magic}; // Identifiant des ordres de cet EA
 input bool InpAllowRealAccount = false; // Autoriser le trading sur un compte RÉEL
 
+input group "Plan Forexia (rempli par l'agent Forexia)"
+input string InpPlanId = ""; // Identifiant du plan (vide = EA lancé à la main)
+input double InpPlanCapital = 0; // Capital du plan : taille des positions calculée dessus (0 = valeur du compte)
+input double InpPlanMaxLossPct = 0; // Arrêt du plan au-delà de cette perte en % du capital (0 = jamais)
+
 #define FX_NAME ${mqlString(name)}
 #define FX_PAIR ${mqlString(pairCode)}
 #define FX_COMMENT ${mqlString(('Forexia ' + asciiName(name)).slice(0, 31))}
@@ -994,6 +999,9 @@ int      g_lossStreak = 0;
 datetime g_pauseBar = 0;              // bougie où la pause a commencé
 datetime g_newsT[];                   // annonces retenues (heure du serveur)
 datetime g_newsFrom = 0, g_newsTo = 0;
+string   g_comment = FX_COMMENT;          // commentaire des ordres (identifiant du plan si lancé par l'agent)
+double   g_planRealized = 0.0;            // résultat réalisé du plan (opérations de ce numéro magique)
+bool     g_planHalted = false;            // perte maximale atteinte : plan arrêté
 
 //--- FX-CALC-BEGIN
 ${CALC_LIB}
@@ -1057,6 +1065,79 @@ double FxDist(const double mult, const double pips)
    return 0.0;
   }
 
+// ---------- Plan Forexia : capital propre au plan (plusieurs plans sur un même compte) ----------
+// Résultat réalisé du plan : toutes les opérations de ce numéro magique (frais compris).
+double FxPlanRealized()
+  {
+   if(!HistorySelect(0, TimeCurrent() + 86400)) return g_planRealized;
+   double s = 0.0;
+   int n = HistoryDealsTotal();
+   for(int i = 0; i < n; i++)
+     {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0) continue;
+      if((ulong)HistoryDealGetInteger(d, DEAL_MAGIC) != InpMagic) continue;
+      s += HistoryDealGetDouble(d, DEAL_PROFIT) + HistoryDealGetDouble(d, DEAL_SWAP) +
+           HistoryDealGetDouble(d, DEAL_COMMISSION) + HistoryDealGetDouble(d, DEAL_FEE);
+     }
+   g_planRealized = s;
+   return s;
+  }
+
+// Résultat latent des positions ouvertes de ce numéro magique.
+double FxPlanFloating()
+  {
+   double s = 0.0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      if((ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
+      s += PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+     }
+   return s;
+  }
+
+// Capital sur lequel la taille des positions est calculée : celui du plan, sinon la valeur du compte.
+double FxEquity()
+  {
+   if(InpPlanCapital <= 0.0) return AccountInfoDouble(ACCOUNT_EQUITY);
+   return InpPlanCapital + FxPlanRealized() + FxPlanFloating();
+  }
+
+// État du plan pour l'agent Forexia (dossier commun : ...\Terminal\Common\Files\Forexia\agent).
+void FxPlanWrite(const double eq)
+  {
+   string f = "Forexia\\\\agent\\\\ea_" + IntegerToString((long)InpMagic) + ".txt";
+   int fh = FileOpen(f, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(fh == INVALID_HANDLE) return;
+   FileWriteString(fh, "time=" + IntegerToString((long)TimeGMT()) + "\\n");
+   FileWriteString(fh, "magic=" + IntegerToString((long)InpMagic) + "\\n");
+   FileWriteString(fh, "plan=" + InpPlanId + "\\n");
+   FileWriteString(fh, "symbol=" + _Symbol + "\\n");
+   FileWriteString(fh, "equity=" + DoubleToString(eq, 2) + "\\n");
+   FileWriteString(fh, "capital=" + DoubleToString(InpPlanCapital, 2) + "\\n");
+   FileWriteString(fh, "halted=" + (g_planHalted ? "1" : "0") + "\\n");
+   FileWriteString(fh, "tradeAllowed=" + IntegerToString(MQLInfoInteger(MQL_TRADE_ALLOWED)) + "\\n");
+   FileWriteString(fh, "last=" + g_last + "\\n");
+   FileClose(fh);
+  }
+
+// Contrôle du plan (toutes les 30 s) : perte maximale, puis état pour l'agent.
+void FxPlanCheck()
+  {
+   if(StringLen(InpPlanId) == 0 && InpPlanCapital <= 0.0) return;
+   double eq = FxEquity();
+   if(!g_planHalted && InpPlanCapital > 0.0 && InpPlanMaxLossPct > 0.0 && eq <= InpPlanCapital * (1.0 - InpPlanMaxLossPct / 100.0))
+     {
+      g_planHalted = true;
+      PrintFormat("Perte maximale du plan atteinte (valeur %.2f pour un capital de %.2f) : positions fermées, plan arrêté.", eq, InpPlanCapital);
+      FxCloseAll();
+     }
+   FxPlanWrite(eq);
+   if(g_planHalted) ExpertRemove();
+  }
+
 double FxLots(const double price)
   {
    double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
@@ -1064,7 +1145,8 @@ double FxLots(const double price)
    double vmax = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
    double tickValue = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE);
    double tickSize = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
-   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   double equity = FxEquity();
+   if(equity <= 0.0) return 0.0;
    double lots = InpFixedLots;
    if(InpSizing == FX_SIZING_BACKTEST && tickValue > 0.0 && tickSize > 0.0)
      {
@@ -1107,8 +1189,8 @@ int FxOpen(const int dir, const MqlTick &tk)
    double slDist = FxDist(InpStopAtr, InpStopLossPips), tpDist = FxDist(InpTakeAtr, InpTakeProfitPips);
    double sl = (slDist > 0.0) ? NormalizeDouble(price - dir * slDist, digits) : 0.0;
    double tp = (tpDist > 0.0) ? NormalizeDouble(price + dir * tpDist, digits) : 0.0;
-   bool sent = (dir > 0) ? g_trade.Buy(lots, _Symbol, price, sl, tp, FX_COMMENT)
-                         : g_trade.Sell(lots, _Symbol, price, sl, tp, FX_COMMENT);
+   bool sent = (dir > 0) ? g_trade.Buy(lots, _Symbol, price, sl, tp, g_comment)
+                         : g_trade.Sell(lots, _Symbol, price, sl, tp, g_comment);
    uint rc = g_trade.ResultRetcode();
    if(!sent || (rc != TRADE_RETCODE_DONE && rc != TRADE_RETCODE_PLACED))
      {
@@ -1420,6 +1502,7 @@ int OnInit()
       return INIT_FAILED;
      }
    g_trade.SetExpertMagicNumber(InpMagic);
+   if(StringLen(InpPlanId) > 0) g_comment = StringSubstr("Forexia " + InpPlanId, 0, 31);
    g_trade.SetDeviationInPoints(30);
    g_trade.SetTypeFillingBySymbol(_Symbol);
    if(InpNewsFilter && MQLInfoInteger(MQL_TESTER)) FxNewsLoadFile();
@@ -1429,11 +1512,23 @@ int OnInit()
    g_last = "en attente de la prochaine bougie";
    FxStatus();
    PrintFormat("%s démarré sur %s (%s).", FX_NAME, _Symbol, EnumToString(InpTimeframe));
+   if(StringLen(InpPlanId) > 0 || InpPlanCapital > 0.0)
+     {
+      PrintFormat("Plan %s : capital %.2f, perte maximale %.1f %%, numéro magique %I64u.", InpPlanId, InpPlanCapital, InpPlanMaxLossPct, InpMagic);
+      EventSetTimer(30);
+      FxPlanCheck();
+     }
    return INIT_SUCCEEDED;
+  }
+
+void OnTimer()
+  {
+   FxPlanCheck();
   }
 
 void OnDeinit(const int reason)
   {
+   EventKillTimer();
    Comment("");
   }
 
@@ -1447,6 +1542,7 @@ ${ONTESTER}
 
 void OnTick()
   {
+   if(g_planHalted) return;
    datetime t = iTime(_Symbol, InpTimeframe, 0);
    if(t != 0 && t != g_lastBar)
      {
@@ -1454,6 +1550,7 @@ void OnTick()
       FxManage();
       return;
      }
+   if(g_planHalted) return;
    if(g_pendDir != 0) FxTryOpen();
    FxManage();
   }

@@ -174,6 +174,19 @@
       return (await rest('POST', 'activations?on_conflict=machine_id,magic', [row], 'resolution=merge-duplicates,return=representation'))[0];
     },
     async deleteActivation(id) { await rest('DELETE', 'activations?id=eq.' + enc(id), undefined, 'return=minimal'); },
+    // étape 2 : plans lancés par l'agent
+    async createActivation(a) { return (await rest('POST', 'activations', [Object.assign({ mode: 'auto', status: 'attente', desired: 'run' }, a)], 'return=representation'))[0]; },
+    async updateActivation(id, patch) { await rest('PATCH', 'activations?id=eq.' + enc(id), Object.assign({ updated_at: now() }, patch), 'return=minimal'); },
+    async listSettings() { return rest('GET', 'machine_settings?select=*'); },
+    async putSettings2(machineId, patch) {
+      await rest('POST', 'machine_settings?on_conflict=machine_id', [Object.assign({ machine_id: machineId, updated_at: now() }, patch)], 'resolution=merge-duplicates,return=minimal');
+    },
+    async putPlanEa(planId, ea) { await rest('POST', 'plan_eas?on_conflict=plan_id', [{ plan_id: planId, ea: ea, updated_at: now() }], 'resolution=merge-duplicates,return=minimal'); },
+    async listPlanEas() { return rest('GET', 'plan_eas?select=plan_id,updated_at,ea->>hash,ea->>fileName,ea->>pair,ea->>timeframe'); },
+    async listOpsByMagic(machineId, magics) {
+      if (!magics.length) return [];
+      return rest('GET', 'trade_ops?select=*&machine_id=eq.' + enc(machineId) + '&magic=in.(' + magics.map(Number).join(',') + ')&order=at.asc&limit=10000');
+    },
     async counts() {
       const one = async (t) => {
         const token = await freshToken();

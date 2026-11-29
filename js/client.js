@@ -8,6 +8,8 @@
   const PREVIEW = /[?&]apercu\b/.test(location.search);
   const FOLIO_KEY = 'forexia.client.portfolio';
   let plans = [], view = 'plans', authMode = 'signin', choosing = null;
+  // trading réel (étape 2) : machines reliées, plans activés, résultats par numéro magique
+  let machines = [], acts = [], opsBy = {}, liveErr = '', activating = null, liveTimer = null;
   const amounts = {}; // montant saisi par plan
 
   const folio = () => { try { return JSON.parse(localStorage.getItem(FOLIO_KEY)) || []; } catch (e) { return []; } };
@@ -36,23 +38,116 @@
   }
   function openDetail(id) { detailId = id; renderDetail(); $('clDetail').hidden = false; document.body.style.overflow = 'hidden'; $('clDetailBody').scrollTop = 0; }
   function closeDetail() { $('clDetail').hidden = true; detailId = null; document.body.style.overflow = ''; }
+  // ---------- plans activés (lancés par l'agent du PC de trading) ----------
+  const STATUS = {
+    attente: ['warn', 'En attente'], 'à valider': ['warn', 'À valider'], 'démarrage': ['info', 'Démarrage'], 'en cours': ['ok', 'En cours'],
+    pause: ['muted', 'En pause'], 'arrêt': ['warn', 'Arrêt en cours'], 'arrêté': ['muted', 'Arrêté'], erreur: ['bad', 'Erreur'], manuel: ['muted', 'Manuel'],
+  };
+  function statusOf(a) {
+    if (a.desired === 'stop' && a.status !== 'arrêté') return ['warn', 'Arrêt demandé'];
+    if (a.desired === 'pause' && a.status !== 'pause') return ['warn', 'Pause demandée'];
+    if (a.desired === 'run' && (a.status === 'pause' || a.status === 'arrêté')) return ['info', 'Reprise demandée'];
+    return STATUS[a.status] || ['muted', a.status || '—'];
+  }
+  const actOf = (x) => x.activationId && acts.find((a) => a.id === x.activationId);
+  function liveValue(a) {
+    const m = machines.find((y) => y.id === a.machine_id), L = opsBy[a.id] || [];
+    let realized = 0; L.forEach((o) => { if (o.kind !== 'solde') realized += (o.profit || 0) + (o.swap || 0) + (o.commission || 0) + (o.fee || 0); });
+    let floating = 0, open = 0; ((m && m.positions) || []).forEach((p) => { if (Number(p.magic) === Number(a.magic)) { floating += (p.profit || 0) + (p.swap || 0); open++; } });
+    return { value: (Number(a.capital) || 0) + realized + floating, result: realized + floating, open: open, trades: L.filter((o) => o.entry !== 'in' && (o.kind === 'achat' || o.kind === 'vente')).length };
+  }
+  async function loadLive() {
+    if (PREVIEW || !C.session) return;
+    try {
+      [machines, acts] = await Promise.all([C.listMachines(), C.listActivations()]);
+      acts = acts.filter((a) => a.mode === 'auto');
+      const byM = {};
+      acts.forEach((a) => { if (a.magic) (byM[a.machine_id] = byM[a.machine_id] || []).push(a); });
+      opsBy = {};
+      await Promise.all(Object.keys(byM).map(async (mid) => {
+        const L = await C.listOpsByMagic(mid, byM[mid].map((a) => a.magic));
+        byM[mid].forEach((a) => { opsBy[a.id] = L.filter((o) => Number(o.magic) === Number(a.magic) && o.at >= (a.started_at || '')); });
+      }));
+      liveErr = '';
+    } catch (e) {
+      if (e.code === 'auth') throw e;
+      liveErr = e.code === 'schema' || /activations|machine/.test(e.message) ? 'Suivi du trading indisponible : exécutez à nouveau supabase/schema.sql dans Supabase.' : e.message;
+    }
+  }
+  function startLive() {
+    clearInterval(liveTimer);
+    liveTimer = setInterval(async () => {
+      if (document.visibilityState !== 'visible' || view !== 'folio' || !$('clActivate').hidden) return;
+      try { await loadLive(); renderFolio(); } catch (e) { /* session expirée : au prochain clic */ }
+    }, 30000);
+  }
+  function openActivate(x) {
+    const p = plans.find((y) => y.fxId === x.planId) || x.plan;
+    const m = machines.slice().sort((a, b) => (b.seen_at || '').localeCompare(a.seen_at || ''))[0];
+    if (!m) return toast('Aucune machine de trading reliée : reliez votre PC Windows dans la page admin.');
+    activating = { x, p, m };
+    const i = m.info || {};
+    $('clActivateBody').innerHTML = '<p><b>' + PV.esc(p.title) + '</b></p>' +
+      '<label class="cl-field">Capital confié au plan<span class="pv-input"><input type="number" id="clActAmt" min="' + p.minCapital + '" value="' + x.amount + '"><b>€</b></span></label>' +
+      '<label class="cl-field">Arrêt automatique si la perte dépasse<span class="pv-input"><input type="number" id="clActLoss" min="5" max="95" step="5" value="50"><b>%</b></span></label>' +
+      '<p class="cl-hint">Le plan démarre tout seul dès que les conditions sont réunies (MT5 connecté, capital disponible…) sur <b>' + PV.esc(m.name || m.id) + '</b>' +
+      (i.login ? ', compte ' + (i.tradeMode === 'réel' ? '<b>réel</b>' : PV.esc(i.tradeMode || '')) + ' ' + PV.esc(i.login) : '') + '. Vous pourrez le mettre en pause ou l\'arrêter à tout moment.</p>';
+    $('clActivate').hidden = false; $('clActAmt').focus();
+  }
+  $('clActivateOk').addEventListener('click', async () => {
+    const t = activating; if (!t) return;
+    const v = Number($('clActAmt').value), loss = Number($('clActLoss').value);
+    if (!(v >= t.p.minCapital)) return toast('Montant minimum : ' + PV.money.format(t.p.minCapital) + '.');
+    if (!(loss >= 5 && loss <= 95)) return toast('Perte maximale : entre 5 et 95 %.');
+    $('clActivateOk').disabled = true;
+    try {
+      const a = await C.createActivation({ machine_id: t.m.id, plan_id: t.p.fxId, capital: Math.round(v), label: t.p.title, data: { maxLossPct: loss, folioId: t.x.id, plan: t.p } });
+      setFolio(folio().map((y) => (y.id === t.x.id ? Object.assign({}, y, { amount: Math.round(v), activationId: a.id }) : y)));
+      $('clActivate').hidden = true; activating = null;
+      toast('« ' + t.p.title + ' » activé : il démarre dès que les conditions sont réunies.');
+      await loadLive(); renderFolio();
+    } catch (e) { toast(/activations|schema/.test(e.message) ? 'Activation impossible : exécutez à nouveau supabase/schema.sql dans Supabase.' : e.message); }
+    finally { $('clActivateOk').disabled = false; }
+  });
+  $('clActivate').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) { $('clActivate').hidden = true; activating = null; } });
+
   function renderFolio() {
     const L = folio(), byId = new Map(plans.map((p) => [p.fxId, p]));
     if (!L.length) { $('clFolio').innerHTML = '<div class="cl-intro"><h1>Mon portefeuille</h1></div><div class="cl-empty"><b>Votre portefeuille est vide.</b><br>Choisissez un plan dans « Plans disponibles ».</div>'; return; }
-    let tot = 0, totEnd = 0, totY1 = 0;
+    let tot = 0, totEnd = 0, totY1 = 0, live = 0, liveN = 0;
     const rows = L.map((x) => {
       const p = byId.get(x.planId) || x.plan, end = p.withWithdrawal ? p.withWithdrawal.total : p.withoutWithdrawal ? p.withoutWithdrawal.usual : 100;
       tot += x.amount; totEnd += (x.amount * end) / 100; totY1 += (x.amount * p.oneYear.usual) / 100;
-      return '<tr><td class="l"><b>' + PV.esc(p.title) + '</b><small>ajouté le ' + new Date(x.at).toLocaleDateString('fr-FR') + (byId.has(x.planId) ? '' : ' · plan retiré de l\'offre') + '</small></td>' +
-        '<td>' + PV.money.format(x.amount) + '</td><td>' + PV.months(p.recoMonths) + '</td><td>' + PV.eur(x.amount, p.oneYear.usual) + '</td><td>' + PV.eur(x.amount, end) + '</td>' +
-        '<td><span class="pv-badge r' + p.risk.note + '">' + p.risk.note + '/7</span></td><td><button type="button" class="cl-ghost small" data-remove="' + PV.esc(x.id) + '" aria-label="Retirer">Retirer</button></td></tr>';
+      const a = actOf(x);
+      let state = '<span class="cl-st muted">Non activé</span>', val = '—', btns = '';
+      if (a) {
+        const [cls, txt] = statusOf(a), v = liveValue(a);
+        state = '<span class="cl-st ' + cls + '">' + txt + '</span>' + (a.reason ? '<small>' + PV.esc(a.reason) + '</small>' : '') +
+          (a.status === 'en cours' || v.open || v.trades ? '<small>' + v.open + ' position(s) · ' + v.trades + ' trade(s)</small>' : '');
+        val = '<b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)).replace('€', '').trim() + ' €</small>';
+        if (a.status !== 'arrêté' || a.desired !== 'stop') { live += v.value; liveN++; }
+        if (a.desired === 'stop' && a.status === 'arrêté') btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">Réactiver</button>';
+        else if (a.desired === 'stop') btns = '';
+        else btns = (a.desired === 'pause' ? '<button type="button" class="cl-ghost small" data-act="' + PV.esc(a.id) + '|run">Reprendre</button>' : '<button type="button" class="cl-ghost small" data-act="' + PV.esc(a.id) + '|pause">Pause</button>') +
+          '<button type="button" class="cl-ghost small cl-danger" data-act="' + PV.esc(a.id) + '|stop">Arrêter</button>';
+      } else if (!PREVIEW) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">Activer</button>';
+      if (!a || (a.desired === 'stop' && a.status === 'arrêté')) btns += '<button type="button" class="cl-ghost small" data-remove="' + PV.esc(x.id) + '" aria-label="Retirer">Retirer</button>';
+      return '<tr><td class="l cl-name"><b>' + PV.esc(p.title) + '</b><small>ajouté le ' + new Date(x.at).toLocaleDateString('fr-FR') + (byId.has(x.planId) ? '' : ' · plan retiré de l\'offre') + '</small></td>' +
+        '<td data-l="Montant">' + PV.money.format(x.amount) + '</td><td class="l cl-state" data-l="État">' + state + '</td><td class="cl-val" data-l="Valeur actuelle">' + val + '</td><td data-l="Période">' + PV.months(p.recoMonths) + '</td><td data-l="Au bout d\'un an">' + PV.eur(x.amount, p.oneYear.usual) + '</td><td data-l="À la fin">' + PV.eur(x.amount, end) + '</td>' +
+        '<td data-l="Risque"><span class="pv-badge r' + p.risk.note + '">' + p.risk.note + '/7</span></td><td class="cl-acts-td"><div class="cl-acts">' + btns + '</div></td></tr>';
     }).join('');
-    $('clFolio').innerHTML = '<div class="cl-intro"><h1>Mon portefeuille</h1><p>Les plans que vous avez choisis. L\'activation (versement, démarrage du robot) sera proposée prochainement.</p></div>' +
-      '<div class="cl-sum"><div><span>Montant total</span><b>' + PV.money.format(tot) + '</b></div><div><span>Au bout d\'un an</span><b>' + PV.money.format(totY1) + '</b><small>le plus souvent</small></div><div><span>À la fin des périodes recommandées</span><b>' + PV.money.format(totEnd) + '</b><small>le plus souvent, retraits compris</small></div><div><span>Plans</span><b>' + L.length + '</b></div></div>' +
-      '<div class="cl-table-wrap"><table class="cl-table"><thead><tr><th class="l">Plan</th><th>Montant</th><th>Période</th><th>Au bout d\'un an</th><th>À la fin</th><th>Risque</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    $('clFolio').innerHTML = '<div class="cl-intro"><h1>Mon portefeuille</h1><p>Les plans que vous avez choisis. « Activer » lance le robot du plan sur votre machine de trading ; il démarre dès que les conditions sont réunies.</p></div>' +
+      (liveErr ? '<p class="cl-warn">' + PV.esc(liveErr) + '</p>' : '') +
+      '<div class="cl-sum"><div><span>Montant total</span><b>' + PV.money.format(tot) + '</b></div>' + (liveN ? '<div><span>Valeur actuelle des plans activés</span><b>' + PV.money.format(live) + '</b><small>' + liveN + ' plan(s) · actualisée toutes les 30 s</small></div>' : '') + '<div><span>Au bout d\'un an</span><b>' + PV.money.format(totY1) + '</b><small>le plus souvent</small></div><div><span>À la fin des périodes recommandées</span><b>' + PV.money.format(totEnd) + '</b><small>le plus souvent, retraits compris</small></div><div><span>Plans</span><b>' + L.length + '</b></div></div>' +
+      '<div class="cl-table-wrap"><table class="cl-table"><thead><tr><th class="l">Plan</th><th>Montant</th><th class="l">État</th><th>Valeur actuelle</th><th>Période</th><th>Au bout d\'un an</th><th>À la fin</th><th>Risque</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<p class="pv-legal">Estimations issues de simulations sur des périodes passées, sans garantie pour l\'avenir.</p>';
   }
-  function go(v) { view = v; show(v); if (v === 'plans') renderPlans(); else renderFolio(); }
+  async function go(v) {
+    view = v; show(v);
+    if (v === 'plans') return renderPlans();
+    renderFolio();
+    if (!PREVIEW) { try { await loadLive(); } catch (e) { if (e.code === 'auth') return show('login'); } if (view === 'folio') renderFolio(); }
+  }
 
   // ---------- données ----------
   function previewPlans() {
@@ -135,8 +230,19 @@
     amounts[p.fxId] = Math.round(v); closeDetail(); renderPlans();
   });
   $('clChoose').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) { $('clChoose').hidden = true; choosing = null; } });
-  document.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape') return; if (!$('clChoose').hidden) { $('clChoose').hidden = true; choosing = null; } else if (!$('clDetail').hidden) closeDetail(); });
-  $('clFolio').addEventListener('click', (ev) => {
+  document.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape') return; if (!$('clActivate').hidden) { $('clActivate').hidden = true; activating = null; } else if (!$('clChoose').hidden) { $('clChoose').hidden = true; choosing = null; } else if (!$('clDetail').hidden) closeDetail(); });
+  $('clFolio').addEventListener('click', async (ev) => {
+    const ac = ev.target.closest('[data-activate]');
+    if (ac) { const x = folio().find((y) => y.id === ac.dataset.activate); if (x) openActivate(x); return; }
+    const d = ev.target.closest('[data-act]');
+    if (d) {
+      const [id, want] = d.dataset.act.split('|'), a = acts.find((y) => y.id === id);
+      if (!a) return;
+      if (want === 'stop' && !confirm('Arrêter « ' + (a.label || 'ce plan') + ' » ?\nLe robot s\'arrête et ses positions ouvertes sont fermées au prix du marché.')) return;
+      try { await C.updateActivation(id, { desired: want }); toast(want === 'stop' ? 'Arrêt demandé.' : want === 'pause' ? 'Pause demandée : les positions ouvertes sont conservées.' : 'Reprise demandée.'); await loadLive(); renderFolio(); }
+      catch (e) { toast(e.message); }
+      return;
+    }
     const r = ev.target.closest('[data-remove]');
     if (!r) return;
     setFolio(folio().filter((x) => x.id !== r.dataset.remove)); renderFolio();
@@ -144,5 +250,6 @@
 
   if (PREVIEW) { $('clPreview').hidden = false; window.addEventListener('storage', (e) => { if (e.key === 'forexia.fx') { plans = previewPlans(); if (view === 'plans') renderPlans(); } }); }
   updateCount();
+  startLive();
   load();
 })();

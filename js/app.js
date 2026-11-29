@@ -3884,9 +3884,19 @@
     const l = fxList(), fx = l.find((x) => x.id === pubFx.id), o = pubOpts();
     fx.publishOpt = o; fx.publicPlan = F.fxcore.fxPublic(fx, o); setFxList(l);
     let where = 'l\'aperçu de ce navigateur';
-    if (cloudOn()) { try { await C.putPlan(fx.publicPlan); where = 'la page client'; } catch (e) { toast('Publié dans l\'aperçu, mais pas en ligne : ' + e.message, false); closePub(); return openFx(); } }
-    logEvent('fx.published', 'FX « ' + fx.name + ' » mis en avant (' + where + ')', { fx: fx.id });
-    toast('« ' + o.title + ' » est publié sur ' + where + '.', false);
+    let eaNote = '';
+    if (cloudOn()) {
+      try { await C.putPlan(fx.publicPlan); where = 'la page client'; } catch (e) { toast('Publié dans l\'aperçu, mais pas en ligne : ' + e.message, false); closePub(); return openFx(); }
+      // l'EA du plan, pour l'agent du PC de trading (jamais visible des clients) : dernière version de la stratégie
+      try {
+        if (!fx.strategy.data) throw new Error('ce FX n\'a pas gardé sa stratégie');
+        const ea = fxEaBuild(fx, latestStrategyOf(fx.strategy.name) || fx.strategy.data);
+        await C.putPlanEa(fx.id, ea);
+        eaNote = ' EA du plan envoyé à l\'agent (' + ea.fileName + ').';
+      } catch (e) { eaNote = ' Attention : EA du plan non envoyé (' + e.message + '), le plan ne pourra pas être lancé par l\'agent.'; }
+    }
+    logEvent('fx.published', 'FX « ' + fx.name + ' » mis en avant (' + where + ')' + eaNote, { fx: fx.id });
+    toast('« ' + o.title + ' » est publié sur ' + where + '.' + eaNote, false);
     closePub(); openFx();
   });
   $('pubOff').addEventListener('click', async () => {
@@ -4048,7 +4058,6 @@
   /** EA MetaTrader 5 du FX : sa stratégie, sa paire, son levier et son capital (taille des positions comme le backtest). */
   function downloadFxEa(fx) {
     if (!fx.strategy.data) return toast('Ce FX n\'a pas gardé sa stratégie : EA impossible à générer.', false);
-    const c = fx.strategy.config || {}, br = c.broker || {};
     // l'EA suit la dernière version de la stratégie ; si le FX a été fait avec une version plus ancienne, vous validez
     let strat = fx.strategy.data, upToDate = true;
     const latest = latestStrategyOf(fx.strategy.name);
@@ -4057,18 +4066,30 @@
       if (confirm('La stratégie « ' + fx.strategy.name + ' » a changé depuis ce FX :\n' + ch + '\n\nOK : EA avec la version ACTUELLE (recréez ensuite le FX pour que ses chiffres correspondent à cette version).\nAnnuler : EA avec la version du FX.')) { strat = latest; upToDate = false; }
     }
     try {
-      const ea = F.mql5.generate(Object.assign({}, strat, { name: fx.strategy.name }), {
-        pair: fx.strategy.pair || c.pair || 'EUR/USD', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, capital: fx.capital,
-        periodLabel: 'FX « ' + fx.name + ' »', stats: null, timeframe: 'PERIOD_' + (br.tf || 'D1'), sizing: 'backtest', fixedLots: Number(br.lots) || 0.01, riskPct: Number(br.risk) || 1,
-        maxLots: Number(br.maxLots) || 10, maxSpreadPips: br.maxSpread != null && br.maxSpread !== '' ? Number(br.maxSpread) : 5,
-        news: { enabled: !!(c.news && c.news.on), mode: (c.news && c.news.mode) || 'block', before: (c.news && c.news.before) || 0, after: (c.news && c.news.after) || 0, impact: (c.news && c.news.impact) || 'high' },
-      });
+      const ea = fxEaBuild(fx, strat);
       const blob = new Blob(['\ufeff' + ea.code.replace(/\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' }), a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = ea.fileName; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       toast('EA « ' + ea.fileName + ' » téléchargé' + (upToDate ? '' : ' avec la version actuelle de la stratégie : recréez le FX (« 💼 Créer un FX » sur son batch) pour qu\'il corresponde') + '. Le retrait du FX se fait à la main (l\'EA ne retire pas d\'argent). Testez-le d\'abord en compte démo.', false);
       logEvent('ea.downloaded', 'EA du FX « ' + fx.name + ' » téléchargé : ' + ea.fileName, { fx: fx.id });
     } catch (e) { toast('EA impossible à générer : ' + e.message, false); }
+  }
+  /** Code MQL5 de l'EA d'un FX (stratégie strat, sinon celle du FX), avec ce qu'il faut à l'agent Forexia pour le lancer. */
+  function fxEaBuild(fx, strat) {
+    strat = strat || fx.strategy.data;
+    const c = fx.strategy.config || {}, br = c.broker || {};
+    {
+      const ea = F.mql5.generate(Object.assign({}, strat, { name: fx.strategy.name }), {
+        pair: fx.strategy.pair || c.pair || 'EUR/USD', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, capital: fx.capital,
+        periodLabel: 'FX « ' + fx.name + ' »', stats: null, timeframe: 'PERIOD_' + (br.tf || 'D1'), sizing: 'backtest', fixedLots: Number(br.lots) || 0.01, riskPct: Number(br.risk) || 1,
+        maxLots: Number(br.maxLots) || 10, maxSpreadPips: br.maxSpread != null && br.maxSpread !== '' ? Number(br.maxSpread) : 5,
+        news: { enabled: !!(c.news && c.news.on), mode: (c.news && c.news.mode) || 'block', before: (c.news && c.news.before) || 0, after: (c.news && c.news.after) || 0, impact: (c.news && c.news.impact) || 'high' },
+      });
+      let h = 2166136261; for (let k = 0; k < ea.code.length; k++) { h ^= ea.code.charCodeAt(k); h = Math.imul(h, 16777619); }
+      const tf = (/input ENUM_TIMEFRAMES InpTimeframe = (PERIOD_\w+)/.exec(ea.code) || [])[1] || 'PERIOD_D1';
+      return { fileName: ea.fileName, code: ea.code, hash: (h >>> 0).toString(16).padStart(8, '0'), pair: fx.strategy.pair || c.pair || 'EUR/USD', timeframe: tf,
+        strategy: fx.strategy.name, fxId: fx.id, at: new Date().toISOString() };
+    }
   }
   // ---------- Chercheur de FX : essaie les combinaisons (stratégie × levier × retrait) et propose les plans proches des critères ----------
   let minerState = { open: false, status: 'idle', res: null };

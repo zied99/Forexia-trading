@@ -97,6 +97,8 @@ create table if not exists public.machines (
   created_at timestamptz not null default now()
 );
 
+alter table public.machines add column if not exists pair_until timestamptz;
+
 -- opérations MT5 (une ligne par transaction ; le ticket MT5 garantit qu'aucune n'est comptée deux fois)
 create table if not exists public.trade_ops (
   machine_id  text        not null references public.machines (id) on delete cascade,
@@ -209,5 +211,89 @@ grant select, insert, update, delete on public.trade_ops, public.trade_snaps, pu
 revoke all on function public.claim_machine(text) from public, anon;
 grant execute on function public.claim_machine(text) to authenticated;
 grant execute on function public.machine_role(text) to authenticated;
+
+notify pgrst, 'reload schema';
+
+-- ============================================================================
+-- Trading réel, étape 2 : lancement automatique des plans par l'agent.
+-- Le client active un plan (activations.mode = 'auto') ; l'agent vérifie les conditions, compile l'EA du plan
+-- (table plan_eas, remplie par « ⭐ Mettre en avant »), l'ouvre sur un graphique MT5 et rend compte (agent_report).
+-- « desired » est ce qui est demandé (run / pause / stop), « status » ce que l'agent constate.
+-- ============================================================================
+alter table public.activations add column if not exists mode       text        not null default 'manuel';
+alter table public.activations add column if not exists desired    text        not null default 'run';
+alter table public.activations add column if not exists reason     text;
+alter table public.activations add column if not exists approved_at timestamptz;
+alter table public.activations add column if not exists close_at   timestamptz;  -- demande de fermeture des positions
+alter table public.activations add column if not exists agent_state jsonb      not null default '{}'::jsonb;
+alter table public.activations add column if not exists updated_at timestamptz not null default now();
+alter table public.activations alter column magic drop not null;
+do $$ begin
+  alter table public.activations add constraint activations_desired check (desired in ('run', 'pause', 'stop'));
+exception when duplicate_object then null; end $$;
+
+-- numéro magique attribué automatiquement aux plans lancés par l'agent (à partir de 5001, jamais déjà utilisé)
+create or replace function public.activation_magic() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare m bigint;
+begin
+  if new.magic is null then
+    select greatest(coalesce(max(a.magic), 5000), 5000) + 1 into m from public.activations a where a.machine_id = new.machine_id and a.magic >= 5000;
+    while exists (select 1 from public.activations a where a.machine_id = new.machine_id and a.magic = m)
+       or exists (select 1 from public.trade_ops o where o.machine_id = new.machine_id and o.magic = m) loop
+      m := m + 1;
+    end loop;
+    new.magic := m;
+  end if;
+  return new;
+end $$;
+drop trigger if exists activations_magic on public.activations;
+create trigger activations_magic before insert on public.activations for each row execute function public.activation_magic();
+
+-- l'agent rend compte d'une activation de sa machine (il ne peut changer que l'état constaté, ou arrêter le plan)
+create or replace function public.agent_report(p_id text, p_status text, p_reason text, p_state jsonb, p_stop boolean default false) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.activations a
+     set status = left(p_status, 30), reason = left(p_reason, 500), agent_state = coalesce(p_state, a.agent_state), updated_at = now(),
+         desired = case when p_stop then 'stop' else a.desired end
+   where a.id = p_id and public.machine_role(a.machine_id) = 'agent';
+  if not found then raise exception 'Activation inconnue pour cet agent.'; end if;
+end $$;
+revoke all on function public.agent_report(text, text, text, jsonb, boolean) from public, anon;
+grant execute on function public.agent_report(text, text, text, jsonb, boolean) to authenticated;
+
+-- réglages d'une machine (page admin) : compte réel autorisé, validation manuelle, arrêt d'urgence
+create table if not exists public.machine_settings (
+  machine_id        text primary key references public.machines (id) on delete cascade,
+  allow_real        boolean     not null default false,
+  manual_validation boolean     not null default false,
+  halt              boolean     not null default false,
+  updated_at        timestamptz not null default now()
+);
+alter table public.machine_settings enable row level security;
+drop policy if exists "Forexia : réglages machine (propriétaire)" on public.machine_settings;
+drop policy if exists "Forexia : réglages machine (agent lit)"    on public.machine_settings;
+create policy "Forexia : réglages machine (propriétaire)" on public.machine_settings for all to authenticated
+  using (public.machine_role(machine_id) = 'owner') with check (public.machine_role(machine_id) = 'owner');
+create policy "Forexia : réglages machine (agent lit)" on public.machine_settings for select to authenticated using (public.machine_role(machine_id) = 'agent');
+revoke all on public.machine_settings from anon;
+grant select, insert, update, delete on public.machine_settings to authenticated;
+
+-- EA de chaque plan publié : lisible par son auteur et par les agents de ses machines, jamais par les clients
+create table if not exists public.plan_eas (
+  plan_id    text primary key references public.plans (id) on delete cascade,
+  owner      uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  ea         jsonb       not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.plan_eas enable row level security;
+drop policy if exists "Forexia : EA des plans (auteur)" on public.plan_eas;
+drop policy if exists "Forexia : EA des plans (agent)"  on public.plan_eas;
+create policy "Forexia : EA des plans (auteur)" on public.plan_eas for all to authenticated using (owner = auth.uid()) with check (owner = auth.uid());
+create policy "Forexia : EA des plans (agent)"  on public.plan_eas for select to authenticated
+  using (exists (select 1 from public.machines m where m.agent = auth.uid() and m.owner = plan_eas.owner));
+revoke all on public.plan_eas from anon;
+grant select, insert, update, delete on public.plan_eas to authenticated;
 
 notify pgrst, 'reload schema';

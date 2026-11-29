@@ -661,3 +661,13 @@ La page admin montre chaque machine (en ligne ou silencieuse, compte réel/démo
 les **plans par numéro magique** (positions, latent, réalisé, total et % du capital une fois rattaché à un plan publié),
 toutes les opérations (filtres, export CSV) et des alertes : agent silencieux, MT5 déconnecté, trading algo désactivé,
 compte en netting, marge basse, positions d'un numéro magique rattaché à aucun plan. Tests : `npm run test:agent`.
+
+#### Étape 2 : lancement automatique des plans
+Dans la page client, « Activer » sur un plan du portefeuille (capital, perte maximale) crée une activation. L'agent 2.0 du
+PC de trading vérifie les conditions (MT5 connecté, trading algo, hedging, compte réel autorisé ou non, capital disponible),
+compile l'EA du plan (envoyé par « ⭐ Mettre en avant »), et le fait ouvrir sur un graphique par le **Pilote** (EA
+`ForexiaPilote` posé une fois dans MT5), avec un numéro magique attribué (5001, 5002…) et le capital du plan : l'EA calcule
+ses lots sur ce capital et s'arrête seul au-delà de la perte maximale. Le client voit l'état (en attente avec la raison,
+en cours, en pause, arrêté) et la valeur actuelle ; il peut mettre en pause ou arrêter. La page admin suit, met en pause,
+arrête, ferme les positions d'un plan, et propose « Autoriser le compte réel », « Validation manuelle » (optionnelle) et
+l'arrêt d'urgence. Détails : `docs/pc-trading.md`.

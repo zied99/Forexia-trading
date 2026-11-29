@@ -18,7 +18,7 @@ os.environ["FOREXIA_AGENT_CONFIG"] = os.path.join(TMP, "agent.json")
 os.environ["FOREXIA_AGENT_PASSWORD"] = "secret1"
 
 # ---------------------------------------------------------------- faux Supabase
-DB = {"users": {}, "machines": {}, "trade_ops": {}, "trade_snaps": {}, "calls": []}
+DB = {"users": {}, "machines": {}, "trade_ops": {}, "trade_snaps": {}, "calls": [], "activations": [], "settings": {}, "plan_eas": {}}
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -64,6 +64,30 @@ class Fake(BaseHTTPRequestHandler):
         if not user:
             return self._send(401, {"message": "JWT expired"})
         table = u.path.split("/")[-1]
+        if table == "agent_report":
+            a = next((x for x in DB["activations"] if x["id"] == body["p_id"]), None)
+            if not a:
+                return self._send(400, {"message": "Activation inconnue pour cet agent."})
+            a.update(status=body["p_status"], reason=body["p_reason"], agent_state=body["p_state"] if body["p_state"] is not None else a["agent_state"])
+            if body["p_stop"]:
+                a["desired"] = "stop"
+            DB["reports"] = DB.get("reports", 0) + 1
+            return self._send(204)
+        if table == "activations" and "activations" not in DB:
+            return self._send(404, {"code": "PGRST205", "message": "Could not find the table 'public.activations' in the schema cache"})
+        if table == "activations":
+            mid = (q.get("machine_id") or ["eq."])[0][3:]
+            return self._send(200, [json.loads(json.dumps(a)) for a in DB["activations"] if a["machine_id"] == mid and a["mode"] == "auto"])
+        if table == "machine_settings":
+            mid = (q.get("machine_id") or ["eq."])[0][3:]
+            return self._send(200, [DB["settings"][mid]] if mid in DB["settings"] else [])
+        if table == "plan_eas":
+            if "plan_id" in q and q["plan_id"][0].startswith("in."):
+                ids = [x.strip('"') for x in q["plan_id"][0][4:-1].split(",")]
+                return self._send(200, [{"plan_id": k, "updated_at": v["updated_at"]} for k, v in DB["plan_eas"].items() if k in ids])
+            pid = q["plan_id"][0][3:]
+            v = DB["plan_eas"].get(pid)
+            return self._send(200, [v] if v else [])
         rows = DB[table]
         if table == "machines":
             mid = (q.get("id") or ["eq."])[0][3:]
@@ -106,7 +130,10 @@ os.environ["FOREXIA_SUPABASE_URL"] = "http://127.0.0.1:%d" % srv.server_address[
 # ---------------------------------------------------------------- faux MetaTrader5
 OFFSET = 2 * 3600  # serveur du courtier en UTC+2
 Acc = namedtuple("Acc", "login server company currency leverage balance equity profit margin margin_free margin_level margin_mode trade_mode trade_allowed trade_expert")
-Term = namedtuple("Term", "connected trade_allowed build path")
+Term = namedtuple("Term", "connected trade_allowed build path data_path commondata_path")
+SymInfo = namedtuple("SymInfo", "name digits")
+Res = namedtuple("Res", "retcode comment")
+MT5_DATA, MT5_COMMON = os.path.join(TMP, "Terminal", "ABC"), os.path.join(TMP, "Terminal", "Common")
 Tick = namedtuple("Tick", "time bid ask")
 Pos = namedtuple("Pos", "ticket magic symbol type volume price_open price_current sl tp profit swap time comment")
 Deal = namedtuple("Deal", "ticket order time time_msc type entry magic position_id volume price commission swap profit fee symbol comment")
@@ -115,12 +142,32 @@ mt5 = types.ModuleType("MetaTrader5")
 mt5.initialize = lambda path=None: STATE["up"]
 mt5.shutdown = lambda: None
 mt5.last_error = lambda: (-10004, "No IPC connection")
-mt5.account_info = lambda: Acc(5012345, "Broker-Live", "Broker Ltd", "EUR", 30, 10000.0, 10025.5, 25.5, 300.0, 9725.5, 3341.8, 2, 2, True, True)
-mt5.terminal_info = lambda: Term(True, True, 4410, "C:\\MT5")
+STATE["acc"] = Acc(5012345, "Broker-Live", "Broker Ltd", "EUR", 30, 10000.0, 10025.5, 25.5, 300.0, 9725.5, 3341.8, 2, 2, True, True)
+mt5.account_info = lambda: STATE["acc"]
+mt5.terminal_info = lambda: Term(True, True, 4410, os.path.join(TMP, "MT5"), MT5_DATA, MT5_COMMON)
+mt5.symbol_info = lambda s: SymInfo(s, 5) if s in ("EURUSD", "GBPUSD") else None
+mt5.symbols_get = lambda pat=None: [SymInfo("EURUSD", 5), SymInfo("GBPUSD", 5)]
+mt5.symbol_select = lambda s, on=True: True
+for i, k in enumerate(("TIMEFRAME_M1", "TIMEFRAME_H1", "TIMEFRAME_D1")):
+    setattr(mt5, k, [1, 16385, 16408][i])
+mt5.ORDER_FILLING_FOK, mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_RETURN = 0, 1, 2
+mt5.TRADE_ACTION_DEAL, mt5.ORDER_TYPE_BUY, mt5.ORDER_TYPE_SELL, mt5.ORDER_TIME_GTC, mt5.TRADE_RETCODE_DONE = 1, 0, 1, 0, 10009
+STATE["closed"] = []
+
+
+def order_send(req):
+    # l'agent n'a le droit que de FERMER une position existante
+    assert req.get("position"), "l'agent ne doit ouvrir aucune position : %s" % req
+    pos = next(p for p in STATE["positions"] if p.ticket == req["position"])
+    assert req["type"] == (1 if pos.type == 0 else 0) and req["volume"] == pos.volume
+    STATE["positions"] = [p for p in STATE["positions"] if p.ticket != req["position"]]
+    STATE["closed"].append(req["position"])
+    return Res(10009, "done")
 mt5.symbol_info_tick = lambda s: Tick(int(time.time()) + OFFSET - 2, 1.1, 1.1001) if s == "EURUSD" else None
 mt5.positions_get = lambda: STATE["positions"]
 mt5.history_deals_get = lambda a, b: (STATE["calls"].append((a, b)), [d for d in STATE["deals"] if a <= d.time <= b])[1]
-for forbidden in ("order_send", "order_check", "Buy", "Sell"):
+mt5.order_send = order_send
+for forbidden in ("order_check", "Buy", "Sell"):
     setattr(mt5, forbidden, lambda *a, **k: (_ for _ in ()).throw(AssertionError("l'agent ne doit passer aucun ordre")))
 sys.modules["MetaTrader5"] = mt5
 
@@ -155,12 +202,65 @@ saved = json.load(open(os.environ["FOREXIA_AGENT_CONFIG"]))
 check("mot de passe absent du fichier local", "secret1" not in json.dumps(saved) and saved.get("refresh_token"))
 
 # 2. un relevé
-agent = A.Agent(cfg, A.Cloud(cfg), A.Reader(mt5), 30)
+COMPILED = []
+
+
+def fake_compile(exe, src, logf, inc):
+    COMPILED.append(os.path.basename(src))
+    code = open(src, encoding="utf-8-sig").read()
+    if "ERREUR_TEST" in code:
+        with open(logf, "w", encoding="utf-8") as f:
+            f.write("%s(12,3) : error 256: undeclared identifier\nResult: 1 errors, 0 warnings\n" % src)
+        return
+    with open(src[:-4] + ".ex5", "wb") as f:
+        f.write(b"ex5")
+
+
+# faux pilote : lit les commandes, ouvre / ferme des graphiques, publie l'état
+PILOT = {"alive": True, "charts": {}, "next": 900, "fail": False, "templates": []}
+PDIR = os.path.join(MT5_COMMON, "Files", "Forexia", "pilot")
+
+
+def pilot_loop():
+    while True:
+        time.sleep(0.05)
+        if not PILOT["alive"]:
+            continue
+        os.makedirs(PDIR, exist_ok=True)
+        for name in sorted(os.listdir(PDIR)):
+            if not (name.startswith("cmd_") and name.endswith(".txt")):
+                continue
+            kv = A.kv_file(os.path.join(PDIR, name))
+            os.remove(os.path.join(PDIR, name))
+            ok, chart, msg = True, 0, ""
+            if kv["action"] == "open":
+                tpl = os.path.join(MT5_DATA, "MQL5", kv["template"].lstrip("\\").replace("\\", os.sep))
+                if PILOT["fail"] or not os.path.exists(tpl):
+                    ok, msg = False, "ChartApplyTemplate : erreur 5019"
+                else:
+                    PILOT["templates"].append(A.read_text_file(tpl))
+                    PILOT["next"] += 1
+                    chart = PILOT["next"]
+                    PILOT["charts"][str(chart)] = (kv["symbol"], kv["period"], kv["expert"])
+            elif kv["action"] == "close":
+                PILOT["charts"].pop(kv["chart"], None)
+                chart = kv["chart"]
+            with open(os.path.join(PDIR, "res_%s.txt" % kv["id"]), "w") as f:
+                f.write("ok=%d\nchart=%s\nmsg=%s\n" % (ok, chart, msg))
+        with open(os.path.join(PDIR, "state.tmp"), "w") as f:
+            f.write("time=%d\npilot=1\n" % time.time() + "".join("chart=%s|%s|%s|%s\n" % (k, v[0], v[1], v[2]) for k, v in list(PILOT["charts"].items())))
+        os.replace(os.path.join(PDIR, "state.tmp"), os.path.join(PDIR, "state.txt"))
+
+
+PT = threading.Thread(target=pilot_loop, daemon=True)
+PT.start()
+time.sleep(0.3)
+agent = A.Agent(cfg, A.Cloud(cfg), A.Reader(mt5), 30, trader=A.Trader(mt5, compiler=fake_compile))
 ok = agent.cycle()
 m = DB["machines"][cfg["machine_id"]]
 check("relevé réussi", ok, agent.last_err)
 check("décalage du serveur détecté (UTC+2)", m["info"].get("serverOffsetH") == 2, m["info"].get("serverOffsetH"))
-check("état du compte envoyé", m["info"].get("login") == 5012345 and m["info"].get("marginMode") == "hedging" and m["info"].get("readOnly") is True, m["info"])
+check("état du compte envoyé", m["info"].get("login") == 5012345 and m["info"].get("marginMode") == "hedging" and m["info"].get("readOnly") is False, m["info"])
 check("positions envoyées", len(m["positions"]) == 1 and m["positions"][0]["magic"] == 1002)
 check("3 opérations envoyées", len(DB["trade_ops"]) == 3, DB["trade_ops"].keys())
 op2 = DB["trade_ops"][(cfg["machine_id"], 2)]
@@ -198,6 +298,158 @@ check("jeton renouvelé et sauvegardé", A.load_config()["refresh_token"] != sav
 A.setup(args, cfg2)
 check("--setup relancé : pas de nouvelle machine", len(DB["machines"]) == 1)
 
+
+# ======================================================================== étape 2 : lancement des plans
+print("\n--- étape 2 ---")
+MID = cfg["machine_id"]
+EA_CODE = "// EA de test\ninput ENUM_TIMEFRAMES InpTimeframe = PERIOD_D1;\n"
+DB["plan_eas"]["fx1"] = {"plan_id": "fx1", "updated_at": "2026-11-29T10:00:00Z",
+                         "ea": {"fileName": "Forexia_Test.mq5", "code": EA_CODE, "hash": "abcd1234ef", "pair": "EUR/USD", "timeframe": "PERIOD_D1"}}
+STATE["acc"] = STATE["acc"]._replace(trade_mode=0)  # compte démo
+mk = lambda **k: dict({"id": "a%d" % (len(DB["activations"]) + 1), "machine_id": MID, "mode": "auto", "plan_id": "fx1", "label": "Plan test", "capital": 100,
+                       "desired": "run", "status": "attente", "reason": None, "agent_state": {}, "data": {"maxLossPct": 40}, "approved_at": None, "close_at": None,
+                       "started_at": "2026-11-29T10:00:00Z"}, **k)
+act = mk(magic=5001)
+DB["activations"].append(act)
+
+
+def run():
+    ok = agent.cycle()
+    return ok
+
+
+run()
+pdir_ok = os.path.exists(os.path.join(MT5_DATA, "MQL5", "Experts", "Forexia", "ForexiaPilote.ex5"))
+check("pilote compilé dans Experts\\Forexia", pdir_ok and "ForexiaPilote.mq5" in COMPILED, COMPILED)
+check("plan lancé : en cours", act["status"] == "en cours", (act["status"], act["reason"]))
+check("EA du plan compilé (FxPlan_<hash>)", "FxPlan_abcd1234.mq5" in COMPILED, COMPILED)
+chart = str(act["agent_state"].get("chart"))
+check("graphique ouvert par le pilote", PILOT["charts"].get(chart, (0, 0, 0))[2] == "FxPlan_abcd1234" and PILOT["charts"][chart][0] == "EURUSD", PILOT["charts"])
+tpl = PILOT["templates"][-1]
+check("modèle : numéro magique, capital, perte max, compte réel refusé",
+      all(x in tpl for x in ("InpMagic=5001", "InpPlanCapital=100.0", "InpPlanMaxLossPct=40.0", "InpAllowRealAccount=false", "path=Experts\\Forexia\\FxPlan_abcd1234.ex5")), tpl)
+check("modèle en UTF-16 avec BOM", open(os.path.join(MT5_DATA, "MQL5", "Files", "Forexia", "tpl", "forexia_plan_5001.tpl"), "rb").read(2) == b"\xff\xfe")
+check("pilote signalé en ligne", DB["machines"][MID]["info"].get("pilot") is True)
+n = len(COMPILED)
+reports = DB.get("reports", 0)
+run()
+check("relevé suivant : rien à refaire (pas de recompilation)", len(COMPILED) == n and act["status"] == "en cours")
+
+# état écrit par l'EA (dossier commun)
+SDIR = os.path.join(MT5_COMMON, "Files", "Forexia", "agent")
+os.makedirs(SDIR, exist_ok=True)
+with open(os.path.join(SDIR, "ea_5001.txt"), "w") as f:
+    f.write("time=1\nmagic=5001\nequity=104.20\ntradeAllowed=0\nhalted=0\nsymbol=EURUSD\n")
+run()
+check("EA sans autorisation de trader signalé", "autorisation de trader" in (act["reason"] or "") and act["agent_state"]["ea"]["equity"] == "104.20", act)
+
+# pause, reprise
+act["desired"] = "pause"
+run()
+check("pause : graphique fermé", act["status"] == "pause" and chart not in PILOT["charts"], (act["status"], PILOT["charts"]))
+act["desired"] = "run"
+run()
+chart = str(act["agent_state"].get("chart"))
+check("reprise : relancé", act["status"] == "en cours" and chart in PILOT["charts"])
+
+# graphique fermé à la main : relancé
+PILOT["charts"].pop(chart)
+time.sleep(0.2)
+run()
+check("EA disparu : relancé", act["status"] == "en cours" and str(act["agent_state"].get("chart")) in PILOT["charts"] and str(act["agent_state"].get("chart")) != chart)
+
+# fermer les positions du plan (bouton)
+STATE["positions"] = STATE["positions"] + [Pos(71, 5001, "EURUSD", 0, 0.03, 1.1, 1.101, 0, 0, 3.0, 0, now, ""), Pos(72, 1002, "GBPUSD", 1, 0.1, 1.27, 1.268, 0, 0, 2, 0, now, "")]
+act["close_at"] = "2026-11-29T12:00:00Z"
+run()
+check("fermer les positions : seulement celles du plan", STATE["closed"] == [71] and any(p.ticket == 72 for p in STATE["positions"]), STATE["closed"])
+run()
+check("fermeture faite une seule fois", STATE["closed"] == [71])
+
+# conditions
+act2 = mk(magic=5002, capital=20000, label="Trop gros")
+DB["activations"].append(act2)
+run()
+check("capital insuffisant : en attente", act2["status"] == "attente" and "Capital insuffisant" in act2["reason"], act2["reason"])
+act3 = mk(magic=5003, plan_id="fx_absent", label="Sans EA")
+DB["activations"].append(act3)
+run()
+check("EA absent : en attente", act3["status"] == "attente" and "republiez" in act3["reason"], act3["reason"])
+act3["desired"] = "stop"
+act2["desired"] = "stop"
+
+STATE["acc"] = STATE["acc"]._replace(trade_mode=2)  # compte réel
+act4 = mk(magic=5004, label="Réel")
+DB["activations"].append(act4)
+run()
+check("compte réel non autorisé : en attente", act4["status"] == "attente" and "Compte réel" in act4["reason"], act4["reason"])
+check("plan déjà lancé : continue", act["status"] == "en cours")
+DB["settings"][MID] = {"machine_id": MID, "allow_real": True, "manual_validation": True, "halt": False}
+run()
+check("validation manuelle : à valider", act4["status"] == "à valider", act4["status"])
+act4["approved_at"] = "2026-11-29T12:00:00Z"
+run()
+check("validé + réel autorisé : en cours", act4["status"] == "en cours" and "InpAllowRealAccount=true" in PILOT["templates"][-1], (act4["status"], act4["reason"]))
+
+# arrêt d'urgence : les nouveaux plans attendent
+DB["settings"][MID]["halt"] = True
+act5 = mk(magic=5005, label="Après urgence", approved_at="x")
+DB["activations"].append(act5)
+run()
+check("arrêt d'urgence : pas de lancement", act5["status"] == "attente" and "urgence" in act5["reason"], act5["reason"])
+DB["settings"][MID]["halt"] = False
+act5["desired"] = "stop"
+
+# perte maximale atteinte (l'EA s'est arrêté seul)
+with open(os.path.join(SDIR, "ea_5004.txt"), "w") as f:
+    f.write("halted=1\nequity=58\ntradeAllowed=1\n")
+PILOT["charts"][str(act4["agent_state"]["chart"])] = ("EURUSD", "16408", "")  # l'EA a quitté le graphique
+time.sleep(0.2)
+run()
+check("perte max : arrêté et plus relancé", act4["status"] == "arrêté" and act4["desired"] == "stop" and "Perte maximale" in act4["reason"], (act4["status"], act4["desired"], act4["reason"]))
+
+# arrêt d'un plan : graphique fermé + positions fermées
+STATE["positions"] = STATE["positions"] + [Pos(81, 5001, "EURUSD", 1, 0.02, 1.1, 1.099, 0, 0, 1.0, 0, now, "")]
+c1 = str(act["agent_state"]["chart"])
+act["desired"] = "stop"
+run()
+check("arrêt : graphique et positions fermés", act["status"] == "arrêté" and c1 not in PILOT["charts"] and 81 in STATE["closed"] and any(p.ticket == 72 for p in STATE["positions"]), (act["status"], act["reason"]))
+
+# graphique orphelin (activation supprimée) : fermé
+PILOT["charts"]["999"] = ("EURUSD", "16408", "FxPlan_deadbeef")
+time.sleep(0.2)
+run()
+check("graphique d'un plan supprimé : fermé", "999" not in PILOT["charts"])
+
+# erreur de compilation
+DB["plan_eas"]["fx2"] = {"plan_id": "fx2", "updated_at": "t", "ea": {"code": "ERREUR_TEST", "hash": "badbad00", "pair": "EUR/USD", "timeframe": "PERIOD_H1"}}
+act6 = mk(magic=5006, plan_id="fx2", label="Ne compile pas", approved_at="x")
+DB["activations"].append(act6)
+run()
+check("EA qui ne compile pas : erreur avec la ligne fautive", act6["status"] == "erreur" and "undeclared identifier" in act6["reason"], act6["reason"])
+n = len(COMPILED)
+run()
+check("pas de nouvel essai avant 5 minutes", len(COMPILED) == n)
+act6["desired"] = "stop"
+
+# pilote absent
+PILOT["alive"] = False
+os.remove(os.path.join(PDIR, "state.txt"))
+act7 = mk(magic=5007, label="Sans pilote", approved_at="x")
+DB["activations"].append(act7)
+run()
+check("pilote absent : en attente", act7["status"] == "attente" and "Pilote absent" in act7["reason"] and DB["machines"][MID]["info"]["pilot"] is False, act7["reason"])
+PILOT["alive"] = True
+time.sleep(0.2)
+run()
+check("pilote revenu : lancé", act7["status"] == "en cours", (act7["status"], act7["reason"]))
+
+# tables de l'étape 2 absentes : le suivi du compte continue
+saved = DB.pop("activations")
+DB["machines"][MID]["seen_at"] = None
+ok = run()
+check("tables de l'étape 2 absentes : suivi du compte maintenu, erreur signalée", ok and DB["machines"][MID]["seen_at"] and "schema.sql" in DB["machines"][MID]["info"].get("plansError", ""), DB["machines"][MID]["info"].get("plansError"))
+DB["activations"] = saved
 print("\n%s" % ("Tous les tests de l'agent passent." if not fails else "%d échec(s)." % fails))
 srv.shutdown()
 sys.exit(1 if fails else 0)

@@ -69,15 +69,38 @@ Forexia. Son seul lien avec le reste est **Supabase**.
 - Les EA Forexia refusent un compte réel tant que `InpAllowRealAccount` n'est pas activé.
 - Quiconque accède au PC accède au compte MT5 : mot de passe Windows, PC dédié.
 
-## Ce qui deviendra automatique à l'étape 2
+## Étape 2 : lancement automatique des plans (agent 2.0)
 
-| Aujourd'hui (à la main) | Étape 2 |
-|---|---|
-| Télécharger l'EA dans Forexia, le copier sur ce PC | l'agent récupère l'EA du plan dans Supabase |
-| Le copier dans `MQL5\Experts\Forexia` et compiler (F7) | l'agent le dépose et le compile avec MetaEditor |
-| Ouvrir un graphique, glisser l'EA, InpMagic = 1001 | un EA « Pilote » ouvre le graphique et applique l'EA avec ses paramètres |
-| Choisir un numéro magique et le rattacher dans la page admin | numéro attribué et rattaché à l'activation du plan |
-| — | arrêt / pause d'un plan depuis la page admin |
+```
+Page client « Activer »  ──►  Supabase (activations : plan, capital, perte max, demandé = run/pause/stop)
+                                   │
+Agent 2.0 (toutes les 30 s) ◄──────┘  vérifie les conditions, récupère l'EA du plan (table plan_eas)
+   │ compile Experts\Forexia\FxPlan_<empreinte>.mq5 (MetaEditor)
+   │ écrit le modèle forexia_plan_<n°>.tpl (numéro magique, capital, perte max, compte réel autorisé ou non)
+   ▼
+Pilote (EA « ForexiaPilote », posé UNE fois sur un graphique)
+   │ commandes par fichiers : ...\Terminal\Common\Files\Forexia\pilot\cmd_*.txt → res_*.txt, state.txt
+   ▼
+Graphique du plan + EA FxPlan_… (InpMagic 5001, 5002…)  ── trade ──►  courtier
+   │ écrit son état toutes les 30 s : Common\Files\Forexia\agent\ea_<n°>.txt (valeur du plan, perte max, autorisation)
+   ▼
+Agent ──► Supabase (agent_report : en cours, en attente + raison, erreur…) ──► pages client et admin
+```
 
-Restent à la main : l'installation de ce PC, la connexion de MT5 au compte, et la **validation** de chaque activation
-dans la page admin (argent réel).
+- **Conditions avant lancement** : pas d'arrêt d'urgence, validation si l'option est activée, MT5 connecté, trading
+  algo activé, compte hedging, compte réel seulement si « Autoriser le compte réel », pilote présent, EA du plan publié,
+  capital du plan ≤ valeur du compte moins les plans déjà lancés, symbole disponible. Sinon : « en attente » avec la raison.
+- **Capital par plan** : l'EA calcule ses lots sur `InpPlanCapital` + ses propres gains et pertes (numéro magique),
+  plus sur tout le compte. Au-delà de `InpPlanMaxLossPct` de perte, il ferme ses positions et s'arrête.
+- **Pause** : l'agent retire l'EA, les positions restent. **Arrêter** : EA retiré et positions du plan fermées.
+  **Fermer les positions** : seulement les positions du plan, l'EA continue.
+- **Arrêt d'urgence** (page admin) : tous les plans de la machine arrêtés, aucun ne redémarre tant qu'il n'est pas levé.
+- L'agent ne passe lui-même aucun ordre d'ouverture ; il ne fait que fermer les positions d'un plan qu'on arrête.
+- Si l'EA d'un plan disparaît (graphique fermé, MT5 redémarré), l'agent le relance (3 fois par heure au maximum).
+
+### Mise en place (une fois)
+1. Supabase : relancer `supabase/schema.sql` (tables `machine_settings`, `plan_eas`, colonnes des activations).
+2. PC de trading : remplacer `forexia_agent.py` (version 2.0) et relancer `demarrer-agent.bat`. L'agent compile le Pilote.
+3. MT5 : Navigateur → Expert Advisors → Forexia → glisser **ForexiaPilote** sur un graphique (n'importe lequel),
+   cocher « Autoriser le trading algorithmique ». Le badge « Pilote actif » apparaît dans la page admin.
+4. Forexia : republier chaque plan avec ⭐ (cela envoie son EA dans `plan_eas`).

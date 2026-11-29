@@ -77,6 +77,20 @@
 .cl-modal-box .cl-field input, .cl-modal-box .cl-field select { width: 100%; }
 .cl-modal-box .cl-modal-acts { align-items: center; }
 
+/* étape 2 : pilotage des plans */
+.ad-badge.bad { background: var(--pv-down-soft); color: var(--pv-down); }
+.ad-badge.info { background: var(--pv-accent-soft); color: var(--pv-accent-ink2); }
+.ad-ctl { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.ad-table td.l small .ad-badge { margin-top: 3px; }
+.ad-table td.l { max-width: 320px; white-space: normal; }
+.cl-primary.small { padding: 6px 12px; font-size: 13px; border-radius: 10px; }
+.ad-settings { display: flex; gap: 12px; flex-wrap: wrap; align-items: stretch; }
+.ad-toggle { flex: 1 1 240px; display: flex; gap: 10px; align-items: flex-start; background: var(--pv-soft); border-radius: 14px; padding: 12px 14px; cursor: pointer; }
+.ad-toggle input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--pv-accent); flex: none; }
+.ad-toggle b { display: block; font-size: 14px; }
+.ad-toggle small { color: var(--pv-muted); font-size: 12.5px; }
+.ad-halt { flex: 0 0 auto; align-self: center; border-color: var(--pv-down) !important; color: var(--pv-down) !important; font-weight: 700; padding: 10px 16px; }
+.ad-halt.off { background: var(--pv-down) !important; color: #fff !important; }
 @media (max-width: 1100px) { .ad-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
   .ad-machine, .ad-add { padding: 16px; border-radius: 16px; }

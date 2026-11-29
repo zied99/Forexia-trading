@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Agent Forexia : relie le MetaTrader 5 de ce PC à la page admin et à la page client.
 
-Étape 1 (observation) : l'agent LIT seulement. Il ne passe, ne modifie et ne ferme aucun ordre.
-Toutes les 30 secondes il envoie au compte en ligne Forexia (Supabase) :
+Étape 1 (observation). Toutes les 30 secondes il envoie au compte en ligne Forexia (Supabase) :
   - l'état du compte MT5 (solde, valeur, marge, niveau de marge, mode hedging/netting, trading algo autorisé…) ;
   - les positions ouvertes ;
   - chaque opération de l'historique (ticket, numéro magique, symbole, volume, prix, résultat, swap, commission).
 Toutes les 15 minutes, une photo du compte (valeur totale et résultat latent par numéro magique).
+
+Étape 2 (lancement des plans). Pour chaque plan activé dans la page client, l'agent vérifie les conditions (MT5
+connecté, trading algo, hedging, compte réel autorisé ou non, capital disponible, pilote présent), compile l'EA du
+plan, demande au Pilote (EA « ForexiaPilote », posé une fois sur un graphique) de l'ouvrir sur un graphique avec son
+numéro magique et son capital, puis rend compte. Pause et arrêt depuis la page admin ou la page client. L'agent ne
+passe lui-même aucun ordre d'ouverture : seulement la fermeture des positions d'un plan qu'on arrête.
 
 Le PC n'ouvre aucun port : c'est l'agent qui va vers Supabase. Il a son propre compte Supabase (pas le vôtre) :
 il ne voit que sa machine. La machine apparaît dans la page admin une fois son code d'appairage saisi.
@@ -27,9 +32,10 @@ import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
-VERSION = "1.1"
+VERSION = "2.0"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -308,10 +314,658 @@ def deal_row(d, offset_h):
     }
 
 
+# ---------------------------------------------------------------- étape 2 : lancement des plans
+# Le « Pilote » est un petit EA posé une fois sur un graphique MT5. L'agent lui écrit des commandes dans le dossier
+# commun des terminaux (...\Terminal\Common\Files\Forexia\pilot) : ouvrir un graphique avec l'EA d'un plan (modèle .tpl),
+# fermer un graphique. Le pilote répond par un fichier et publie la liste des graphiques toutes les 3 secondes.
+PILOT_NAME = "ForexiaPilote"
+PILOT_MQ5 = r'''//+------------------------------------------------------------------+
+//| Pilote Forexia : ouvre et ferme les graphiques des plans à la demande de l'agent Forexia.
+//| À poser UNE fois sur n'importe quel graphique (autoriser le trading algorithmique).
+//| Il ne passe aucun ordre : ce sont les EA des plans qui tradent.
+//+------------------------------------------------------------------+
+#property copyright "Forexia"
+#property version   "1.00"
+#property description "Pilote Forexia : ouvre et ferme les graphiques des plans à la demande de l'agent Forexia."
+
+#define PILOT_DIR "Forexia\\pilot\\"
+
+struct FxPending
+  {
+   long     chart;
+   string   id;
+   string   expert;
+   datetime until;
+  };
+FxPending g_pend[];
+ulong     g_lastState = 0;
+
+int OnInit()
+  {
+   FolderCreate("Forexia", FILE_COMMON);
+   FolderCreate("Forexia\\pilot", FILE_COMMON);
+   FolderCreate("Forexia\\agent", FILE_COMMON);
+   if(!EventSetMillisecondTimer(1000)) return INIT_FAILED;
+   Print("Pilote Forexia démarré : en attente des commandes de l'agent Forexia.");
+   FxWriteState();
+   return INIT_SUCCEEDED;
+  }
+
+void OnDeinit(const int reason)
+  {
+   EventKillTimer();
+  }
+
+void OnTick()
+  {
+  }
+
+void OnTimer()
+  {
+   FxCheckPending();
+   string name;
+   long h = FileFindFirst(PILOT_DIR + "cmd_*.txt", name, FILE_COMMON);
+   if(h != INVALID_HANDLE)
+     {
+      do
+        {
+         FxHandle(name);
+        }
+      while(FileFindNext(h, name));
+      FileFindClose(h);
+     }
+   if(GetTickCount64() - g_lastState >= 3000)
+     {
+      FxWriteState();
+      g_lastState = GetTickCount64();
+     }
+  }
+
+string FxGet(const string &keys[], const string &vals[], const string key)
+  {
+   for(int i = 0; i < ArraySize(keys); i++)
+      if(keys[i] == key) return vals[i];
+   return "";
+  }
+
+void FxResult(const string id, const bool ok, const long chart, const string msg)
+  {
+   string tmp = PILOT_DIR + "res_" + id + ".tmp";
+   int fh = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(fh == INVALID_HANDLE) return;
+   FileWriteString(fh, "ok=" + (ok ? "1" : "0") + "\n");
+   FileWriteString(fh, "chart=" + IntegerToString(chart) + "\n");
+   FileWriteString(fh, "msg=" + msg + "\n");
+   FileClose(fh);
+   FileMove(tmp, FILE_COMMON, PILOT_DIR + "res_" + id + ".txt", FILE_COMMON | FILE_REWRITE);
+  }
+
+void FxHandle(const string name)
+  {
+   string path = PILOT_DIR + name;
+   string keys[];
+   string vals[];
+   int fh = FileOpen(path, FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(fh == INVALID_HANDLE) return;
+   while(!FileIsEnding(fh))
+     {
+      string line = FileReadString(fh);
+      int p = StringFind(line, "=");
+      if(p <= 0) continue;
+      int n = ArraySize(keys);
+      ArrayResize(keys, n + 1);
+      ArrayResize(vals, n + 1);
+      keys[n] = StringSubstr(line, 0, p);
+      vals[n] = StringSubstr(line, p + 1);
+     }
+   FileClose(fh);
+   FileDelete(path, FILE_COMMON);
+   string id = FxGet(keys, vals, "id");
+   string action = FxGet(keys, vals, "action");
+   if(id == "") return;
+   if(action == "ping")
+     {
+      FxResult(id, true, 0, "pilote " + IntegerToString(ChartID()));
+      return;
+     }
+   if(action == "close")
+     {
+      long chart = StringToInteger(FxGet(keys, vals, "chart"));
+      if(chart == ChartID())
+        {
+         FxResult(id, false, chart, "refus : graphique du pilote");
+         return;
+        }
+      bool found = false;
+      for(long c = ChartFirst(); c >= 0; c = ChartNext(c))
+         if(c == chart) found = true;
+      if(!found)
+        {
+         FxResult(id, true, chart, "graphique déjà fermé");
+         return;
+        }
+      bool ok = ChartClose(chart);
+      FxResult(id, ok, chart, ok ? "graphique fermé" : "ChartClose : erreur " + IntegerToString(GetLastError()));
+      return;
+     }
+   if(action == "open")
+     {
+      string symbol = FxGet(keys, vals, "symbol");
+      ENUM_TIMEFRAMES period = (ENUM_TIMEFRAMES)(int)StringToInteger(FxGet(keys, vals, "period"));
+      string expert = FxGet(keys, vals, "expert");
+      SymbolSelect(symbol, true);
+      ResetLastError();
+      long chart = ChartOpen(symbol, period);
+      if(chart == 0)
+        {
+         FxResult(id, false, 0, "ChartOpen " + symbol + " : erreur " + IntegerToString(GetLastError()));
+         return;
+        }
+      bool ok = ChartApplyTemplate(chart, FxGet(keys, vals, "template"));
+      if(!ok && FxGet(keys, vals, "template2") != "") ok = ChartApplyTemplate(chart, FxGet(keys, vals, "template2"));
+      if(!ok)
+        {
+         int err = GetLastError();
+         ChartClose(chart);
+         FxResult(id, false, 0, "ChartApplyTemplate : erreur " + IntegerToString(err));
+         return;
+        }
+      ChartRedraw(chart);
+      int n = ArraySize(g_pend);
+      ArrayResize(g_pend, n + 1);
+      g_pend[n].chart = chart;
+      g_pend[n].id = id;
+      g_pend[n].expert = expert;
+      g_pend[n].until = TimeLocal() + 20;
+      return;
+     }
+   FxResult(id, false, 0, "action inconnue : " + action);
+  }
+
+// L'EA d'un modèle s'attache en différé : on vérifie qu'il tourne avant de répondre.
+void FxCheckPending()
+  {
+   for(int i = ArraySize(g_pend) - 1; i >= 0; i--)
+     {
+      string name = ChartGetString(g_pend[i].chart, CHART_EXPERT_NAME);
+      bool done = (name == g_pend[i].expert);
+      bool late = (TimeLocal() > g_pend[i].until);
+      if(!done && !late) continue;
+      if(done) FxResult(g_pend[i].id, true, g_pend[i].chart, "EA " + name + " lancé");
+      else
+        {
+         ChartClose(g_pend[i].chart);
+         FxResult(g_pend[i].id, false, 0, "l'EA ne s'est pas lancé sur le graphique (EA trouvé : '" + name + "'), voir l'onglet Experts de MT5");
+        }
+      for(int j = i; j < ArraySize(g_pend) - 1; j++) g_pend[j] = g_pend[j + 1];
+      ArrayResize(g_pend, ArraySize(g_pend) - 1);
+     }
+  }
+
+void FxWriteState()
+  {
+   string tmp = PILOT_DIR + "state.tmp";
+   int fh = FileOpen(tmp, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(fh == INVALID_HANDLE) return;
+   FileWriteString(fh, "time=" + IntegerToString((long)TimeGMT()) + "\n");
+   FileWriteString(fh, "pilot=" + IntegerToString(ChartID()) + "\n");
+   for(long c = ChartFirst(); c >= 0; c = ChartNext(c))
+      FileWriteString(fh, "chart=" + IntegerToString(c) + "|" + ChartSymbol(c) + "|" + IntegerToString((int)ChartPeriod(c)) + "|" +
+                      ChartGetString(c, CHART_EXPERT_NAME) + "\n");
+   FileClose(fh);
+   FileMove(tmp, FILE_COMMON, PILOT_DIR + "state.txt", FILE_COMMON | FILE_REWRITE);
+  }
+//+------------------------------------------------------------------+
+'''
+
+PERIOD_TPL = {"M1": (0, 1), "M5": (0, 5), "M15": (0, 15), "M30": (0, 30), "H1": (1, 1), "H4": (1, 4), "D1": (2, 1), "W1": (3, 1), "MN1": (4, 1)}
+
+
+def read_text_file(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    if data.startswith(b"\xff\xfe") or data.startswith(b"\xfe\xff"):
+        return data.decode("utf-16")
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8", "replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", "replace")
+
+
+def kv_file(path):
+    out = {}
+    for line in read_text_file(path).splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def metaeditor_compile(exe, src, logf, inc):
+    """Compile un .mq5 avec MetaEditor (ligne de commande passée telle quelle sous Windows)."""
+    import subprocess
+    if not os.path.exists(exe):
+        raise AgentError("MetaEditor introuvable (%s)." % exe)
+    if os.name == "nt":
+        subprocess.run('"%s" /compile:"%s" /log:"%s" /inc:"%s"' % (exe, src, logf, inc), timeout=180, capture_output=True)
+    else:
+        subprocess.run([exe, "/compile:" + src, "/log:" + logf, "/inc:" + inc], timeout=180, capture_output=True)
+
+
+class Trader:
+    """Ce que l'agent fait dans MT5 à partir de l'étape 2 : compiler, lancer / fermer les graphiques par le pilote,
+    fermer les positions d'un numéro magique. Il ne passe jamais d'ordre d'ouverture : ce sont les EA qui tradent."""
+
+    def __init__(self, mt5, compiler=None):
+        self.mt5 = mt5
+        self.compiler = compiler or metaeditor_compile
+        self.compiled = {}
+        self.seq = 0
+
+    def paths(self):
+        ti = nt(self.mt5.terminal_info() or {})
+        data, common, install = ti.get("data_path"), ti.get("commondata_path"), ti.get("path")
+        if not data or not common:
+            raise AgentError("MT5 : dossiers du terminal introuvables.")
+        return {"data": data, "experts": os.path.join(data, "MQL5", "Experts", "Forexia"),
+                "tpl": os.path.join(data, "MQL5", "Files", "Forexia", "tpl"), "templates": os.path.join(data, "Profiles", "Templates"),
+                "pilot": os.path.join(common, "Files", "Forexia", "pilot"), "status": os.path.join(common, "Files", "Forexia", "agent"),
+                "metaeditor": os.path.join(install or "", "metaeditor64.exe")}
+
+    def compile(self, name, code):
+        """Écrit Experts\\Forexia\\<name>.mq5 et le compile. Renvoie (ok, message)."""
+        p = self.paths()
+        os.makedirs(p["experts"], exist_ok=True)
+        src = os.path.join(p["experts"], name + ".mq5")
+        ex5, logf = src[:-4] + ".ex5", src[:-4] + ".log"
+        key = "%x" % (hash(code) & 0xffffffffffff)
+        if self.compiled.get(src) == key and os.path.exists(ex5):
+            return True, ""
+        body = code.lstrip("﻿").replace("\r\n", "\n").replace("\n", "\r\n")
+        same = False
+        if os.path.exists(src) and os.path.exists(ex5):
+            try:
+                same = read_text_file(src).replace("\r\n", "\n") == code.lstrip("﻿").replace("\r\n", "\n")
+            except OSError:
+                same = False
+        if same:
+            self.compiled[src] = key
+            return True, ""
+        with open(src, "wb") as f:
+            f.write(b"\xef\xbb\xbf" + body.encode("utf-8"))
+        for x in (ex5, logf):
+            if os.path.exists(x):
+                os.remove(x)
+        started = time.time()
+        self.compiler(p["metaeditor"], src, logf, os.path.join(p["data"], "MQL5"))
+        lines = [ln.strip() for ln in (read_text_file(logf).splitlines() if os.path.exists(logf) else []) if ln.strip()]
+        errors = [ln for ln in lines if re.search(r":\s*(error|erreur)\s*\d*\s*:", ln, re.I)]
+        if os.path.exists(ex5) and os.path.getmtime(ex5) >= started - 2 and not errors:
+            self.compiled[src] = key
+            return True, ""
+        return False, (errors[0] if errors else "compilation de %s impossible (journal : %s)" % (name, logf))[:300]
+
+    # -- pilote
+    def pilot_state(self):
+        f = os.path.join(self.paths()["pilot"], "state.txt")
+        if not os.path.exists(f):
+            return {"alive": False, "charts": {}}
+        charts, pilot = {}, None
+        for line in read_text_file(f).splitlines():
+            if line.startswith("chart="):
+                parts = line[6:].split("|")
+                if len(parts) >= 4:
+                    charts[parts[0]] = {"symbol": parts[1], "period": parts[2], "expert": parts[3]}
+            elif line.startswith("pilot="):
+                pilot = line[6:].strip()
+        return {"alive": time.time() - os.path.getmtime(f) < 20, "charts": charts, "pilotChart": pilot}
+
+    def pilot_cmd(self, action, timeout=30, **kw):
+        folder = self.paths()["pilot"]
+        os.makedirs(folder, exist_ok=True)
+        self.seq += 1
+        cid = "%d_%d" % (int(time.time() * 1000), self.seq)
+        lines = ["id=" + cid, "action=" + action] + ["%s=%s" % (k, v) for k, v in kw.items()]
+        tmp = os.path.join(folder, "cmd_%s.tmp" % cid)
+        with open(tmp, "w", encoding="cp1252", errors="replace", newline="\r\n") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(tmp, os.path.join(folder, "cmd_%s.txt" % cid))
+        res = os.path.join(folder, "res_%s.txt" % cid)
+        end = time.time() + timeout
+        while time.time() < end:
+            if os.path.exists(res):
+                time.sleep(0.05)
+                r = kv_file(res)
+                os.remove(res)
+                return {"ok": r.get("ok") == "1", "chart": r.get("chart"), "msg": r.get("msg", "")}
+            time.sleep(0.25)
+        cmdf = os.path.join(folder, "cmd_%s.txt" % cid)
+        if os.path.exists(cmdf):
+            os.remove(cmdf)
+        raise AgentError("Le pilote ne répond pas (ForexiaPilote est-il posé sur un graphique, trading algo autorisé ?).")
+
+    def write_template(self, magic, expert, symbol, timeframe, digits, inputs):
+        ptype, psize = PERIOD_TPL.get(timeframe.replace("PERIOD_", ""), (2, 1))
+        inp = "\n".join("%s=%s" % (k, ("true" if v else "false") if isinstance(v, bool) else v) for k, v in inputs.items())
+        text = """<chart>
+symbol=%s
+period_type=%d
+period_size=%d
+digits=%d
+tick_size=0.000000
+scale_fix=0
+scale=8
+mode=1
+fore=0
+grid=0
+volume=0
+scroll=1
+shift=1
+shift_size=20
+ohlc=1
+one_click=0
+bidline=1
+tradelines=1
+windows_total=1
+
+<expert>
+name=%s
+path=Experts\\Forexia\\%s.ex5
+expertmode=5
+<inputs>
+%s
+</inputs>
+</expert>
+
+<window>
+height=100.000000
+objects=0
+
+<indicator>
+name=Main
+path=
+apply=1
+show_data=1
+scale_inherit=0
+scale_line=0
+scale_line_percent=50
+scale_line_value=0.000000
+scale_fix_min=0
+scale_fix_min_val=0.000000
+scale_fix_max=0
+scale_fix_max_val=0.000000
+expertmode=0
+fixed_height=-1
+</indicator>
+</window>
+</chart>
+""" % (symbol, ptype, psize, digits, expert, expert, inp)
+        data = b"\xff\xfe" + text.replace("\n", "\r\n").encode("utf-16-le")
+        p = self.paths()
+        name = "forexia_plan_%d.tpl" % magic
+        for folder in (p["tpl"], p["templates"]):
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(data)
+        return "\\Files\\Forexia\\tpl\\" + name, name
+
+    def ea_status(self, magic):
+        f = os.path.join(self.paths()["status"], "ea_%d.txt" % magic)
+        if not os.path.exists(f):
+            return None
+        s = kv_file(f)
+        s["age"] = time.time() - os.path.getmtime(f)
+        return s
+
+    def symbol_for(self, pair):
+        base = re.sub(r"[^A-Za-z0-9]", "", pair or "").upper()
+        if not base:
+            return None
+        if self.mt5.symbol_info(base) is not None:
+            self.mt5.symbol_select(base, True)
+            return base
+        cands = sorted((x.name for x in (self.mt5.symbols_get("*" + base + "*") or [])), key=lambda n: (not n.upper().startswith(base), len(n)))
+        if cands:
+            self.mt5.symbol_select(cands[0], True)
+            return cands[0]
+        return None
+
+    def close_positions(self, magic):
+        """Ferme toutes les positions d'un numéro magique. Renvoie la liste des erreurs."""
+        mt5, errors = self.mt5, []
+        for p in self.mt5.positions_get() or []:
+            p = nt(p)
+            if int(p.get("magic") or 0) != int(magic):
+                continue
+            tick = mt5.symbol_info_tick(p["symbol"])
+            if tick is None:
+                errors.append("%s : pas de prix" % p["symbol"])
+                continue
+            buy = p.get("type") == 0
+            done = False
+            last = None
+            for filling in (mt5.ORDER_FILLING_FOK, mt5.ORDER_FILLING_IOC, mt5.ORDER_FILLING_RETURN):
+                req = {"action": mt5.TRADE_ACTION_DEAL, "position": p["ticket"], "symbol": p["symbol"], "volume": p["volume"],
+                       "type": mt5.ORDER_TYPE_SELL if buy else mt5.ORDER_TYPE_BUY, "price": tick.bid if buy else tick.ask,
+                       "deviation": 30, "magic": int(magic), "comment": "Forexia arret", "type_time": mt5.ORDER_TIME_GTC, "type_filling": filling}
+                r = mt5.order_send(req)
+                last = r
+                if r is not None and r.retcode == mt5.TRADE_RETCODE_DONE:
+                    done = True
+                    break
+            if not done:
+                errors.append("position %s : %s" % (p["ticket"], getattr(last, "comment", None) or mt5.last_error()))
+        return errors
+
+
+STATUS_RUNNING = ("en cours", "démarrage", "pause", "arrêt")
+
+
+class PlanManager:
+    """Fait correspondre MT5 aux activations auto de la machine (demandé : run / pause / stop)."""
+
+    def __init__(self, agent, trader):
+        self.agent, self.trader = agent, trader
+        self.ea_cache = {}  # plan_id -> (updated_at, ea)
+        self.pilot_ok = None
+
+    def ensure_pilot(self):
+        if self.pilot_ok:
+            return True, ""
+        ok, msg = self.trader.compile(PILOT_NAME, PILOT_MQ5)
+        self.pilot_ok = ok
+        return ok, msg
+
+    def plan_eas(self, plan_ids):
+        if not plan_ids:
+            return {}
+        cloud = self.agent.cloud
+        ids = ",".join('"%s"' % x.replace('"', "") for x in plan_ids)
+        heads = cloud.rest("GET", "plan_eas?select=plan_id,updated_at&plan_id=in.(%s)" % urllib.parse.quote(ids, safe=',"'))
+        out = {}
+        for h in heads or []:
+            pid = h["plan_id"]
+            cached = self.ea_cache.get(pid)
+            if not cached or cached[0] != h["updated_at"]:
+                row = cloud.rest("GET", "plan_eas?select=ea,updated_at&plan_id=eq." + urllib.parse.quote(pid, safe=""))
+                if row:
+                    self.ea_cache[pid] = (row[0]["updated_at"], row[0]["ea"])
+            if pid in self.ea_cache:
+                out[pid] = self.ea_cache[pid][1]
+        return out
+
+    def report(self, a, status, reason, state, stop=False):
+        old_state = a.get("agent_state") or {}
+        if a.get("status") == status and (a.get("reason") or "") == (reason or "") and old_state == state and not stop:
+            return
+        self.agent.cloud.rest("POST", "rpc/agent_report", {"p_id": a["id"], "p_status": status, "p_reason": reason or "", "p_state": state, "p_stop": bool(stop)})
+        if a.get("status") != status or (a.get("reason") or "") != (reason or ""):
+            log("Plan %s (n° %s) : %s%s" % (a.get("label") or a.get("plan_id"), a.get("magic"), status, (" — " + reason) if reason else ""))
+
+    def run(self, acc, positions):
+        cloud, mid = self.agent.cloud, self.agent.mid
+        acts = cloud.rest("GET", "activations?select=*&mode=eq.auto&machine_id=eq." + mid + "&order=started_at.asc") or []
+        rows = cloud.rest("GET", "machine_settings?select=*&machine_id=eq." + mid) or []
+        settings = rows[0] if rows else {}
+        pilot_built, pilot_msg = self.ensure_pilot()
+        pilot = self.trader.pilot_state()
+        info = {"pilot": pilot["alive"], "pilotBuilt": pilot_built, "pilotError": "" if pilot_built else pilot_msg, "plans": len(acts)}
+        # graphiques de plans qui n'ont plus d'activation : on les ferme (les positions restent, visibles dans l'admin)
+        known = {str((a.get("agent_state") or {}).get("chart")) for a in acts}
+        for cid, ch in pilot["charts"].items():
+            if ch["expert"].startswith("FxPlan_") and cid not in known and pilot["alive"]:
+                try:
+                    self.trader.pilot_cmd("close", chart=cid)
+                    log("Graphique %s (%s) fermé : plus aucune activation ne le demande." % (cid, ch["expert"]))
+                except AgentError as e:
+                    log("⚠ " + str(e))
+        wanted = {a["plan_id"] for a in acts if a.get("desired") == "run" and a.get("plan_id")}
+        eas = self.plan_eas(sorted(wanted))
+        for a in acts:
+            try:
+                self.one(a, acc, positions, settings, pilot, eas, acts)
+            except AgentError as e:
+                state = dict(a.get("agent_state") or {}, errorAt=time.time())
+                self.report(a, "erreur", str(e), state)
+            except Exception as e:  # noqa: BLE001  une activation ne doit pas bloquer les autres
+                state = dict(a.get("agent_state") or {}, errorAt=time.time())
+                self.report(a, "erreur", "Erreur de l'agent : %s" % e, state)
+        return info
+
+    def one(self, a, acc, positions, settings, pilot, eas, acts):
+        tr = self.trader
+        st = dict(a.get("agent_state") or {})
+        magic = int(a["magic"])
+        chart = str(st.get("chart") or "")
+        ch = pilot["charts"].get(chart) if chart else None
+        on_chart = bool(ch and st.get("expert") and ch["expert"] == st.get("expert"))
+        mine = [p for p in positions if int(p.get("magic") or 0) == magic]
+        eas_now = tr.ea_status(magic)
+        if eas_now:
+            st["ea"] = {k: eas_now.get(k) for k in ("equity", "tradeAllowed", "symbol")}
+        # fermeture des positions demandée (bouton « Fermer les positions »)
+        if a.get("close_at") and st.get("closeDone") != a["close_at"]:
+            errs = tr.close_positions(magic) if mine else []
+            if errs:
+                return self.report(a, a.get("status") or "en cours", "Fermeture des positions : " + "; ".join(errs[:3]), st)
+            st["closeDone"] = a["close_at"]
+            log("Positions du plan n° %d fermées à la demande." % magic)
+            mine = []
+        desired = a.get("desired") or "run"
+        if desired in ("stop", "pause"):
+            if on_chart:
+                r = tr.pilot_cmd("close", chart=chart)
+                if not r["ok"]:
+                    return self.report(a, "arrêt" if desired == "stop" else "pause", "Fermeture du graphique : " + r["msg"], st)
+                st.pop("chart", None)
+            if desired == "pause":
+                return self.report(a, "pause", "Positions conservées (%d ouverte(s))" % len(mine) if mine else "", st)
+            errs = tr.close_positions(magic) if mine else []
+            if errs:
+                return self.report(a, "arrêt", "Fermeture des positions : " + "; ".join(errs[:3]), st)
+            reason = a.get("reason") if a.get("status") == "arrêté" else (st.get("haltReason") or "Arrêté à la demande")
+            return self.report(a, "arrêté", reason, st)
+        # le plan doit tourner
+        if eas_now and eas_now.get("halted") == "1" and st.get("chart"):
+            if on_chart:
+                tr.pilot_cmd("close", chart=chart)
+            st.pop("chart", None)
+            st["haltReason"] = "Perte maximale atteinte : l'EA a fermé ses positions et s'est arrêté"
+            return self.report(a, "arrêté", st["haltReason"], st, stop=True)
+        if on_chart:
+            reason = ""
+            if eas_now and eas_now.get("tradeAllowed") == "0":
+                reason = "L'EA n'a pas l'autorisation de trader : activez « Trading algo » dans MT5"
+            elif not acc.get("connected"):
+                reason = "MT5 n'est pas connecté au courtier"
+            return self.report(a, "en cours", reason, st)
+        if st.get("chart"):
+            # l'EA a disparu (graphique fermé à la main, MT5 redémarré…) : relance limitée
+            log("Plan n° %d : l'EA ne tourne plus (graphique %s), relance." % (magic, st.get("chart")))
+            st.pop("chart", None)
+        starts = [t for t in st.get("starts", []) if time.time() - t < 3600]
+        st["starts"] = starts
+        if len(starts) >= 3:
+            return self.report(a, "erreur", "Le plan s'est arrêté 3 fois en une heure : vérifiez l'onglet Experts de MT5, puis Pause et Reprendre", st)
+        if a.get("status") == "erreur" and time.time() - (st.get("errorAt") or 0) < 300:
+            return None  # nouvel essai 5 minutes après une erreur
+        # conditions
+        why = self.conditions(a, acc, settings, pilot, eas, acts)
+        if why:
+            status, reason = why
+            return self.report(a, status, reason, st)
+        ea = eas[a["plan_id"]]
+        expert = "FxPlan_" + str(ea.get("hash") or "x")[:8]
+        ok, msg = tr.compile(expert, ea["code"])
+        if not ok:
+            st["errorAt"] = time.time()
+            return self.report(a, "erreur", "Compilation de l'EA : " + msg, st)
+        symbol = tr.symbol_for(ea.get("pair"))
+        info = tr.mt5.symbol_info(symbol)
+        digits = getattr(info, "digits", 5) if info is not None else 5
+        tf = str(ea.get("timeframe") or "PERIOD_D1")
+        period = getattr(tr.mt5, "TIMEFRAME_" + tf.replace("PERIOD_", ""), None)
+        if period is None:
+            return self.report(a, "erreur", "Unité de temps inconnue : " + tf, dict(st, errorAt=time.time()))
+        data = a.get("data") or {}
+        inputs = {"InpMagic": magic, "InpPlanId": str(a.get("plan_id") or "")[:20], "InpPlanCapital": float(a.get("capital") or 0),
+                  "InpPlanMaxLossPct": float(data.get("maxLossPct") or 50), "InpAllowRealAccount": bool(settings.get("allow_real"))}
+        tpl, tpl2 = tr.write_template(magic, expert, symbol, tf, digits, inputs)
+        self.report(a, "démarrage", "Ouverture de l'EA sur %s" % symbol, st)
+        a["status"], a["reason"], a["agent_state"] = "démarrage", "Ouverture de l'EA sur %s" % symbol, dict(st)
+        r = tr.pilot_cmd("open", symbol=symbol, period=period, template=tpl, template2=tpl2, expert=expert)
+        starts.append(time.time())
+        if not r["ok"]:
+            st["errorAt"] = time.time()
+            return self.report(a, "erreur", "Lancement par le pilote : " + r["msg"], st)
+        st.update(chart=r["chart"], expert=expert, symbol=symbol, eaHash=ea.get("hash"), startedAt=utc_now_iso())
+        st.pop("errorAt", None)
+        st.pop("haltReason", None)
+        log("Plan %s lancé : %s sur %s, numéro magique %d, capital %s." % (a.get("label") or a.get("plan_id"), expert, symbol, magic, a.get("capital")))
+        return self.report(a, "en cours", "", st)
+
+    def conditions(self, a, acc, settings, pilot, eas, acts):
+        if settings.get("halt"):
+            return "attente", "Arrêt d'urgence actif (page admin)"
+        if settings.get("manual_validation") and not a.get("approved_at"):
+            return "à valider", "En attente de validation dans la page admin"
+        if not acc.get("connected"):
+            return "attente", "MT5 n'est pas connecté au courtier"
+        if not acc.get("algoTrading"):
+            return "attente", "Trading algorithmique désactivé dans MT5 (bouton « Trading algo »)"
+        if acc.get("accountExpertAllowed") is False:
+            return "attente", "Le courtier n'autorise pas les EA sur ce compte"
+        if acc.get("tradeMode") == "réel" and not settings.get("allow_real"):
+            return "attente", "Compte réel : lancement non autorisé (page admin → « Autoriser le compte réel »)"
+        if acc.get("marginMode") != "hedging":
+            return "attente", "Compte en mode %s : un compte « hedging » est nécessaire" % acc.get("marginMode")
+        if not self.pilot_ok:
+            return "attente", "Pilote non compilé : vérifiez que MetaEditor est installé avec MT5"
+        if not pilot["alive"]:
+            return "attente", "Pilote absent : glissez « ForexiaPilote » (Navigateur → Expert Advisors → Forexia) sur un graphique MT5"
+        ea = eas.get(a.get("plan_id"))
+        if not ea or not ea.get("code"):
+            return "attente", "EA du plan absent : republiez le plan (⭐ Mettre en avant) dans Forexia"
+        cap = float(a.get("capital") or 0)
+        if cap <= 0:
+            return "attente", "Capital du plan non renseigné"
+        busy = sum(float(x.get("capital") or 0) for x in acts if x["id"] != a["id"] and x.get("status") in STATUS_RUNNING and x.get("desired") != "stop")
+        free = float(acc.get("equity") or 0) - busy
+        if cap > free + 1e-6:
+            return "attente", "Capital insuffisant : %.2f %s disponibles sur le compte pour %.2f demandés" % (max(0, free), acc.get("currency") or "", cap)
+        if not self.trader.symbol_for(ea.get("pair")):
+            return "attente", "Symbole %s introuvable chez le courtier" % ea.get("pair")
+        return None
+
+
 # ---------------------------------------------------------------- agent
 class Agent:
-    def __init__(self, cfg, cloud, reader, interval=30):
+    def __init__(self, cfg, cloud, reader, interval=30, trader=None):
         self.cfg, self.cloud, self.reader, self.interval = cfg, cloud, reader, interval
+        self.plans = PlanManager(self, trader or Trader(reader.mt5))
+        self.plans_err = None
         self.sent = {}  # ticket -> empreinte déjà envoyée
         self.last_snap = None
         self.last_err = None
@@ -407,7 +1061,7 @@ class Agent:
             self.code_shown = (m["pair_code"], time.time())
 
     def cycle(self):
-        base = {"agent": VERSION, "host": socket.gethostname(), "readOnly": True}
+        base = {"agent": VERSION, "host": socket.gethostname(), "readOnly": False}
         try:
             if self.claimed is not True:
                 self.check_claim()
@@ -418,6 +1072,17 @@ class Agent:
             positions = self.reader.positions(off) if off else positions_raw
             n = self.sync_deals(off)
             info = dict(base, mt5=True, serverOffsetH=off, serverOffsetKnown=known, **acc)
+            # étape 2 : plans lancés par l'agent (une erreur ici n'empêche pas le suivi du compte)
+            try:
+                info.update(self.plans.run(acc, positions))
+                if self.plans_err:
+                    log("Gestion des plans rétablie.")
+                self.plans_err = None
+            except AgentError as e:
+                info["plansError"] = str(e)
+                if str(e) != self.plans_err:
+                    log("⚠ Gestion des plans : " + str(e))
+                self.plans_err = str(e)
             self.heartbeat(info, positions)
             snapped = self.snapshot(acc, positions)
             msg = "OK : compte %s, valeur %s %s, %d position(s), %d opération(s) envoyée(s)%s" % (
@@ -439,7 +1104,7 @@ class Agent:
             return False
 
     def run(self, once=False):
-        log("Agent Forexia %s démarré (lecture seule, aucun ordre n'est passé). Machine %s." % (VERSION, self.mid))
+        log("Agent Forexia %s démarré. Machine %s. Il lance les plans activés et ne passe lui-même que des fermetures de positions." % (VERSION, self.mid))
         while True:
             self.cycle()
             if once:
