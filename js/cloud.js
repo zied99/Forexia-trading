@@ -46,6 +46,7 @@
     if (code === 'user_already_exists' || /already registered/i.test(msg)) return 'Ce compte existe déjà : utilisez « Se connecter ».';
     if (code === 'weak_password' || /password should be at least/i.test(msg)) return 'Mot de passe trop court (6 caractères minimum).';
     if (code === 'email_not_confirmed' || /not confirmed/i.test(msg)) return 'Compte non confirmé : dans Supabase, désactivez « Confirm email » (Authentication → Sign In / Providers).';
+    if (code === 'email_address_invalid' || /email address .* is invalid/i.test(msg)) return 'Supabase refuse cette adresse pour une inscription. Créez le compte dans Supabase : Authentication → Users → Add user → Create new user (cochez « Auto Confirm User »), puis connectez-vous.';
     if (code === 'signup_disabled' || /signups not allowed/i.test(msg)) return 'La création de comptes est désactivée dans Supabase.';
     if (code === 'over_email_send_rate_limit' || /email rate limit/i.test(msg) || code === 'email_address_not_authorized' || /not authorized/i.test(msg)) {
       return 'Supabase essaie d\'envoyer un e-mail de confirmation et le refuse. Dans Supabase : Authentication → Sign In / Providers → Email, désactivez « Confirm email », enregistrez, puis réessayez.';

@@ -29,7 +29,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0"
+VERSION = "1.1"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -153,7 +153,20 @@ class Cloud:
         self._keep(self._auth("token?grant_type=password", {"email": login_to_email(login), "password": password}))
 
     def sign_up(self, login, password):
-        data = self._auth("signup", {"email": login_to_email(login), "password": password})
+        try:
+            data = self._auth("signup", {"email": login_to_email(login), "password": password})
+        except AgentError as e:
+            if e.code in ("email_address_invalid", "email_address_not_authorized", "signup_disabled") or "invalid" in str(e).lower():
+                raise AgentError(
+                    "Supabase refuse de créer le compte « %s » (%s).\n"
+                    "  Créez-le à la main : Supabase → Authentication → Users → Add user → Create new user,\n"
+                    "  e-mail %s, le mot de passe de l'agent, cochez « Auto Confirm User ».\n"
+                    "  Puis relancez demarrer-agent.bat avec le même identifiant et le même mot de passe."
+                    % (login, e, login_to_email(login)), e.code)
+            raise
+        self._check_session(data)
+
+    def _check_session(self, data):
         if not data.get("access_token"):
             raise AgentError("Compte créé mais Supabase attend une confirmation par e-mail : désactivez « Confirm email » "
                              "(Authentication → Sign In / Providers → Email) puis relancez --setup.")
@@ -195,7 +208,8 @@ def mt5_module():
         import MetaTrader5 as mt5  # noqa: N813
         return mt5
     except ImportError:
-        raise AgentError("Module MetaTrader5 absent : pip install MetaTrader5  (ou lancez demarrer-agent.bat)")
+        raise AgentError("Module MetaTrader5 absent pour Python %d.%d. Il existe pour Python 3.9 à 3.13 : installez Python 3.12 "
+                         "(commande  py install 3.12  ou python.org) puis relancez demarrer-agent.bat." % sys.version_info[:2], "mt5module")
 
 
 def nt(x):
@@ -528,6 +542,7 @@ def main(argv=None):
             install_startup()
             return 0
         lock = single_instance() if not args.once else None  # noqa: F841
+        mt5 = mt5_module()  # avant tout : inutile de configurer sans le module MetaTrader5
         cfg = load_config()
         if args.setup or not cfg.get("refresh_token") or not cfg.get("machine_id"):
             cloud = setup(args, cfg)
@@ -536,7 +551,13 @@ def main(argv=None):
             if args.terminal:
                 cfg["terminal"] = args.terminal
                 save_config(cfg)
-        agent = Agent(cfg, cloud, Reader(mt5_module(), cfg.get("terminal")), max(10, args.interval))
+        agent = Agent(cfg, cloud, Reader(mt5, cfg.get("terminal")), max(10, args.interval))
+    except AgentError as e:
+        log("✖ " + str(e))
+        return 2  # à corriger par vous : demarrer-agent.bat ne relance pas
+    except KeyboardInterrupt:
+        return 0
+    try:
         agent.run(once=args.once)
         return 0
     except AgentError as e:
