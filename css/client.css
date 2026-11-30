@@ -1,4 +1,4 @@
-@import url("planview.css?v=1.2.118");
+@import url("planview.css?v=1.2.119");
 :root {
   --pv-bg: #f5f3ee; --pv-panel: #ffffff; --pv-soft: #f1efe9; --pv-text: #13231f; --pv-muted: #5f6b67; --pv-border: #e4e0d6;
   --pv-accent: #0f6e56; --pv-accent-ink: #ffffff; --pv-accent-ink2: #0f6e56; --pv-accent-soft: #d5ece4;
@@ -168,3 +168,16 @@ button { font: inherit; }
 @media (max-width: 640px) { .cl-track-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cl-bar.big .cl-bar-track { height: 24px; } }
 .cl-go { border: 0; background: var(--pv-up); color: #fff; border-radius: 10px; padding: 6px 12px; font-size: 13px; font-weight: 700; cursor: pointer; }
 .cl-ghost:disabled { opacity: .45; cursor: not-allowed; }
+
+/* conseiller IA */
+.cl-ai-btn { border: 1px solid var(--pv-accent); background: var(--pv-accent-soft); color: var(--pv-accent-ink2); border-radius: 10px; padding: 7px 12px; font-weight: 700; cursor: pointer; margin-left: auto; }
+.cl-ai-btn + .cl-user { margin-left: 0; }
+.cl-ai-box { width: min(620px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; }
+.cl-ai-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cl-ai-box select, .cl-ai-box textarea { font: inherit; font-size: 14px; color: var(--pv-text); background: var(--pv-panel); border: 1px solid var(--pv-border); border-radius: 10px; padding: 9px 10px; width: 100%; }
+.cl-ai-box textarea { resize: vertical; }
+.cl-ai-box .pv-input input { width: 120px; font-size: 18px; }
+.cl-ai-ctx summary { cursor: pointer; font-size: 13.5px; color: var(--pv-accent-ink2); font-weight: 600; }
+.cl-ai-ctx pre { white-space: pre-wrap; font-size: 12px; max-height: 220px; overflow: auto; background: var(--pv-soft); border-radius: 10px; padding: 10px; margin: 8px 0 0; }
+.cl-ai-acts { flex-wrap: wrap; align-items: center; } .cl-ai-acts .ad-sp { flex: 1; }
+@media (max-width: 640px) { .cl-ai-grid { grid-template-columns: 1fr; } .cl-ai-acts button { flex: 1 1 45%; } .cl-ai-btn { order: 2; } }

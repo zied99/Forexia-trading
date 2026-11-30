@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="fr" data-version="1.2.118">
+<html lang="fr" data-version="1.2.119">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forexia — Plans d'investissement</title>
   <meta name="description" content="Choisissez vos plans d'investissement Forexia.">
-  <link rel="stylesheet" href="css/client.css?v=1.2.118">
+  <link rel="stylesheet" href="css/client.css?v=1.2.119">
 </head>
 <body>
   <header class="cl-top">
@@ -14,6 +14,7 @@
       <button type="button" class="cl-tab" data-view="plans" aria-pressed="true">Plans disponibles</button>
       <button type="button" class="cl-tab" data-view="folio" aria-pressed="false">Mon portefeuille <span class="cl-count" id="clCount">0</span></button>
     </nav>
+    <button type="button" class="cl-ai-btn" id="clAiBtn" hidden title="Demander conseil à une IA (ChatGPT, Claude…) avec vos plans et votre portefeuille">🤖 Conseiller IA</button>
     <div class="cl-user" id="clUser" hidden><span id="clName"></span><button type="button" class="cl-ghost" id="clOut">Se déconnecter</button></div>
   </header>
 
@@ -77,13 +78,34 @@
       <div class="cl-modal-acts"><button type="button" class="cl-ghost" data-close>Annuler</button><button type="button" class="cl-primary" id="clActivateOk">Activer</button></div>
     </div>
   </div>
+  <!-- conseiller IA : prépare le contexte et l'ouvre dans ChatGPT, Claude… -->
+  <div class="cl-modal" id="clAi" hidden>
+    <div class="cl-modal-bg" data-close></div>
+    <div class="cl-modal-box cl-ai-box" role="dialog" aria-modal="true" aria-labelledby="clAiTitle">
+      <h2 id="clAiTitle">🤖 Conseiller IA</h2>
+      <p class="cl-hint">Discutez avec l'IA de votre choix : elle reçoit les plans disponibles, leurs chiffres et votre portefeuille, puis vous conseille (répartition du budget, durée, risque…).</p>
+      <div class="cl-ai-grid">
+        <label class="cl-field">Budget à investir<span class="pv-input"><input type="number" id="clAiBudget" min="0" step="100" value="1000"><b>€</b></span></label>
+        <label class="cl-field">Horizon<select id="clAiHorizon"><option value="6">6 mois</option><option value="12" selected>1 an</option><option value="18">18 mois</option><option value="24">2 ans</option><option value="36">3 ans et plus</option></select></label>
+        <label class="cl-field">Profil de risque<select id="clAiRisk"><option value="prudent">Prudent</option><option value="équilibré" selected>Équilibré</option><option value="dynamique">Dynamique</option></select></label>
+        <label class="cl-field">Revenus réguliers<select id="clAiIncome"><option value="non">Non, je laisse fructifier</option><option value="oui">Oui, je veux retirer régulièrement</option></select></label>
+      </div>
+      <label class="cl-field">Votre question<textarea id="clAiQ" rows="3">Comment répartir mon budget entre ces plans ?</textarea></label>
+      <details class="cl-ai-ctx"><summary>Voir ce qui sera envoyé à l'IA</summary><pre id="clAiCtx"></pre></details>
+      <p class="cl-hint">Envoyé : les plans, leurs résultats simulés et votre portefeuille (montants, état), sans votre identifiant ni votre e-mail. L'IA donne un avis, pas un conseil en investissement réglementé.</p>
+      <div class="cl-modal-acts cl-ai-acts"><button type="button" class="cl-ghost" data-close>Fermer</button><span class="ad-sp"></span>
+        <button type="button" class="cl-ghost" data-ai="copy">Copier le contexte</button>
+        <button type="button" class="cl-ghost" data-ai="claude">Ouvrir dans Claude</button>
+        <button type="button" class="cl-primary" data-ai="chatgpt">Ouvrir dans ChatGPT</button></div>
+    </div>
+  </div>
   <div class="cl-toast" id="clToast" hidden></div>
 
-  <script src="js/indicators.js?v=1.2.118"></script>
-  <script src="js/confidence.js?v=1.2.118"></script>
-  <script src="js/fxcore.js?v=1.2.118"></script>
-  <script src="js/cloud.js?v=1.2.118"></script>
-  <script src="js/planview.js?v=1.2.118"></script>
-  <script src="js/client.js?v=1.2.118"></script>
+  <script src="js/indicators.js?v=1.2.119"></script>
+  <script src="js/confidence.js?v=1.2.119"></script>
+  <script src="js/fxcore.js?v=1.2.119"></script>
+  <script src="js/cloud.js?v=1.2.119"></script>
+  <script src="js/planview.js?v=1.2.119"></script>
+  <script src="js/client.js?v=1.2.119"></script>
 </body>
 </html>

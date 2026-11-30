@@ -301,9 +301,9 @@
     return fx.filter((x) => x.publicPlan && !x.archived).map((x) => x.publicPlan);
   }
   async function load() {
-    if (PREVIEW) { plans = previewPlans(); return go('plans'); }
+    if (PREVIEW) { plans = previewPlans(); $('clAiBtn').hidden = false; return go('plans'); }
     if (!C.session) return show('login');
-    $('clUser').hidden = false; $('clName').textContent = C.user ? C.user.name : '';
+    $('clUser').hidden = false; $('clAiBtn').hidden = false; $('clName').textContent = C.user ? C.user.name : '';
     $('clGrid').innerHTML = '<div class="cl-empty">Chargement des plans…</div>'; show('plans');
     try { plans = await C.listPlans(); await loadFolio(); await loadLive(); }
     catch (e) {
@@ -331,7 +331,7 @@
     catch (e) { $('clErr').textContent = e.message; }
     finally { $('clSubmit').disabled = false; }
   });
-  $('clOut').addEventListener('click', async () => { await C.signOut(); $('clUser').hidden = true; plans = []; show('login'); });
+  $('clOut').addEventListener('click', async () => { await C.signOut(); $('clUser').hidden = true; $('clAiBtn').hidden = true; plans = []; show('login'); });
 
   // ---------- plans et portefeuille ----------
   document.querySelectorAll('.cl-tab').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
@@ -375,7 +375,7 @@
     amounts[p.fxId] = Math.round(v); closeDetail(); renderPlans();
   });
   $('clChoose').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) { $('clChoose').hidden = true; choosing = null; } });
-  document.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape') return; if (!$('clActivate').hidden) { $('clActivate').hidden = true; activating = null; } else if (!$('clChoose').hidden) { $('clChoose').hidden = true; choosing = null; } else if (!$('clDetail').hidden) closeDetail(); });
+  document.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape') return; if (!$('clAi').hidden) { $('clAi').hidden = true; } else if (!$('clActivate').hidden) { $('clActivate').hidden = true; activating = null; } else if (!$('clChoose').hidden) { $('clChoose').hidden = true; choosing = null; } else if (!$('clDetail').hidden) closeDetail(); });
   $('clFolio').addEventListener('click', async (ev) => {
     const sq = ev.target.closest('[data-stopreq]');
     if (sq) { const a = acts.find((y) => y.id === sq.dataset.stopreq); if (a) askStop(a); return; }
@@ -400,6 +400,60 @@
     const r = ev.target.closest('[data-remove]');
     if (!r) return;
     setFolio(folio().filter((x) => x.id !== r.dataset.remove)); renderFolio();
+  });
+
+  // ---------- conseiller IA : contexte (plans + portefeuille + profil) ouvert dans ChatGPT, Claude ou copié ----------
+  const pctTxt = (x) => (x >= 100 ? '+' : '−') + PV.num1.format(Math.abs(x - 100)) + ' %';
+  function aiContext() {
+    const budget = Number($('clAiBudget').value) || 0, horizon = $('clAiHorizon').value, risk = $('clAiRisk').value, income = $('clAiIncome').value;
+    const L = ['Tu es un conseiller qui aide un particulier à choisir et répartir son budget entre des plans d\'investissement Forex automatisés (robots de trading).',
+      'Les chiffres viennent de simulations sur des périodes passées : ce ne sont pas des garanties. Réponds en français, de façon claire et concrète, avec une répartition chiffrée et ses raisons, les risques, et ce qu\'il faut surveiller. Rappelle brièvement que ce n\'est pas un conseil en investissement réglementé.',
+      '', '## Mon profil', '- Budget à investir : ' + PV.money.format(budget), '- Horizon : ' + horizon + ' mois', '- Profil de risque : ' + risk, '- Revenus réguliers souhaités : ' + income,
+      '', '## Plans disponibles (pour 100 € investis, résultats simulés)'];
+    plans.forEach((p) => {
+      const y = p.oneYear || {}, end = p.withWithdrawal ? p.withWithdrawal.total : p.withoutWithdrawal ? p.withoutWithdrawal.usual : null, c = p.confidence || {}, r = p.risk || {};
+      L.push('- ' + p.title + ' : capital minimum ' + PV.money.format(p.minCapital) + ', durée conseillée ' + PV.months(p.recoMonths) +
+        (y.usual ? ' ; au bout d\'un an : le plus souvent ' + pctTxt(y.usual) + ', année difficile ' + pctTxt(y.bad) + ', bonne année ' + pctTxt(y.good) + ', pire cas ' + pctTxt(y.worst) : '') +
+        (end != null ? ' ; en fin de durée (le plus souvent) ' + pctTxt(end) : '') + ' ; risque ' + (r.note || '?') + '/7' + (r.worstDip != null ? ' (plus forte baisse en cours de route −' + PV.num1.format(r.worstDip) + ' %)' : '') +
+        ' ; confiance ' + (c.score != null ? c.score + ' %' : '?') + (c.periods ? ' (' + c.periods + ' périodes testées)' : '') + (p.withdrawal && p.withdrawal.text ? ' ; retrait : ' + p.withdrawal.text : '') + (p.pitch ? ' — « ' + p.pitch + ' »' : ''));
+    });
+    if (!plans.length) L.push('- (aucun plan publié pour le moment)');
+    const F2 = folio();
+    L.push('', '## Mon portefeuille');
+    if (!F2.length) L.push('- vide');
+    F2.forEach((x) => {
+      const p = plans.find((y) => y.fxId === x.planId) || x.plan || {}, a = actOf(x);
+      let line = '- ' + (p.title || x.planId) + ' : ' + PV.money.format(x.amount);
+      if (a && a.machine_id) {
+        const v = liveValue(a), g = progressOf(a, seriesOf(a, snapsBy[a.machine_id]));
+        line += ', ' + statusOf(a)[1].toLowerCase() + ' depuis ' + Math.floor(g.months) + ' mois, valeur actuelle ' + PV.money.format(v.value) + (g.target > 0 ? ', ' + Math.round(g.pct) + ' % de l\'objectif atteint' : '');
+      } else line += a ? ', ' + statusOf(a)[1].toLowerCase() : ', choisi mais pas encore activé';
+      L.push(line);
+    });
+    L.push('', '## Ma question', ($('clAiQ').value || '').trim() || 'Comment répartir mon budget entre ces plans ?');
+    return L.join('\n');
+  }
+  function openAi() {
+    const inv = folio().reduce((t, x) => t + (Number(x.amount) || 0), 0);
+    if (inv && !$('clAi').dataset.init) $('clAiBudget').value = Math.max(0, Math.round(inv / 100) * 100);
+    $('clAi').dataset.init = '1';
+    $('clAiCtx').textContent = aiContext();
+    $('clAi').hidden = false;
+  }
+  $('clAiBtn').addEventListener('click', openAi);
+  $('clAi').addEventListener('input', () => { $('clAiCtx').textContent = aiContext(); });
+  $('clAi').addEventListener('change', () => { $('clAiCtx').textContent = aiContext(); });
+  $('clAi').addEventListener('click', async (ev) => {
+    if (ev.target.closest('[data-close]')) { $('clAi').hidden = true; return; }
+    const b = ev.target.closest('[data-ai]');
+    if (!b) return;
+    const text = aiContext(), url = { chatgpt: 'https://chatgpt.com/?q=', claude: 'https://claude.ai/new?q=' }[b.dataset.ai];
+    let copied = false;
+    try { await navigator.clipboard.writeText(text); copied = true; } catch (e) { /* presse-papiers refusé */ }
+    if (!url) return toast(copied ? 'Contexte copié : collez-le dans l\'IA de votre choix (Ctrl+V).' : 'Copie impossible : sélectionnez le texte de « Voir ce qui sera envoyé à l\'IA ».');
+    const full = url + encodeURIComponent(text);
+    if (full.length <= 7500) window.open(full, '_blank', 'noopener');
+    else { window.open(url.replace(/\?q=$/, '').replace(/new$/, 'new'), '_blank', 'noopener'); toast(copied ? 'Contexte trop long pour le lien : il est copié, collez-le dans la conversation (Ctrl+V).' : 'Contexte trop long : copiez-le depuis « Voir ce qui sera envoyé à l\'IA ».'); }
   });
 
   if (PREVIEW) { $('clPreview').hidden = false; window.addEventListener('storage', (e) => { if (e.key === 'forexia.fx') { plans = previewPlans(); if (view === 'plans') renderPlans(); } }); }
