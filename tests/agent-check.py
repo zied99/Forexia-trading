@@ -291,6 +291,24 @@ check("MT5 injoignable signalé", not ok and m["info"].get("mt5") is False and "
 STATE["up"] = True
 check("reprise quand MT5 revient", agent.cycle() and m["info"].get("mt5") is True)
 
+# alertes de marge : une seule fois par franchissement de seuil (appel de marge du courtier à 100 % par défaut)
+marg = lambda: sorted(k.split(":")[1] for k in DB.get("alerts", {}) if k.startswith("margin:"))
+STATE["acc"] = STATE["acc"]._replace(margin_level=136.0)
+agent.cycle()
+agent.cycle()
+agent.cycle()
+check("marge 136 % : une seule alerte « bas » (pas toutes les heures)", marg() == ["warn"], marg())
+STATE["acc"] = STATE["acc"]._replace(margin_level=115.0)
+agent.cycle()
+check("marge 115 % : alerte « critique »", marg() == ["bad", "warn"], marg())
+STATE["acc"] = STATE["acc"]._replace(margin_level=125.0)
+agent.cycle()
+check("125 % : reste critique (pas de rafale autour du seuil)", marg() == ["bad", "warn"], marg())
+STATE["acc"] = STATE["acc"]._replace(margin_level=400.0)
+agent.cycle()
+check("retour à 400 % : une alerte « revenu à la normale »", marg() == ["bad", "ok", "warn"], marg())
+STATE["acc"] = STATE["acc"]._replace(margin_level=3341.8)
+
 # 5. redémarrage de l'agent : le jeton est renouvelé et sauvegardé
 cfg2 = A.load_config()
 c2 = A.Cloud(cfg2)

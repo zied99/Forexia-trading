@@ -85,7 +85,8 @@
       if (i.algoTrading === false) out.push(['warn', '<b>' + name + '</b> : le bouton « Trading algorithmique » de MT5 est désactivé, les EA ne tradent pas.']);
       if (i.accountExpertAllowed === false) out.push(['warn', '<b>' + name + '</b> : le courtier n\'autorise pas les EA sur ce compte.']);
       if (i.marginMode && i.marginMode !== 'hedging') out.push(['warn', '<b>' + name + '</b> : compte en mode ' + esc(i.marginMode) + '. Pour plusieurs plans sur un même symbole, il faut un compte « hedging ».']);
-      if (i.marginLevel && i.margin > 0 && i.marginLevel < 300) out.push([i.marginLevel < 150 ? 'bad' : 'warn', '<b>' + name + '</b> : niveau de marge bas (' + num(i.marginLevel, 0) + ' %).']);
+      const mc = Number(i.marginCall) || 100;
+      if (i.marginLevel && i.margin > 0 && i.marginLevel < mc * 1.5) out.push([i.marginLevel < mc * 1.2 ? 'bad' : 'warn', '<b>' + name + '</b> : niveau de marge ' + num(i.marginLevel, 0) + ' % (appel de marge du courtier à ' + num(mc, 0) + ' %' + (i.marginStopOut ? ', clôture forcée à ' + num(i.marginStopOut, 0) + ' %' : '') + ').']);
       if (i.serverOffsetKnown === false) out.push(['info', '<b>' + name + '</b> : heure du serveur du courtier pas encore détectée (marché fermé ?) : les heures des opérations peuvent être décalées.']);
     }
     const mine = acts.filter((a) => a.machine_id === m.id && a.mode === 'auto' && a.desired !== 'stop');
@@ -134,7 +135,7 @@
       h += '<p class="ad-m-acc">' + ['Compte <b>' + esc(i.login) + '</b>', esc(i.server || ''), esc(i.company || ''), i.leverage ? 'levier 1:' + esc(i.leverage) : '', esc(i.currency || '')].filter(Boolean).join(' · ') + '</p>';
       const k = (l, v, cls, sub) => '<div class="ad-kpi"><span>' + l + '</span><b class="' + (cls || '') + '">' + v + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>';
       h += '<div class="ad-kpis">' + k('Solde', cur(i.balance, cy)) + k('Valeur', cur(i.equity, cy)) + k('Latent', signed(i.profit || 0, cy), tone(i.profit)) +
-        k('Marge utilisée', cur(i.margin, cy)) + k('Marge libre', cur(i.marginFree, cy)) + k('Niveau de marge', i.margin > 0 ? num(i.marginLevel, 0) + ' %' : '—', i.margin > 0 && i.marginLevel < 300 ? 'down' : '') + '</div>';
+        k('Marge utilisée', cur(i.margin, cy)) + k('Marge libre', cur(i.marginFree, cy)) + k('Niveau de marge', i.margin > 0 ? num(i.marginLevel, 0) + ' %' : '—', i.margin > 0 && i.marginLevel < (Number(i.marginCall) || 100) * 1.5 ? 'down' : '', i.marginCall ? 'appel de marge à ' + num(i.marginCall, 0) + ' %' : '') + '</div>';
       h += spark(snaps[m.id] || [], cy);
     } else if (!off) h += '<p class="ad-m-acc">En attente du premier relevé de MT5.</p>';
     // plans par numéro magique

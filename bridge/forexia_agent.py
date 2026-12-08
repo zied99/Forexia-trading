@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.4"
+VERSION = "2.4.1"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -281,6 +281,9 @@ class Reader:
             "login": a.get("login"), "server": a.get("server"), "company": a.get("company"), "currency": a.get("currency"),
             "leverage": a.get("leverage"), "balance": a.get("balance"), "equity": a.get("equity"), "profit": a.get("profit"),
             "margin": a.get("margin"), "marginFree": a.get("margin_free"), "marginLevel": a.get("margin_level"),
+            # seuils du courtier (en % si margin_so_mode = 0) : appel de marge et clôture forcée
+            "marginCall": a.get("margin_so_call") if not a.get("margin_so_mode") else None,
+            "marginStopOut": a.get("margin_so_so") if not a.get("margin_so_mode") else None,
             "marginMode": MARGIN_MODES.get(a.get("margin_mode"), str(a.get("margin_mode"))),
             "tradeMode": TRADE_MODES.get(a.get("trade_mode"), str(a.get("trade_mode"))),
             "accountTradeAllowed": bool(a.get("trade_allowed")), "accountExpertAllowed": bool(a.get("trade_expert")),
@@ -1190,6 +1193,36 @@ class Agent:
                 log("⚠ Alertes indisponibles (%s) : exécutez à nouveau supabase/schema.sql." % e)
                 self._alert_warned = True
 
+    def margin_watch(self, acc):
+        """Alerte de marge par rapport à l'appel de marge du courtier, une seule fois par franchissement de seuil
+        (avertissement sous 1,5 × l'appel, critique sous 1,2 ×), puis une fois au retour à la normale."""
+        call = float(acc.get("marginCall") or 0) or 100.0
+        stop = float(acc.get("marginStopOut") or 0) or None
+        ml, used = float(acc.get("marginLevel") or 0), float(acc.get("margin") or 0)
+        prev = self.cfg.get("marginAlert") or "ok"
+        if used <= 0 or ml <= 0:
+            lvl = "ok"
+        elif ml < call * 1.2 or (prev == "bad" and ml < call * 1.3):
+            lvl = "bad"
+        elif ml < call * 1.5 or (prev in ("warn", "bad") and ml < call * 1.6):
+            lvl = "warn"  # (un peu d'écart avant de revenir à la normale : pas d'alertes en rafale autour d'un seuil)
+        else:
+            lvl = "ok"
+        if lvl == prev:
+            return
+        rank = {"ok": 0, "warn": 1, "bad": 2}
+        self.cfg["marginAlert"] = lvl
+        save_config(self.cfg)
+        detail = "Compte %s : valeur %s %s, marge utilisée %s. Appel de marge du courtier à %d %%%s." % (
+            acc.get("login"), acc.get("equity"), acc.get("currency"), acc.get("margin"), call, ", clôture forcée à %d %%" % stop if stop else "")
+        if rank[lvl] > rank[prev]:
+            room = max(0.0, 1 - call / ml) * 100 if ml else 0
+            self.alert("margin:%s:%d" % (lvl, int(time.time())), "marge", lvl,
+                       "Niveau de marge %s : %d %%" % ("critique" if lvl == "bad" else "bas", ml),
+                       detail + " Une baisse d'environ %d %% de la valeur du compte déclencherait l'appel de marge (plus de nouvelle position possible)." % room)
+        elif lvl == "ok":
+            self.alert("margin:ok:%d" % int(time.time()), "marge", "info", "Niveau de marge revenu à la normale : %s" % ("%d %%" % ml if ml else "aucune position"), detail)
+
     def heartbeat(self, info, positions=None):
         body = {"info": info, "seen_at": utc_now_iso()}
         if positions is not None:
@@ -1258,10 +1291,7 @@ class Agent:
                 self.plans_err = str(e)
             self.heartbeat(info, positions)
             snapped = self.snapshot(acc, positions)
-            if acc.get("margin") and acc.get("marginLevel") and acc["marginLevel"] < 300:
-                self.alert("margin:" + time.strftime("%Y%m%d%H"), "marge", "bad" if acc["marginLevel"] < 150 else "warn",
-                           "Niveau de marge bas : %d %%" % acc["marginLevel"], "Compte %s, valeur %s %s, marge utilisée %s." % (
-                               acc.get("login"), acc.get("equity"), acc.get("currency"), acc.get("margin")))
+            self.margin_watch(acc)
             msg = "OK : compte %s, valeur %s %s, %d position(s), %d opération(s) envoyée(s)%s" % (
                 acc.get("login"), acc.get("equity"), acc.get("currency"), len(positions), n, ", photo du compte" if snapped else "")
             if msg != self.last_err or n or snapped:
