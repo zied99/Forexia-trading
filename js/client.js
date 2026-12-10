@@ -125,11 +125,12 @@
     const target = med != null ? (cap * (med - 100)) / 100 : 0;
     const wds = ((a.data && a.data.withdrawals) || []).slice().sort((x, y) => (x.at < y.at ? -1 : 1));
     const withdrawnAt = (t) => wds.filter((w) => w.at <= t).reduce((s2, w) => s2 + (Number(w.amount) || 0), 0);
-    let best = 0;
-    series.forEach((pt) => { best = Math.max(best, pt.value - cap + withdrawnAt(pt.at)); });
-    const marks = wds.map((w) => { let b2 = 0; series.forEach((pt) => { if (pt.at <= w.at) b2 = Math.max(b2, pt.value - cap + withdrawnAt(pt.at)); }); return { amount: Number(w.amount) || 0, gain: b2 }; });
+    // la barre suit le gain ACTUEL (retraits compris) : elle peut reculer, mais jamais sous le point de départ
+    const last = series.length ? series[series.length - 1] : { at: new Date().toISOString(), value: cap };
+    const gainNow = last.value - cap + withdrawnAt(last.at), cur = Math.max(0, gainNow);
+    const marks = wds.map((w) => { let g2 = 0; series.forEach((pt) => { if (pt.at <= w.at) g2 = Math.max(0, pt.value - cap + withdrawnAt(pt.at)); }); return { amount: Number(w.amount) || 0, gain: g2 }; });
     const months = Math.max(0, (Date.now() - new Date(a.started_at || Date.now()).getTime()) / (30.44 * 86400e3));
-    return { p, cap, target, best, pct: target > 0 ? Math.min(100, (best / target) * 100) : 0, over: target > 0 && best > target, marks, months, reco: p.recoMonths || 12, med };
+    return { p, cap, target, cur, pct: target > 0 ? Math.min(100, (cur / target) * 100) : 0, over: target > 0 && gainNow >= target, marks, months, reco: p.recoMonths || 12, med };
   }
   function seriesOf(a, snaps) {
     const m = machines.find((y) => y.id === a.machine_id), L = (opsBy[a.id] || []).slice().sort((x, y) => (x.at < y.at ? -1 : 1)), cap = Number(a.capital) || 0;
@@ -141,29 +142,20 @@
     return out.filter((x) => x.at >= (a.started_at || ''));
   }
   function barHtml(g, big) {
-    const eur0 = (v) => PV.money.format(v);
     if (!(g.target > 0)) return '<p class="cl-hint">Pas d\'objectif de gain pour ce plan.</p>';
     const tPos = Math.min(100, (g.months / g.reco) * 100);
     let h = '<div class="cl-bar' + (big ? ' big' : '') + '">';
     if (big) h += '<div class="cl-bar-time"><span>0 mois</span><span class="cl-bar-now" style="left:' + Math.max(22, Math.min(78, tPos)).toFixed(1) + '%">mois ' + Math.floor(g.months) + '</span><span>' + PV.months(g.reco) + '</span></div>';
     h += '<div class="cl-bar-track"><div class="cl-bar-fill" style="width:' + g.pct.toFixed(1) + '%"></div>' +
-      g.marks.map((w) => '<i class="cl-bar-wd" style="left:' + Math.min(100, (w.gain / g.target) * 100).toFixed(1) + '%" title="Retrait de ' + eur0(w.amount) + '"></i>').join('') + '</div>';
+      g.marks.map((w) => '<i class="cl-bar-wd" style="left:' + Math.min(100, (w.gain / g.target) * 100).toFixed(1) + '%" title="Retrait"></i>').join('') + '</div>';
     if (big) {
-      h += '<div class="cl-bar-labels"><span>' + eur0(g.cap) + '</span><span class="cl-bar-cur" style="left:' + Math.max(22, Math.min(74, g.pct)).toFixed(1) + '%">' + eur0(g.cap + g.best) + ' (' + Math.round(g.pct) + ' %)</span><span>' + eur0(g.cap + g.target) + '</span></div>';
-      if (g.marks.length) h += '<div class="cl-bar-wds">' + g.marks.map((w) => '<span style="left:' + Math.max(6, Math.min(94, (w.gain / g.target) * 100)).toFixed(1) + '%">retrait −' + eur0(w.amount) + '</span>').join('') + '</div>';
+      h += '<div class="cl-bar-labels"><span>Départ</span><span class="cl-bar-cur" style="left:' + Math.max(22, Math.min(74, g.pct)).toFixed(1) + '%">' + Math.round(g.pct) + ' %' + (g.over ? ' · atteint' : '') + '</span><span>Objectif</span></div>';
+      if (g.marks.length) h += '<div class="cl-bar-wds">' + g.marks.map((w) => '<span style="left:' + Math.max(6, Math.min(94, (w.gain / g.target) * 100)).toFixed(1) + '%">retrait</span>').join('') + '</div>';
     }
     else h += '<small>' + Math.round(g.pct) + ' % de l\'objectif' + (g.over ? ' · dépassé' : '') + '</small>';
     return h + '</div>';
   }
-  function curveHtml(series, cap) {
-    if (series.length < 3) return '<p class="cl-hint">La courbe se dessine au fil des relevés (un toutes les 15 minutes).</p>';
-    const W = 600, H = 120, t0 = new Date(series[0].at).getTime(), t1 = new Date(series[series.length - 1].at).getTime() || t0 + 1;
-    let lo = Math.min(cap, ...series.map((x) => x.value)), hi = Math.max(cap, ...series.map((x) => x.value)); if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
-    const X = (x) => ((new Date(x.at).getTime() - t0) / Math.max(1, t1 - t0)) * W, Y = (v) => H - 6 - ((v - lo) / (hi - lo)) * (H - 12);
-    const d = series.map((x, i) => (i ? 'L' : 'M') + X(x).toFixed(1) + ' ' + Y(x.value).toFixed(1)).join(' ');
-    return '<svg class="cl-curve" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Valeur du plan"><line x1="0" x2="' + W + '" y1="' + Y(cap).toFixed(1) + '" y2="' + Y(cap).toFixed(1) + '" class="cap"/><path d="' + d + '"/></svg>' +
-      '<div class="cl-curve-l"><span>' + new Date(series[0].at).toLocaleDateString('fr-FR') + '</span><span>— valeur du plan · - - capital</span><span>aujourd\'hui</span></div>';
-  }
+
   /** Règles du client : pause seulement avant le premier trade ; arrêt direct seulement si le gain atteint la médiane
    *  annoncée ou si la durée du plan est écoulée, sinon demande d'arrêt à l'admin. */
   function rulesOf(a, v, g) {
@@ -188,17 +180,16 @@
     let snaps = snapsBy[a.machine_id];
     if (!snaps) { try { snaps = await C.listSnaps(a.machine_id, a.started_at || new Date(Date.now() - 30 * 86400e3).toISOString()); } catch (e) { snaps = []; } }
     if (trackId !== id) return;
-    const series = seriesOf(a, snaps), g = progressOf(a, series), v = liveValue(a), p = g.p, [cls, txt] = statusOf(a);
+    const series = seriesOf(a, snaps), g = progressOf(a, series), p = g.p, [cls, txt] = statusOf(a);
     const y1 = p.oneYear ? p.oneYear.usual - 100 : null, end = g.med != null ? g.med - 100 : null;
     const ref = y1 == null ? null : g.months <= 12 ? (y1 * g.months) / 12 : end == null ? y1 : y1 + ((end - y1) * (g.months - 12)) / Math.max(1, g.reco - 12);
-    const now = g.cap ? (v.result / g.cap) * 100 : 0, sign = (x) => (x >= 0 ? '+' : '−') + PV.num1.format(Math.abs(x)) + ' %';
     let h = '<div class="pv-det"><header class="pv-det-head"><h2>' + PV.esc(a.label || p.title || 'Plan') + '</h2><p class="pv-pitch"><span class="cl-st ' + cls + '">' + txt + '</span> ' + (a.reason ? PV.esc(a.reason) : '') + '</p></header>';
-    h += '<section class="pv-block"><h4>Progression vers l\'objectif</h4><p class="pv-hint">La barre se remplit avec le gain au-dessus de votre capital, jusqu\'au résultat habituel de fin de plan (' + PV.money.format(g.cap + g.target) + ' après ' + PV.months(g.reco) + '). Elle ne recule jamais : c\'est le meilleur niveau atteint.</p>' + barHtml(g, true) +
-      '<div class="cl-track-kpis"><div><span>Valeur actuelle</span><b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)) + ' de gain' + (v.withdrawn ? ', dont ' + PV.money.format(v.withdrawn) + ' retirés' : '') + '</small></div>' +
-      '<div><span>Meilleur niveau atteint</span><b>' + PV.money.format(g.cap + g.best) + '</b><small>retraits compris</small></div></div></section>';
-    h += '<section class="pv-block"><h4>Valeur du plan</h4>' + curveHtml(series, g.cap) + '</section>';
-    if (ref != null) h += '<section class="pv-block"><h4>Comparaison avec la simulation</h4><p class="cl-compare">Mois ' + Math.floor(g.months) + ' sur ' + g.reco + ' : votre plan est à <b class="' + (now >= 0 ? 'up' : 'down') + '">' + sign(now) + '</b>, la simulation prévoyait le plus souvent <b>' + sign(ref) + '</b> à ce stade.</p><p class="pv-hint">Repère indicatif : les résultats réels varient beaucoup d\'un mois à l\'autre.</p></section>';
-    h += '<p class="pv-legal">Valeurs relevées sur le compte de trading toutes les 30 secondes à 15 minutes. Les résultats passés ne préjugent pas des résultats futurs.</p></div>';
+    const expPct = ref != null && end > 0 ? Math.max(0, Math.min(100, (ref / end) * 100)) : null, tPct = Math.min(100, (g.months / g.reco) * 100);
+    h += '<section class="pv-block"><h4>Avancement du plan</h4><p class="pv-hint">La barre avance avec le gain du plan jusqu\'à son objectif : le résultat habituel en fin de plan, après ' + PV.months(g.reco) + '. Elle peut reculer quand le marché varie, mais jamais sous le point de départ.</p>' + barHtml(g, true) +
+      '<div class="cl-track-kpis"><div><span>Avancement</span><b>' + Math.round(g.pct) + ' %</b><small>' + (g.over ? 'objectif atteint' : 'de l\'objectif') + '</small></div>' +
+      '<div><span>Temps écoulé</span><b>' + PV.months(Math.floor(g.months)).replace(/^0 mois$/, 'moins d\'un mois') + '</b><small>sur ' + PV.months(g.reco) + ' (' + Math.round(tPct) + ' %)</small></div></div></section>';
+    if (expPct != null) h += '<section class="pv-block"><h4>Repère de la simulation</h4><p class="cl-compare">À ce stade (mois ' + Math.floor(g.months) + ' sur ' + g.reco + '), la simulation prévoyait le plus souvent un avancement d\'environ <b>' + Math.round(expPct) + ' %</b>. Votre plan en est à <b>' + Math.round(g.pct) + ' %</b>.</p><p class="pv-hint">Repère indicatif : l\'avancement varie beaucoup d\'un mois à l\'autre, c\'est la fin du plan qui compte.</p></section>';
+    h += '<p class="pv-legal">Avancement relevé sur le compte de trading (mis à jour en continu). Les résultats passés ne préjugent pas des résultats futurs.</p></div>';
     $('clDetailBody').innerHTML = h;
   }
 
@@ -261,8 +252,8 @@
           (a.data && a.data.stopRequest && a.data.stopRequest.refused && a.desired !== 'stop' ? '<small>Demande d\'arrêt refusée : ' + PV.esc(a.data.stopRequest.refused) + '</small>' : '') +
           (a.data && a.data.stopRequest && !a.data.stopRequest.refused && a.desired !== 'stop' ? '<small>Demande d\'arrêt en cours de traitement</small>' : '');
         const g0 = a.machine_id ? progressOf(a, seriesOf(a, snapsBy[a.machine_id])) : null;
-        val = !a.machine_id ? '—' : (g0 && g0.target > 0 ? barHtml(g0, false) : '') + '<b>' + PV.money.format(v.value) + '</b><small class="' + (v.result > 0.004 ? 'up' : v.result < -0.004 ? 'down' : '') + '">' + (v.result >= 0 ? '+' : '−') + PV.money.format(Math.abs(v.result)).replace('€', '').trim() + ' €</small>';
-        if (a.machine_id && (a.status !== 'arrêté' || a.desired !== 'stop')) { live += v.value; liveN++; }
+        val = !a.machine_id ? '—' : g0 && g0.target > 0 ? barHtml(g0, false) : '—';
+        if (a.machine_id && (a.status !== 'arrêté' || a.desired !== 'stop')) { live += g0 ? g0.pct : 0; liveN++; }
         if (!a.machine_id && a.status !== 'refusé') btns = '<button type="button" class="cl-ghost small cl-danger" data-cancel="' + PV.esc(a.id) + '">Annuler la demande</button>';
         else if (a.status === 'refusé' || (a.desired === 'stop' && a.status === 'arrêté')) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">' + (a.status === 'refusé' ? 'Redemander' : 'Réactiver') + '</button>';
         else if (a.desired === 'stop') btns = '';
@@ -278,13 +269,13 @@
       } else if (!PREVIEW) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">Activer</button>';
       if (!a || a.status === 'refusé' || (a.desired === 'stop' && a.status === 'arrêté')) btns += '<button type="button" class="cl-ghost small" data-remove="' + PV.esc(x.id) + '" aria-label="Retirer">Retirer</button>';
       return '<tr><td class="l cl-name"><b>' + PV.esc(p.title) + '</b><small>ajouté le ' + new Date(x.at).toLocaleDateString('fr-FR') + (byId.has(x.planId) ? '' : ' · plan retiré de l\'offre') + '</small></td>' +
-        '<td data-l="Montant">' + PV.money.format(x.amount) + '</td><td class="l cl-state" data-l="État">' + state + '</td><td class="cl-val" data-l="Valeur actuelle">' + val + '</td><td data-l="Période">' + PV.months(p.recoMonths) + '</td><td data-l="Au bout d\'un an">' + PV.eur(x.amount, p.oneYear.usual) + '</td><td data-l="À la fin">' + PV.eur(x.amount, end) + '</td>' +
+        '<td data-l="Montant">' + PV.money.format(x.amount) + '</td><td class="l cl-state" data-l="État">' + state + '</td><td class="cl-val" data-l="Avancement">' + val + '</td><td data-l="Période">' + PV.months(p.recoMonths) + '</td><td data-l="Au bout d\'un an">' + PV.eur(x.amount, p.oneYear.usual) + '</td><td data-l="À la fin">' + PV.eur(x.amount, end) + '</td>' +
         '<td data-l="Risque"><span class="pv-badge r' + p.risk.note + '">' + p.risk.note + '/7</span></td><td class="cl-acts-td"><div class="cl-acts">' + btns + '</div></td></tr>';
     }).join('');
     $('clFolio').innerHTML = '<div class="cl-intro"><h1>Mon portefeuille</h1><p>Les plans que vous avez choisis. « Activer » lance le robot du plan sur votre machine de trading ; il démarre dès que les conditions sont réunies.</p></div>' +
       (liveErr ? '<p class="cl-warn">' + PV.esc(liveErr) + '</p>' : '') +
-      '<div class="cl-sum"><div><span>Montant total</span><b>' + PV.money.format(tot) + '</b></div>' + (liveN ? '<div><span>Valeur actuelle des plans activés</span><b>' + PV.money.format(live) + '</b><small>' + liveN + ' plan(s) · actualisée toutes les 30 s</small></div>' : '') + '<div><span>Au bout d\'un an</span><b>' + PV.money.format(totY1) + '</b><small>le plus souvent</small></div><div><span>À la fin des périodes recommandées</span><b>' + PV.money.format(totEnd) + '</b><small>le plus souvent, retraits compris</small></div><div><span>Plans</span><b>' + L.length + '</b></div></div>' +
-      '<div class="cl-table-wrap"><table class="cl-table"><thead><tr><th class="l">Plan</th><th>Montant</th><th class="l">État</th><th>Valeur actuelle</th><th>Période</th><th>Au bout d\'un an</th><th>À la fin</th><th>Risque</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="cl-sum"><div><span>Montant total</span><b>' + PV.money.format(tot) + '</b></div>' + (liveN ? '<div><span>Plans en cours</span><b>' + liveN + '</b><small>avancement moyen ' + Math.round(live / liveN) + ' % de l\'objectif</small></div>' : '') + '<div><span>Au bout d\'un an</span><b>' + PV.money.format(totY1) + '</b><small>le plus souvent</small></div><div><span>À la fin des périodes recommandées</span><b>' + PV.money.format(totEnd) + '</b><small>le plus souvent, retraits compris</small></div><div><span>Plans</span><b>' + L.length + '</b></div></div>' +
+      '<div class="cl-table-wrap"><table class="cl-table"><thead><tr><th class="l">Plan</th><th>Montant</th><th class="l">État</th><th>Avancement</th><th>Période</th><th>Au bout d\'un an</th><th>À la fin</th><th>Risque</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<p class="pv-legal">Estimations issues de simulations sur des périodes passées, sans garantie pour l\'avenir.</p>';
   }
   async function go(v) {
@@ -425,8 +416,8 @@
       const p = plans.find((y) => y.fxId === x.planId) || x.plan || {}, a = actOf(x);
       let line = '- ' + (p.title || x.planId) + ' : ' + PV.money.format(x.amount);
       if (a && a.machine_id) {
-        const v = liveValue(a), g = progressOf(a, seriesOf(a, snapsBy[a.machine_id]));
-        line += ', ' + statusOf(a)[1].toLowerCase() + ' depuis ' + Math.floor(g.months) + ' mois, valeur actuelle ' + PV.money.format(v.value) + (g.target > 0 ? ', ' + Math.round(g.pct) + ' % de l\'objectif atteint' : '');
+        const g = progressOf(a, seriesOf(a, snapsBy[a.machine_id]));
+        line += ', ' + statusOf(a)[1].toLowerCase() + ' depuis ' + Math.floor(g.months) + ' mois' + (g.target > 0 ? ', ' + Math.round(g.pct) + ' % de l\'objectif atteint' : '');
       } else line += a ? ', ' + statusOf(a)[1].toLowerCase() : ', choisi mais pas encore activé';
       L.push(line);
     });

@@ -169,3 +169,8 @@ Fichiers de l'exemplaire : `%APPDATA%\Forexia\agent-compte2.json` et `agent-comp
 3. Compte réel : « Autoriser le compte réel » dans la page admin.
 
 `mettre-a-jour-agents.bat` relance un agent par configuration trouvée dans `%APPDATA%\Forexia\agent*.json`.
+
+### Suivi côté client (révision)
+La barre suit le **gain actuel** du plan (retraits compris) jusqu'à l'objectif (gain médian de fin de plan) : elle peut
+reculer quand le marché varie, mais jamais sous le point de départ. Aucun montant en euros n'est affiché dans le suivi :
+avancement en % de l'objectif, temps écoulé, repère de la simulation (avancement attendu au même mois).
