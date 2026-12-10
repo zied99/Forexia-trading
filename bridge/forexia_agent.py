@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.4.1"
+VERSION = "2.5"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -1187,7 +1187,7 @@ class Agent:
         """Alerte pour la page admin (et l'e-mail si configuré). Une même clé n'est enregistrée qu'une fois."""
         try:
             self.cloud.rest("POST", "rpc/agent_alert", {"p_key": key, "p_kind": kind, "p_level": level, "p_title": title[:200],
-                                                        "p_body": (body or "")[:2000], "p_activation": activation})
+                                                        "p_body": (body or "")[:2000], "p_activation": activation, "p_machine": self.mid})
         except AgentError as e:
             if not getattr(self, "_alert_warned", False):
                 log("⚠ Alertes indisponibles (%s) : exécutez à nouveau supabase/schema.sql." % e)
@@ -1338,12 +1338,13 @@ def show_code(code):
 
 
 # ---------------------------------------------------------------- installation
-def setup(args, cfg):
+def setup(args, cfg, password=None):
     print("\n=== Agent Forexia : configuration ===\n")
     print("L'agent a son propre compte Forexia (différent du vôtre) : il ne pourra voir que ce PC.")
-    default = "agent-" + re.sub(r"[^a-z0-9-]", "", socket.gethostname().lower())[:30]
+    known = known_login()
+    default = known or "agent-" + re.sub(r"[^a-z0-9-]", "", socket.gethostname().lower())[:30]
     login = args.login or input("Identifiant de l'agent [%s] : " % default).strip() or default
-    password = os.environ.get("FOREXIA_AGENT_PASSWORD") or getpass.getpass("Mot de passe de l'agent (6 caractères min.) : ")
+    password = password or os.environ.get("FOREXIA_AGENT_PASSWORD") or getpass.getpass("Mot de passe de l'agent « %s » : " % login)
     cloud = Cloud(cfg)
     cfg.pop("refresh_token", None)
     try:
@@ -1374,9 +1375,192 @@ def setup(args, cfg):
         cfg["machine_id"] = mid
         cfg.pop("deals_since_ts", None)
         print("Machine enregistrée : %s (%s)" % (name, mid))
+        try:  # même agent que d'autres machines déjà rattachées : rattachement d'office, sans code
+            if cloud.rest("POST", "rpc/agent_link_machine", {"p_machine": mid}):
+                print("Machine rattachée automatiquement à votre compte (même agent que vos autres machines).")
+        except AgentError:
+            pass
     save_config(cfg)
     print("Configuration enregistrée dans %s (le mot de passe n'y est pas).\n" % config_path())
     return cloud
+
+
+def agent_configs():
+    """Configurations d'agents de ce PC : {nom d'exemplaire ('' = principal): cfg}."""
+    import glob
+    out = {}
+    for f in glob.glob(os.path.join(appdata(), "Forexia", "agent*.json")):
+        base = os.path.basename(f)[:-5]
+        if base == "agent":
+            name = ""
+        elif base.startswith("agent-"):
+            name = base[6:]
+        else:
+            continue
+        try:
+            with open(f, "r", encoding="utf-8") as fh:
+                out[name] = json.load(fh)
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def known_login():
+    for c in agent_configs().values():
+        if c.get("login"):
+            return c["login"]
+    return None
+
+
+def find_terminals():
+    """MT5 installés sur ce PC (chemins de terminal64.exe)."""
+    import glob
+    found = []
+    for origin in glob.glob(os.path.join(appdata(), "MetaQuotes", "Terminal", "*", "origin.txt")):
+        try:
+            found.append(os.path.join(read_text_file(origin).strip(), "terminal64.exe"))
+        except OSError:
+            pass
+    for root in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("SystemDrive", "C:") + os.sep):
+        if root:
+            found += glob.glob(os.path.join(root, "*", "terminal64.exe"))
+    out, seen = [], set()
+    for t in found:
+        k = os.path.normcase(os.path.abspath(t))
+        if os.path.exists(t) and k not in seen:
+            seen.add(k)
+            out.append(os.path.abspath(t))
+    return sorted(out, key=lambda x: os.path.dirname(x).lower())
+
+
+def pilot_startup_ini(data_dir, symbol):
+    """Fichier de démarrage MT5 qui ouvre un graphique avec le Pilote (et autorise le trading algorithmique)."""
+    text = ("[Experts]\nAllowLiveTrading=1\nEnabled=1\n\n[StartUp]\nExpert=Forexia\\%s\nSymbol=%s\nPeriod=H1\n" % (PILOT_NAME, symbol))
+    folder = os.path.join(data_dir, "Forexia")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "pilote.ini")
+    with open(path, "wb") as f:
+        f.write(b"\xff\xfe" + text.replace("\n", "\r\n").encode("utf-16-le"))
+    return path
+
+
+def close_terminal(exe, timeout=60):
+    """Ferme proprement un MT5 (comme un clic sur la croix) et attend sa fermeture."""
+    import subprocess
+    p = exe.replace("'", "''")
+    ps_list = "@(Get-Process terminal64 -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '%s' }).Count" % p
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Process terminal64 -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '%s' } | "
+                    "ForEach-Object { $_.CloseMainWindow() | Out-Null }" % p], capture_output=True, timeout=30)
+    for _ in range(timeout):
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps_list], capture_output=True, text=True, timeout=30)
+        if out.stdout.strip() in ("", "0"):
+            return True
+        time.sleep(1)
+    return False
+
+
+def ask(question, default=""):
+    r = input(question + (" [%s]" % default if default else "") + " : ").strip()
+    return r or default
+
+
+def ajouter_compte(args):
+    """Ajoute un MT5 (un compte) à ce PC : choix du MT5, rattachement, Pilote posé automatiquement, agent lancé."""
+    global INSTANCE
+    print("\n=== Ajouter un compte MT5 à l'agent Forexia ===\n")
+    print("Avant : installez le MT5 du courtier, connectez-vous au compte (mot de passe enregistré) et laissez-le ouvert.\n")
+    cfgs = agent_configs()
+    used = {os.path.normcase(os.path.abspath(c["terminal"])): (n or "principal") for n, c in cfgs.items() if c.get("terminal")}
+    terms = find_terminals()
+    if not terms:
+        raise AgentError("Aucun MT5 trouvé sur ce PC (terminal64.exe). Installez-le, ouvrez-le une fois, puis relancez.")
+    print("MT5 installés sur ce PC :")
+    for i, t in enumerate(terms, 1):
+        u = used.get(os.path.normcase(t))
+        print("  %d. %s%s" % (i, os.path.dirname(t), "   (déjà utilisé : %s)" % u if u else "   (libre)"))
+    if "" in cfgs and not cfgs[""].get("terminal"):
+        print("  (l'agent principal n'a pas de MT5 précisé : vérifiez qu'il ne s'agit pas de l'un de ceux-ci)")
+    while True:
+        r = ask("\nNuméro du MT5 à ajouter")
+        if r.isdigit() and 1 <= int(r) <= len(terms):
+            term = terms[int(r) - 1]
+            break
+        print("Tapez un numéro de la liste.")
+    if used.get(os.path.normcase(term)):
+        raise AgentError("Ce MT5 est déjà suivi par l'agent « %s »." % used[os.path.normcase(term)])
+    install = os.path.dirname(term)
+    sugg = re.sub(r"[^a-z0-9]", "", os.path.basename(install).lower().replace("metatrader", "").replace("mt5", ""))[:12] or "compte%d" % (len(cfgs) + 1)
+    while True:
+        name = re.sub(r"[^a-z0-9_-]", "", ask("Nom court pour ce compte (lettres, chiffres)", sugg).lower())[:30]
+        if name and name != "agent" and name not in cfgs:
+            break
+        print("Nom vide ou déjà pris.")
+    portable = os.path.isdir(os.path.join(install, "MQL5"))  # MT5 portable : ses données sont dans son dossier
+    INSTANCE = name
+    cfg = {"terminal": term}
+    if portable:
+        cfg["portable"] = True
+    login = known_login() or ask("Identifiant de l'agent", "agent-forexia-trading")
+    password = getpass.getpass("Mot de passe de l'agent « %s » : " % login)
+    a = argparse.Namespace(login=login, name=None, terminal=term, depuis=None, portable=portable)
+    cloud = setup(a, cfg, password=password)
+    # le Pilote dans ce MT5
+    mt5 = mt5_module()
+    ok = mt5.initialize(path=term, portable=True) if portable else mt5.initialize(path=term)
+    if not ok:
+        raise AgentError("Ce MT5 ne répond pas (%s) : ouvrez-le, connectez-vous au compte, puis relancez." % (mt5.last_error(),))
+    acc = mt5.account_info()
+    if acc is not None:
+        cfg["account"] = {"login": acc.login, "server": acc.server}
+        save_config(cfg)
+        print("Compte MT5 : %s (%s), %s." % (acc.login, acc.server, "RÉEL" if acc.trade_mode == 2 else "démo"))
+    tr = Trader(mt5)
+    built, msg = tr.compile(PILOT_NAME, PILOT_MQ5)
+    if not built:
+        mt5.shutdown()
+        raise AgentError("Pilote non compilé : " + msg)
+    if tr.pilot_state()["alive"]:
+        print("Pilote déjà présent dans ce MT5.")
+        mt5.shutdown()
+    else:
+        symbol = tr.symbol_for("EURUSD") or "EURUSD"
+        data = tr.paths()["data"]
+        mt5.shutdown()
+        ini = pilot_startup_ini(data, symbol)
+        print("\nPour poser le Pilote, ce MT5 va être FERMÉ puis ROUVERT (une fois). Aucune position n'est touchée.")
+        if ask("Continuer ? (o/n)", "o").lower().startswith("o"):
+            import subprocess
+            if os.name == "nt" and not close_terminal(term):
+                raise AgentError("Ce MT5 ne s'est pas fermé : fermez-le à la main, puis relancez ajouter-compte.bat.")
+            cmd = [term, "/config:" + ini] + (["/portable"] if portable else [])
+            if os.name == "nt":
+                subprocess.Popen('"%s" /config:"%s"%s' % (term, ini, " /portable" if portable else ""), creationflags=0x00000008 | 0x00000200, close_fds=True)
+            else:
+                subprocess.Popen(cmd)
+            print("MT5 relancé avec le Pilote ; vérification…")
+            alive = False
+            for _ in range(45):
+                time.sleep(2)
+                try:
+                    st = os.path.join(data, "MQL5", "Files", "Forexia", "pilot", "state.txt")
+                    alive = os.path.exists(st) and time.time() - os.path.getmtime(st) < 20
+                except OSError:
+                    alive = False
+                if alive:
+                    break
+            print("Pilote actif." if alive else "Le Pilote ne répond pas encore : si MT5 redemande le mot de passe du compte, entrez-le ; "
+                  "sinon glissez ForexiaPilote (Navigateur → Expert Consultants → Forexia) sur un graphique.")
+        else:
+            print("Pilote à poser à la main : Navigateur → Expert Consultants → Forexia → ForexiaPilote sur un graphique.")
+    # lancement de l'agent de ce compte (fenêtre réduite)
+    if os.name == "nt":
+        import subprocess
+        bat = os.path.join(os.path.dirname(os.path.abspath(__file__)), "demarrer-agent.bat")
+        subprocess.Popen('start "Agent Forexia %s" /min cmd /c ""%s" --instance %s"' % (name, bat, name), shell=True)
+    print("\nTerminé : compte « %s » ajouté et agent lancé." % name)
+    print("Page admin : la machine apparaît en moins d'une minute. Compte réel : cochez « Autoriser le compte réel » sur cette machine.")
+    print("Les mises à jour (mettre-a-jour-agents.bat) relanceront aussi cet agent automatiquement.")
+    return 0
 
 
 def install_startup():
@@ -1418,6 +1602,7 @@ def main(argv=None):
     ap.add_argument("--interval", type=int, default=30, help="secondes entre deux relevés (30)")
     ap.add_argument("--once", action="store_true", help="un seul relevé puis arrêt")
     ap.add_argument("--demarrage-auto", action="store_true", help="lancer l'agent à l'ouverture de Windows")
+    ap.add_argument("--ajouter-compte", action="store_true", help="ajouter un MT5 (un compte) à ce PC, pas à pas")
     args = ap.parse_args(argv)
     global INSTANCE
     INSTANCE = re.sub(r"[^A-Za-z0-9_-]", "", args.instance or "")[:30]
@@ -1425,6 +1610,8 @@ def main(argv=None):
         if args.demarrage_auto:
             install_startup()
             return 0
+        if args.ajouter_compte:
+            return ajouter_compte(args)
         lock = single_instance() if not args.once else None  # noqa: F841
         mt5 = mt5_module()  # avant tout : inutile de configurer sans le module MetaTrader5
         cfg = load_config()

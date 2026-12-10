@@ -146,3 +146,5 @@
 .ad-mail-lv { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 13.5px; padding-bottom: 8px; color: var(--pv-muted); }
 .ad-mail-lv label { display: flex; gap: 4px; align-items: center; color: var(--pv-text); }
 .ad-mail-help { color: var(--pv-muted); font-size: 13.5px; }
+.ad-simple { background: var(--pv-up-soft); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; font-size: 14.5px; }
+.ad-simple ol { margin: 8px 0; }

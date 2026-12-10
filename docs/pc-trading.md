@@ -159,3 +159,13 @@ Fichiers de l'exemplaire : `%APPDATA%\Forexia\agent-compte2.json` et `agent-comp
   actuel atteint le gain médian annoncé ou que la durée conseillée est passée ; sinon « Demander l'arrêt » : la demande
   (motif facultatif) arrive dans la page admin (bloc « Demandes d'arrêt » + alerte) ; l'admin accepte (arrêt, positions
   fermées) ou refuse (raison affichée au client). L'admin garde Arrêter, Fermer les positions et l'arrêt d'urgence.
+
+## Ajout simplifié d'un compte (agent 2.5)
+1. Installer le MT5 du courtier, s'y connecter (mot de passe enregistré), activer le trading algorithmique.
+2. `ajouter-compte.bat` : choisir le MT5 dans la liste (détection automatique), un nom court, le mot de passe de l'agent
+   (le même compte d'agent pour tout le PC), confirmer le redémarrage de ce MT5 : le Pilote y est posé via un fichier
+   de démarrage (`[StartUp] Expert=Forexia\ForexiaPilote`), la machine est rattachée d'office (`agent_link_machine`,
+   même propriétaire que les autres machines de l'agent), l'agent est lancé.
+3. Compte réel : « Autoriser le compte réel » dans la page admin.
+
+`mettre-a-jour-agents.bat` relance un agent par configuration trouvée dans `%APPDATA%\Forexia\agent*.json`.

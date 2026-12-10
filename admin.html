@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="fr" data-version="1.2.120">
+<html lang="fr" data-version="1.2.121">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forexia — Administration</title>
   <meta name="description" content="Suivi des machines de trading Forexia (agent MT5).">
   <meta name="robots" content="noindex">
-  <link rel="stylesheet" href="css/client.css?v=1.2.120">
-  <link rel="stylesheet" href="css/admin.css?v=1.2.120">
+  <link rel="stylesheet" href="css/client.css?v=1.2.121">
+  <link rel="stylesheet" href="css/admin.css?v=1.2.121">
 </head>
 <body class="ad">
   <header class="cl-top">
@@ -97,6 +97,15 @@ PC de trading :   Agent Forexia (un par MT5)  ─►  Pilote (EA ForexiaPilote) 
 
       <article class="ad-card" id="doc-new">
         <h2>4. Ajouter un nouveau compte MT5</h2>
+        <div class="ad-simple"><b>Méthode simple (agent 2.5) :</b>
+          <ol>
+            <li>Installer le MT5 du courtier (même courtier qu'un MT5 déjà installé : bouton « Paramètres » de l'installateur → autre dossier), s'y connecter au compte en cochant « Enregistrer le mot de passe », activer le trading algorithmique, le laisser ouvert.</li>
+            <li>Double-clic sur <b>ajouter-compte.bat</b> (C:\ForexiaAgent) : taper le numéro du MT5 dans la liste, un nom court, le mot de passe de l'agent, puis confirmer le redémarrage de ce MT5 (le Pilote y est posé automatiquement).</li>
+            <li>Compte réel : cocher « Autoriser le compte réel » sur la nouvelle machine.</li>
+          </ol>
+          Pas de compte Supabase à créer, pas de code d'appairage (la machine est rattachée d'office), pas de ligne à ajouter : <b>mettre-a-jour-agents.bat</b> relance tous les agents du PC. Pour retirer un compte : supprimer <code>%APPDATA%\Forexia\agent-NOM.json</code> et retirer la machine dans la page admin.
+          <p class="ad-note">La méthode manuelle ci-dessous reste valable (ou si le premier agent du PC n'existe pas encore).</p>
+        </div>
         <div class="ad-gen">
           <b>Préparer les commandes</b>
           <div class="ad-gen-row">
@@ -213,7 +222,7 @@ PC de trading :   Agent Forexia (un par MT5)  ─►  Pilote (EA ForexiaPilote) 
   </div>
   <div class="cl-toast" id="adToast" hidden></div>
 
-  <script src="js/cloud.js?v=1.2.120"></script>
-  <script src="js/admin.js?v=1.2.120"></script>
+  <script src="js/cloud.js?v=1.2.121"></script>
+  <script src="js/admin.js?v=1.2.121"></script>
 </body>
 </html>

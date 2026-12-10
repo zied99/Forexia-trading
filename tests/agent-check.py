@@ -64,6 +64,13 @@ class Fake(BaseHTTPRequestHandler):
         if not user:
             return self._send(401, {"message": "JWT expired"})
         table = u.path.split("/")[-1]
+        if table == "agent_link_machine":
+            m = DB["machines"].get(body["p_machine"])
+            others = [x for x in DB["machines"].values() if x["agent"] == m["agent"] and x["owner"] and x["id"] != m["id"]]
+            if others and not m["owner"]:
+                m["owner"] = others[0]["owner"]
+                return self._send(200, True)
+            return self._send(200, False)
         if table == "agent_alert":
             DB.setdefault("alerts", {}).setdefault(body["p_key"], body)
             return self._send(204)
@@ -531,6 +538,51 @@ DB["machines"][MID]["seen_at"] = None
 ok = run()
 check("tables de l'étape 2 absentes : suivi du compte maintenu, erreur signalée", ok and DB["machines"][MID]["seen_at"] and "schema.sql" in DB["machines"][MID]["info"].get("plansError", "") and DB["machines"][MID]["info"].get("pilotBuilt") is not False, DB["machines"][MID]["info"].get("plansError"))
 DB["activations"] = saved
+# ======================================================================== 2.5 : ajout simplifié d'un compte
+print("\n--- ajout d'un compte ---")
+check("alerte envoyée avec la machine", all(v.get("p_machine") == MID for v in DB["alerts"].values()), [v.get("p_machine") for v in DB["alerts"].values()][:3])
+APP = os.path.join(TMP, "appdata")
+os.environ["APPDATA"] = APP
+PF = os.path.join(TMP, "pf")
+os.environ["ProgramFiles"] = PF
+os.environ.pop("ProgramFiles(x86)", None)
+os.environ["SystemDrive"] = os.path.join(TMP, "sysdrive")
+for d in ("MetaTrader 5", "MetaTrader 5-2", "FxPro - MetaTrader 5"):
+    os.makedirs(os.path.join(PF, d), exist_ok=True)
+    open(os.path.join(PF, d, "terminal64.exe"), "w").close()
+os.makedirs(os.path.join(APP, "MetaQuotes", "Terminal", "ABC123"), exist_ok=True)
+with open(os.path.join(APP, "MetaQuotes", "Terminal", "ABC123", "origin.txt"), "w", encoding="utf-16") as f:
+    f.write(os.path.join(PF, "MetaTrader 5"))
+terms = A.find_terminals()
+check("MT5 installés détectés (sans doublon)", [os.path.basename(os.path.dirname(t)) for t in terms] == ["FxPro - MetaTrader 5", "MetaTrader 5", "MetaTrader 5-2"], terms)
+os.makedirs(os.path.join(APP, "Forexia"), exist_ok=True)
+for fn, c in (("agent.json", {"login": "agent-forexia-trading", "terminal": terms[1]}), ("agent-compte2.json", {"login": "agent-forexia-trading", "terminal": terms[2]}), ("agent.log", {})):
+    with open(os.path.join(APP, "Forexia", fn), "w") as f:
+        json.dump(c, f)
+cf = A.agent_configs()
+check("configurations d'agents du PC retrouvées", sorted(cf) == ["", "compte2"] and A.known_login() == "agent-forexia-trading", sorted(cf))
+ini = A.pilot_startup_ini(os.path.join(TMP, "dataX"), "EURUSD.r")
+txt = open(ini, "rb").read()
+check("fichier de démarrage du Pilote (UTF-16, Expert Forexia\\ForexiaPilote, trading algo)", txt.startswith(b"\xff\xfe") and all(x in txt.decode("utf-16") for x in ("Expert=Forexia\\ForexiaPilote", "Symbol=EURUSD.r", "AllowLiveTrading=1")), txt.decode("utf-16", "replace"))
+# setup d'un nouvel exemplaire : même compte d'agent, rattaché sans code
+A.INSTANCE = "fxpro"
+os.environ.pop("FOREXIA_AGENT_CONFIG", None)
+DB["users"]["agent-forexia-trading@forexia.app"] = "pw-agent"
+cfg_a = {}
+A.setup(A.argparse.Namespace(login="agent-forexia-trading", name=None, terminal=terms[0], depuis=None, portable=False), cfg_a, password="pw-agent")
+cfg_b = {}
+A.INSTANCE = "fxpro2"
+A.setup(A.argparse.Namespace(login="agent-forexia-trading", name=None, terminal=terms[0], depuis=None, portable=False), cfg_b, password="pw-agent")
+ma, mb = DB["machines"][cfg_a["machine_id"]], DB["machines"][cfg_b["machine_id"]]
+check("1re machine de cet agent : en attente d'appairage (code)", ma["owner"] is None)
+ma["owner"] = "u-proprio"
+cfg_c = {}
+A.INSTANCE = "fxpro3"
+A.setup(A.argparse.Namespace(login="agent-forexia-trading", name=None, terminal=terms[0], depuis=None, portable=False), cfg_c, password="pw-agent")
+check("machine suivante du même agent : rattachée automatiquement, sans code", DB["machines"][cfg_c["machine_id"]]["owner"] == "u-proprio")
+check("configuration propre à l'exemplaire", os.path.exists(os.path.join(APP, "Forexia", "agent-fxpro3.json")) and "fxpro3" in DB["machines"][cfg_c["machine_id"]]["name"])
+A.INSTANCE = ""
+
 print("\n%s" % ("Tous les tests de l'agent passent." if not fails else "%d échec(s)." % fails))
 srv.shutdown()
 sys.exit(1 if fails else 0)

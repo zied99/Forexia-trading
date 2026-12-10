@@ -484,3 +484,39 @@ create policy "Forexia : mon portefeuille" on public.client_portfolio for all to
 revoke all on public.client_portfolio from anon;
 grant select, insert, update, delete on public.client_portfolio to authenticated;
 notify pgrst, 'reload schema';
+
+-- ============================================================================
+-- Ajout simplifié d'un compte MT5 (ajouter-compte.bat) : tous les agents d'un PC partagent le même compte d'agent.
+-- Une nouvelle machine de cet agent est rattachée d'office au propriétaire de ses autres machines (pas de code).
+-- ============================================================================
+create or replace function public.agent_link_machine(p_machine text) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare o uuid;
+begin
+  select owner into o from public.machines where agent = auth.uid() and owner is not null and id <> p_machine order by created_at limit 1;
+  if o is null then return false; end if;
+  update public.machines set owner = o, pair_code = null, pair_until = null where id = p_machine and agent = auth.uid() and owner is null;
+  return found;
+end $$;
+revoke all on function public.agent_link_machine(text) from public, anon;
+grant execute on function public.agent_link_machine(text) to authenticated;
+
+-- alertes de l'agent : avec plusieurs machines par agent, l'alerte va à la machine indiquée
+drop function if exists public.agent_alert(text, text, text, text, text, text);
+create or replace function public.agent_alert(p_key text, p_kind text, p_level text, p_title text, p_body text,
+                                              p_activation text default null, p_machine text default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare m public.machines;
+begin
+  select * into m from public.machines where agent = auth.uid() and owner is not null and (p_machine is null or id = p_machine)
+   order by created_at limit 1;
+  if m.id is null then return; end if;
+  insert into public.alerts (owner, machine_id, activation_id, key, kind, level, title, body)
+  values (m.owner, m.id, p_activation, left(m.id || ':' || p_key, 300), left(p_kind, 40),
+          case when p_level in ('info', 'warn', 'bad') then p_level else 'info' end, left(p_title, 200), left(p_body, 2000))
+  on conflict (owner, key) do nothing;
+end $$;
+revoke all on function public.agent_alert(text, text, text, text, text, text, text) from public, anon;
+grant execute on function public.agent_alert(text, text, text, text, text, text, text) to authenticated;
+
+notify pgrst, 'reload schema';
