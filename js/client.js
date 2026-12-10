@@ -152,7 +152,7 @@
       h += '<div class="cl-bar-labels"><span>Départ</span><span class="cl-bar-cur" style="left:' + Math.max(22, Math.min(74, g.pct)).toFixed(1) + '%">' + Math.round(g.pct) + ' %' + (g.over ? ' · atteint' : '') + '</span><span>Objectif</span></div>';
       if (g.marks.length) h += '<div class="cl-bar-wds">' + g.marks.map((w) => '<span style="left:' + Math.max(6, Math.min(94, (w.gain / g.target) * 100)).toFixed(1) + '%">retrait</span>').join('') + '</div>';
     }
-    else h += '<small>' + Math.round(g.pct) + ' % de l\'objectif' + (g.over ? ' · dépassé' : '') + '</small>';
+    else h += '<small>' + (g.over ? 'objectif atteint' : Math.round(g.pct) + ' % du chemin') + '</small>';
     return h + '</div>';
   }
 
@@ -185,10 +185,10 @@
     const ref = y1 == null ? null : g.months <= 12 ? (y1 * g.months) / 12 : end == null ? y1 : y1 + ((end - y1) * (g.months - 12)) / Math.max(1, g.reco - 12);
     let h = '<div class="pv-det"><header class="pv-det-head"><h2>' + PV.esc(a.label || p.title || 'Plan') + '</h2><p class="pv-pitch"><span class="cl-st ' + cls + '">' + txt + '</span> ' + (a.reason ? PV.esc(a.reason) : '') + '</p></header>';
     const expPct = ref != null && end > 0 ? Math.max(0, Math.min(100, (ref / end) * 100)) : null, tPct = Math.min(100, (g.months / g.reco) * 100);
-    h += '<section class="pv-block"><h4>Avancement du plan</h4><p class="pv-hint">La barre avance avec le gain du plan jusqu\'à son objectif : le résultat habituel en fin de plan, après ' + PV.months(g.reco) + '. Elle peut reculer quand le marché varie, mais jamais sous le point de départ.</p>' + barHtml(g, true) +
-      '<div class="cl-track-kpis"><div><span>Avancement</span><b>' + Math.round(g.pct) + ' %</b><small>' + (g.over ? 'objectif atteint' : 'de l\'objectif') + '</small></div>' +
+    h += '<section class="pv-block"><h4>Avancement du plan</h4><p class="pv-hint">Objectif du plan : <b>' + (g.med != null ? (g.med >= 100 ? '+' : '−') + PV.num1.format(Math.abs(g.med - 100)) + ' %' : '—') + ' en ' + PV.months(g.reco) + '</b> (le résultat habituel en fin de plan). La barre montre le chemin déjà parcouru vers cet objectif.</p>' + barHtml(g, true) +
+      '<div class="cl-track-kpis"><div><span>Avancement</span><b>' + Math.round(g.pct) + ' %</b><small>' + (g.over ? 'objectif atteint' : 'du chemin vers l\'objectif') + '</small></div>' +
       '<div><span>Temps écoulé</span><b>' + PV.months(Math.floor(g.months)).replace(/^0 mois$/, 'moins d\'un mois') + '</b><small>sur ' + PV.months(g.reco) + ' (' + Math.round(tPct) + ' %)</small></div></div></section>';
-    if (expPct != null) h += '<section class="pv-block"><h4>Repère de la simulation</h4><p class="cl-compare">À ce stade (mois ' + Math.floor(g.months) + ' sur ' + g.reco + '), la simulation prévoyait le plus souvent un avancement d\'environ <b>' + Math.round(expPct) + ' %</b>. Votre plan en est à <b>' + Math.round(g.pct) + ' %</b>.</p><p class="pv-hint">Repère indicatif : l\'avancement varie beaucoup d\'un mois à l\'autre, c\'est la fin du plan qui compte.</p></section>';
+    if (expPct != null) h += '<section class="pv-block"><h4>Repère de la simulation</h4><p class="cl-compare">À ce stade (mois ' + Math.floor(g.months) + ' sur ' + g.reco + '), la simulation prévoyait le plus souvent environ <b>' + Math.round(expPct) + ' %</b> du chemin. Votre plan en est à <b>' + Math.round(g.pct) + ' %</b>.</p><p class="pv-hint">Repère indicatif : l\'avancement varie beaucoup d\'un mois à l\'autre, c\'est la fin du plan qui compte.</p></section>';
     h += '<p class="pv-legal">Avancement relevé sur le compte de trading (mis à jour en continu). Les résultats passés ne préjugent pas des résultats futurs.</p></div>';
     $('clDetailBody').innerHTML = h;
   }
