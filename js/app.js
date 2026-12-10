@@ -1212,7 +1212,7 @@
   }
   async function loadBrokerBars(range, opt) {
     if (!bridgeToken) throw new Error('Connectez la passerelle MT5 (section Données) pour utiliser les données de votre courtier.');
-    const tf = $('brokerTf').value, symbol = ((opt && opt.symbol) || $('brokerSymbol').value).trim(), code = ((opt && opt.pair) || $('pair').value).replace('/', '');
+    const tf = (opt && opt.tf) || $('brokerTf').value, symbol = ((opt && opt.symbol) || $('brokerSymbol').value).trim(), code = ((opt && opt.pair) || $('pair').value).replace('/', '');
     if (symbol.toUpperCase().indexOf(code) !== 0) {
       throw new Error('Le symbole MT5 « ' + symbol + ' » ne correspond pas à la paire ' + ((opt && opt.pair) || $('pair').value) + ' : corrigez « Symbole dans MT5 » (section Données).');
     }
@@ -1221,7 +1221,7 @@
     const from = new Date(range.start); from.setUTCDate(from.getUTCDate() - warmDays);
     const to = new Date(range.end); to.setUTCDate(to.getUTCDate() + 1);
     const body = { terminalId: (bridgeTerms[0] || {}).id, symbol: symbol, timeframe: tf, from: F.data.iso(from), to: F.data.iso(to),
-      testFrom: F.data.iso(range.start), intrabar: $('brokerIntrabar').checked };
+      testFrom: F.data.iso(range.start), intrabar: opt && opt.intrabar === false ? false : $('brokerIntrabar').checked };
     const key = JSON.stringify(body);
     if (!brokerCache.has(key)) { const cov = brokerCover(body); if (cov) brokerCache.set(key, cov); }
     if (!brokerCache.has(key)) {
@@ -1266,6 +1266,34 @@
     };
   }
   updateWicksField();
+
+  // ---------- historiques pour l'analyse des patterns (fenêtre à part, js/patterns-ui.js) ----------
+  F.app = Object.assign(F.app || {}, {
+    pairs: () => [...$('pair').options].map((o) => o.value),
+    currentPair: () => $('pair').value,
+    hasBridge: () => !!bridgeToken,
+    csv: () => (csvBars ? { name: csvName, tf: csvMeta.timeframe } : null),
+    /** {pair, source: 'online'|'broker'|'csv', tf, years} → {bars, label, tf} */
+    async history(o) {
+      const today = new Date(F.data.iso(new Date()) + 'T00:00:00Z'), from = o.years ? F.data.iso(F.data.addMonths(today, -12 * o.years)) : '';
+      if (o.source === 'broker') {
+        const cur = $('pair').value.replace('/', ''), mine = $('brokerSymbol').value.trim();
+        const suffix = mine.toUpperCase().indexOf(cur) === 0 ? mine.slice(cur.length) : '';
+        const r = await loadBrokerBars({ start: F.data.addMonths(today, -12 * (o.years || 3)), end: today }, { pair: o.pair, symbol: o.pair.replace('/', '') + suffix, tf: o.tf, intrabar: false });
+        return { bars: from ? r.bars.filter((b) => String(b.date) >= from) : r.bars, label: r.source, tf: o.tf };
+      }
+      if (o.source === 'csv') {
+        if (!csvBars) throw new Error('Aucun fichier CSV chargé (section Données du simulateur).');
+        return { bars: from ? csvBars.filter((b) => String(b.date) >= from) : csvBars, label: 'Fichier « ' + csvName + ' »', tf: csvMeta.timeframe };
+      }
+      const allKey = o.pair + '|tout|' + F.data.iso(today);
+      if (!onlineCache.has(allKey)) onlineCache.set(allKey, await F.data.fetchFrankfurter(o.pair, new Date(F.data.ECB_FIRST_DATE + 'T00:00:00Z'), today));
+      let bars = onlineCache.get(allKey);
+      if (from) bars = bars.filter((b) => b.date >= from);
+      if (o.tf === 'W1') bars = F.data.resample(bars, 'W1');
+      return { bars, label: 'Cours BCE' + (o.tf === 'W1' ? ' regroupés par semaine' : ' journaliers'), tf: o.tf === 'W1' ? 'W1' : 'D1' };
+    },
+  });
 
   async function loadBars(pair, periodKey) {
     const src = sourceValue();

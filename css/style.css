@@ -1115,3 +1115,61 @@ table.eval.batch-table td.name { white-space: normal; max-width: 220px; min-widt
 .pv-cap { margin: 4px 0 -4px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--pv-muted); }
 .pub-info { margin: 0; padding: 10px 12px; background: var(--panel-2); border-radius: 10px; font-size: 13.5px; }
 .pub-preview { max-height: 70vh; overflow: auto; border-radius: 14px; }
+
+/* ---------- Analyse des patterns ---------- */
+#patModal .modal-box { width: min(1180px, 100%); }
+.pat-btn span { font-size: 15px; }
+.pat-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.pat-opts { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 10px 0; }
+.pat-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.pat-presets .chip { border: 1px solid var(--border); background: var(--panel-2); border-radius: 999px; padding: 4px 10px; font-size: 12.5px; font-weight: 600; cursor: pointer; color: var(--text); }
+.pat-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.pat-busy { font-size: 13px; color: var(--muted); }
+.pat-err { color: var(--neg, #c0392b); font-weight: 600; }
+.pat-muted { color: var(--muted); font-size: 12.5px; }
+.pat-intro { background: var(--panel-2); border-radius: 12px; padding: 14px 16px; font-size: 14px; }
+.pat-intro ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.pat-src { font-size: 12.5px; color: var(--muted); margin: 0 0 10px; }
+.pat-verdict { border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; border: 2px solid var(--border); background: var(--panel-2); }
+.pat-verdict.buy { border-color: #1f9d55; background: color-mix(in srgb, #1f9d55 10%, var(--panel)); }
+.pat-verdict.sell { border-color: #d64545; background: color-mix(in srgb, #d64545 10%, var(--panel)); }
+.pat-v-main { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.pat-v-main b { font-size: 26px; letter-spacing: -.02em; }
+.pat-verdict.buy .pat-v-main b { color: #1f9d55; } .pat-verdict.sell .pat-v-main b { color: #d64545; }
+.pat-v-main span { color: var(--muted); font-size: 13.5px; }
+.pat-v-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-top: 10px; }
+.pat-v-kpis > div { background: var(--panel); border-radius: 10px; padding: 8px 10px; display: grid; gap: 1px; }
+.pat-v-kpis span { font-size: 12px; color: var(--muted); font-weight: 600; } .pat-v-kpis b { font-size: 17px; font-variant-numeric: tabular-nums; } .pat-v-kpis small { font-size: 11.5px; color: var(--muted); }
+.pat-chart { margin: 0 0 14px; } .pat-chart svg { width: 100%; height: auto; display: block; background: var(--panel-2); border-radius: 12px; }
+.pat-chart .grid { stroke: var(--border); stroke-width: 1; } .pat-chart .ax { fill: var(--muted); font-size: 11px; }
+.pat-chart .now { stroke: var(--muted); stroke-dasharray: 4 4; }
+.pat-chart .an-past { fill: none; stroke: var(--muted); stroke-width: 1; opacity: .35; }
+.pat-chart .an-fut { fill: none; stroke-width: 1.2; opacity: .45; } .pat-chart .an-fut.up { stroke: #1f9d55; } .pat-chart .an-fut.down { stroke: #d64545; }
+.pat-chart .sel { opacity: 1 !important; stroke-width: 3 !important; }
+.pat-chart .band { fill: var(--accent, #2563eb); opacity: .12; stroke: none; }
+.pat-chart .mean { fill: none; stroke: var(--accent, #2563eb); stroke-width: 3; stroke-dasharray: 6 3; }
+.pat-chart .cur { fill: none; stroke: var(--text); stroke-width: 3; stroke-linejoin: round; }
+.pat-chart figcaption { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; align-items: center; }
+.pat-chart figcaption i { display: inline-block; width: 16px; height: 0; border-top: 3px solid; vertical-align: middle; margin-right: 5px; }
+.pat-chart i.cur { border-color: var(--text); } .pat-chart i.past { border-color: var(--muted); border-top-width: 1px; } .pat-chart i.up { border-color: #1f9d55; } .pat-chart i.down { border-color: #d64545; }
+.pat-chart i.mean { border-color: var(--accent, #2563eb); border-top-style: dashed; } .pat-chart i.band { border: 0; height: 10px; background: var(--accent, #2563eb); opacity: .2; }
+.pat-grid { display: grid; grid-template-columns: 1fr 1.3fr; gap: 16px; margin-bottom: 14px; }
+.pat-grid h4, #patBody h4 { margin: 8px 0; font-size: 15px; }
+.pat-hist { display: flex; align-items: flex-end; gap: 3px; height: 120px; background: var(--panel-2); border-radius: 10px; padding: 8px; }
+.pat-hbar { flex: 1; height: 100%; display: flex; align-items: flex-end; } .pat-hbar i { display: block; width: 100%; border-radius: 3px 3px 0 0; min-height: 2px; }
+.pat-hbar.up i { background: #1f9d55; } .pat-hbar.down i { background: #d64545; }
+.pat-hist-l { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+.pat-valid { background: var(--panel-2); border-radius: 12px; padding: 12px 14px; font-size: 13.5px; }
+.pat-valid.good { border-left: 4px solid #1f9d55; } .pat-valid.meh { border-left: 4px solid #d4a017; }
+.pat-valid h4 { margin: 0 0 6px !important; }
+.pat-eq { width: 100%; height: 90px; display: block; margin-top: 8px; } .pat-eq path { fill: none; stroke: var(--accent, #2563eb); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.pat-v-txt { margin: 8px 0 0; }
+.pat-table tr[data-sel] { cursor: pointer; } .pat-table tr.sel { background: color-mix(in srgb, var(--accent, #2563eb) 12%, transparent); }
+.pat-table td.pos, .pat-scan td.pos { color: #1f9d55; font-weight: 600; } .pat-table td.neg, .pat-scan td.neg { color: #d64545; font-weight: 600; }
+.pat-table td small { color: var(--muted); font-weight: 400; }
+.pat-score { display: inline-block; width: 50px; height: 6px; background: var(--border); border-radius: 3px; margin-right: 6px; vertical-align: middle; overflow: hidden; }
+.pat-score i { display: block; height: 100%; background: var(--accent, #2563eb); }
+.pat-tag { font-size: 11px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; }
+.pat-scan { margin-bottom: 14px; } .pat-scan-row { cursor: pointer; }
+@media (max-width: 760px) { .pat-grid { grid-template-columns: 1fr; } .pat-v-main b { font-size: 21px; } }
+.pat-actions button { width: auto; flex: 0 0 auto; }

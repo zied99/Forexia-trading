@@ -680,3 +680,14 @@ de trading, ce qui la valide et la lance, ou la refuse (voir `docs/pc-trading.md
 Page client : « Suivi » d'un plan lancé (barre de progression qui ne recule jamais vers le gain médian promis, retraits
 marqués, courbe du plan, comparaison avec la simulation). Page admin : onglet « 🔔 Alertes »
 (agent, nouvelles demandes, machines silencieuses via pg_cron) et envoi par e-mail via Resend (clé dans Supabase Vault).
+
+### 🧩 Analyse des patterns
+Bouton « 🧩 Patterns » (en haut) : fenêtre à part qui compare les N dernières bougies d'une paire (cours BCE, courtier MT5
+M15→D1 ou fichier CSV) à toutes les fenêtres de même taille de son historique. Score de ressemblance 0–100 : forme
+(corrélation des cours normalisés), agitation (volatilité), tendance de fond (option), formes inversées (option). Les
+meilleures ressemblances, sans chevauchement, donnent ce qui a suivi H bougies plus tard : superposition sur le motif actuel
+(ramenée à l'échelle et à la volatilité actuelles), moyenne pondérée et fourchette, histogramme, et un avis achat / vente /
+neutre avec probabilité de hausse (face au hasard), mouvement attendu, objectif et stop indicatifs, confiance.
+« Valider la méthode » refait l'analyse à ~120 dates passées avec les seules données connues alors (walk-forward) : bonnes
+directions, moyenne par signal spread déduit, facteur de profit, courbe. « Scanner toutes les paires » classe les avis.
+Moteur : `js/patterns.js` (tests : `tests/patterns-check.js`) ; fenêtre : `js/patterns-ui.js`.
