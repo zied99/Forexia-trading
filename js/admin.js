@@ -198,6 +198,25 @@
         '<td><div class="ad-ctl"><button type="button" class="cl-primary small" data-stopok="' + esc(a.id) + '">Accepter l\'arrêt</button><button type="button" class="cl-ghost small ad-danger" data-stopno="' + esc(a.id) + '">Refuser</button></div></td></tr>').join('') +
       '</tbody></table></div></section>';
   }
+  // levier du FX face au levier du compte : taille réelle des positions (l'EA ne dépasse pas 90 % de la marge libre)
+  let eaMeta = {};
+  const LOT_EUR = { EUR: 100000, USD: 85500, GBP: 117000, CHF: 107000, AUD: 57000, NZD: 52000, CAD: 62000 }; // valeur approximative d'un lot en €
+  function levFit(a, m) {
+    const meta = eaMeta[a.plan_id], i = (m && m.info) || {};
+    if (!meta || !Number(meta.leverage)) return ['', 'Levier du FX inconnu : republiez le plan (⭐) pour le vérifier ici.'];
+    const lfx = Number(meta.leverage) * (Number(meta.exposurePct) || 100) / 100, lacc = Number(i.leverage) || 0, cap = Number(a.capital) || 0;
+    if (!lacc || !cap) return ['', 'Levier du compte inconnu.'];
+    const free = Number(i.marginFree != null ? i.marginFree : i.equity) || 0, eff = Math.min(lfx, (free * 0.9 * lacc) / cap);
+    const base = String(meta.pair || 'EUR/USD').replace('/', '').slice(0, 3).toUpperCase();
+    const lotEur = LOT_EUR[base] || 100000, lotCur = lotEur * ({ USD: 1.17, GBP: 0.86 }[i.currency] || 1);
+    const lots = Math.floor((cap * eff) / lotCur * 100 + 1e-9) / 100, realLev = (lots * lotCur) / cap;
+    const fx = '1:' + num(lfx, 0), ac = '1:' + num(lacc, 0);
+    if (lots < 0.01) return ['bad', '✗ FX ' + fx + ', compte ' + ac + ' : ≈ ' + num((cap * eff) / lotCur, 3) + ' lot, sous le minimum de 0,01 : le plan ne tradera pas (capital ou levier trop petit).'];
+    const loss = Math.round((1 - realLev / lfx) * 100);
+    if (loss >= 3) return ['warn', '⚠ FX ' + fx + ', compte ' + ac + ' : ≈ ' + num(lots, 2) + ' lot, levier réel ≈ 1:' + num(realLev, 1) + ' (' + (eff < lfx - 1e-9 ? 'marge du compte' : 'arrondi au 0,01 lot') + ') : gains et pertes ≈ ' + loss + ' % plus petits que le backtest.'];
+    return ['ok', '✓ FX ' + fx + ', compte ' + ac + ' : ≈ ' + num(lots, 2) + ' lot, comme le backtest.'];
+  }
+  function fitHtml(a, mid) { const m = machines.find((x) => x.id === mid), [cls, txt] = levFit(a, m); return '<small class="ad-fit ' + cls + '" data-fit="' + esc(a.id) + '">' + esc(txt) + '</small>'; }
   function requestsHtml() {
     const L = pending();
     if (!L.length) return stopRequestsHtml();
@@ -205,13 +224,13 @@
     const opt = (a) => accs.map((m) => {
       const i = m.info, free = freeOf(m), ok = free >= (Number(a.capital) || 0);
       return '<option value="' + esc(m.id) + '"' + (ok ? '' : ' disabled') + '>' + (i.tradeMode === 'réel' ? 'Réel' : 'Démo') + ' · compte ' + esc(i.login) + ' · ' + esc(m.name || m.id) +
-        ' · disponible ' + cur(Math.max(0, free), i.currency) + (ok ? '' : ' (insuffisant)') + '</option>';
+        (i.leverage ? ' · levier 1:' + esc(i.leverage) : '') + ' · disponible ' + cur(Math.max(0, free), i.currency) + (ok ? '' : ' (insuffisant)') + '</option>';
     }).join('');
     return '<section class="ad-requests"><div class="ad-sub"><h2>Demandes à attribuer <span class="cl-count">' + L.length + '</span></h2></div>' +
       '<p class="ad-muted">Plans activés par les clients. Choisissez le compte de trading : le plan y est lié, validé, et l\'agent le lance.</p>' +
       '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan demandé</th><th>Capital</th><th>Perte max</th><th>Demandé le</th><th class="l">Compte de trading</th><th></th></tr></thead><tbody>' +
       L.map((a) => '<tr><td class="l"><b>' + esc(a.label || a.plan_id) + '</b><small>' + esc(a.plan_id || '') + '</small></td><td>' + cur(a.capital, 'EUR') + '</td><td>' + esc((a.data && a.data.maxLossPct) || 50) + ' %</td>' +
-        '<td>' + fdate(a.started_at) + '</td><td class="l">' + (accs.length ? '<select class="ad-acc" data-acc="' + esc(a.id) + '">' + opt(a) + '</select>' : '<span class="ad-badge warn">Aucun compte relié</span>') + '</td>' +
+        '<td>' + fdate(a.started_at) + '</td><td class="l">' + (accs.length ? '<select class="ad-acc" data-acc="' + esc(a.id) + '">' + opt(a) + '</select>' + fitHtml(a, (accs.find((m) => freeOf(m) >= (Number(a.capital) || 0)) || accs[0]).id) : '<span class="ad-badge warn">Aucun compte relié</span>') + '</td>' +
         '<td><div class="ad-ctl">' + (accs.length ? '<button type="button" class="cl-primary small" data-assign="' + esc(a.id) + '">Attribuer et lancer</button>' : '') +
         '<button type="button" class="cl-ghost small ad-danger" data-refuse="' + esc(a.id) + '">Refuser</button></div></td></tr>').join('') + '</tbody></table></div></section>' + stopRequestsHtml();
   }
@@ -236,6 +255,7 @@
     const chosen = Array.from(document.querySelectorAll('#adOverview [data-acc]')).map((x) => [x.dataset.acc, x.value]);
     $('adOverview').innerHTML = h;
     chosen.forEach(([id, v]) => { const x = document.querySelector('#adOverview [data-acc="' + id + '"]'); if (x && Array.from(x.options).some((o) => o.value === v && !o.disabled)) x.value = v; });
+    document.querySelectorAll('#adOverview [data-acc]').forEach(updateFit);
     open.forEach((id) => { const d = document.querySelector('#adOverview [data-mid="' + id + '"] details'); if (d) d.open = true; });
   }
 
@@ -403,6 +423,7 @@
     try {
       [machines, acts, settings] = await Promise.all([C.listMachines(), C.listActivations(), C.listSettings().catch(() => [])]);
       await loadAlerts().catch(() => {});
+      if (pending().length) { try { eaMeta = Object.fromEntries((await C.listPlanEas()).map((e) => [e.plan_id, e])); } catch (e) { /* sans levier du FX */ } }
       const needSnaps = full || Date.now() - snapAt > 5 * 60e3;
       await Promise.all(machines.map(async (m) => {
         // opérations : tout la première fois, ensuite seulement les nouvelles (fusion par ticket)
@@ -505,7 +526,8 @@
       const a = acts.find((x) => x.id === as.dataset.assign), sel = document.querySelector('[data-acc="' + as.dataset.assign + '"]'), m = sel && machines.find((x) => x.id === sel.value);
       if (!a || !m || (sel.selectedOptions[0] && sel.selectedOptions[0].disabled)) return toast('Choisissez un compte avec assez de capital disponible.');
       const i = m.info;
-      if (!confirm('Attribuer « ' + (a.label || a.plan_id) + ' » (' + cur(a.capital, i.currency) + ') au compte ' + (i.tradeMode === 'réel' ? 'RÉEL ' : 'démo ') + i.login + ' (' + (m.name || m.id) + ') ?\nL\'agent le lance dès que les conditions sont réunies.')) return;
+      const fit = levFit(a, m);
+      if (!confirm('Attribuer « ' + (a.label || a.plan_id) + ' » (' + cur(a.capital, i.currency) + ') au compte ' + (i.tradeMode === 'réel' ? 'RÉEL ' : 'démo ') + i.login + ' (' + (m.name || m.id) + ') ?\n\n' + fit[1] + '\n\nL\'agent le lance dès que les conditions sont réunies.')) return;
       try {
         await C.updateActivation(a.id, { machine_id: m.id, status: 'attente', reason: 'Attribué : lancement par l\'agent', approved_at: new Date().toISOString(),
           data: Object.assign({}, a.data || {}, { account: { login: i.login, server: i.server || '', tradeMode: i.tradeMode || '' } }) });
@@ -583,7 +605,14 @@
       try { await C.deleteMachine(f.dataset.forget); delete ops[f.dataset.forget]; delete lastAt[f.dataset.forget]; toast('Machine retirée.'); await refresh(true); } catch (e) { toast(e.message); }
     }
   });
+  function updateFit(sel) {
+    const a = acts.find((x) => x.id === sel.dataset.acc), f = document.querySelector('#adOverview [data-fit="' + sel.dataset.acc + '"]');
+    if (!a || !f) return;
+    const [cls, txt] = levFit(a, machines.find((x) => x.id === sel.value));
+    f.className = 'ad-fit ' + cls; f.textContent = txt;
+  }
   $('adOverview').addEventListener('change', async (ev) => {
+    if (ev.target.dataset && ev.target.dataset.acc) return updateFit(ev.target);
     const k = ev.target.dataset && ev.target.dataset.set;
     if (!k) return;
     const [mid, key] = k.split('|'), on = ev.target.checked;

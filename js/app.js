@@ -4088,7 +4088,7 @@
       let h = 2166136261; for (let k = 0; k < ea.code.length; k++) { h ^= ea.code.charCodeAt(k); h = Math.imul(h, 16777619); }
       const tf = (/input ENUM_TIMEFRAMES InpTimeframe = (PERIOD_\w+)/.exec(ea.code) || [])[1] || 'PERIOD_D1';
       return { fileName: ea.fileName, code: ea.code, hash: (h >>> 0).toString(16).padStart(8, '0'), pair: fx.strategy.pair || c.pair || 'EUR/USD', timeframe: tf,
-        strategy: fx.strategy.name, fxId: fx.id, at: new Date().toISOString() };
+        strategy: fx.strategy.name, fxId: fx.id, leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, at: new Date().toISOString() };
     }
   }
   // ---------- Chercheur de FX : essaie les combinaisons (stratégie × levier × retrait) et propose les plans proches des critères ----------

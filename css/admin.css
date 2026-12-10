@@ -148,3 +148,5 @@
 .ad-mail-help { color: var(--pv-muted); font-size: 13.5px; }
 .ad-simple { background: var(--pv-up-soft); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; font-size: 14.5px; }
 .ad-simple ol { margin: 8px 0; }
+.ad-fit { display: block; margin-top: 5px; font-size: 12.5px; color: var(--pv-muted); max-width: 420px; white-space: normal; }
+.ad-fit.ok { color: var(--pv-up); } .ad-fit.warn { color: var(--pv-warn); } .ad-fit.bad { color: var(--pv-down); font-weight: 600; }

@@ -186,7 +186,7 @@
       await rest('POST', 'machine_settings?on_conflict=machine_id', [Object.assign({ machine_id: machineId, updated_at: now() }, patch)], 'resolution=merge-duplicates,return=minimal');
     },
     async putPlanEa(planId, ea) { await rest('POST', 'plan_eas?on_conflict=plan_id', [{ plan_id: planId, ea: ea, updated_at: now() }], 'resolution=merge-duplicates,return=minimal'); },
-    async listPlanEas() { return rest('GET', 'plan_eas?select=plan_id,updated_at,ea->>hash,ea->>fileName,ea->>pair,ea->>timeframe'); },
+    async listPlanEas() { return rest('GET', 'plan_eas?select=plan_id,updated_at,ea->>hash,ea->>fileName,ea->>pair,ea->>timeframe,ea->>leverage,ea->>exposurePct'); },
     async listOpsByMagic(machineId, magics) {
       if (!magics.length) return [];
       return rest('GET', 'trade_ops?select=*&machine_id=eq.' + enc(machineId) + '&magic=in.(' + magics.map(Number).join(',') + ')&order=at.asc&limit=10000');
