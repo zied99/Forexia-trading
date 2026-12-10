@@ -149,7 +149,9 @@
     h += '<div class="cl-bar-track"><div class="cl-bar-fill" style="width:' + g.pct.toFixed(1) + '%"></div>' +
       g.marks.map((w) => '<i class="cl-bar-wd" style="left:' + Math.min(100, (w.gain / g.target) * 100).toFixed(1) + '%" title="Retrait"></i>').join('') + '</div>';
     if (big) {
-      h += '<div class="cl-bar-labels"><span>Départ</span><span class="cl-bar-cur" style="left:' + Math.max(22, Math.min(74, g.pct)).toFixed(1) + '%">' + Math.round(g.pct) + ' %' + (g.over ? ' · atteint' : '') + '</span><span>Objectif</span></div>';
+      const goal = g.med != null ? ' (' + (g.med >= 100 ? '+' : '−') + PV.num1.format(Math.abs(g.med - 100)) + ' %)' : '';
+      h += '<div class="cl-bar-labels"><span>Départ<small>' + PV.money.format(g.cap) + '</small></span><span class="cl-bar-cur" style="left:' + Math.max(22, Math.min(70, g.pct)).toFixed(1) + '%">' + Math.round(g.pct) + ' %' + (g.over ? ' · atteint' : '') + '</span>' +
+        '<span class="cl-bar-goal">Objectif<small>' + PV.money.format(g.cap + g.target) + goal + '</small></span></div>';
       if (g.marks.length) h += '<div class="cl-bar-wds">' + g.marks.map((w) => '<span style="left:' + Math.max(6, Math.min(94, (w.gain / g.target) * 100)).toFixed(1) + '%">retrait</span>').join('') + '</div>';
     }
     else h += '<small>' + (g.over ? 'objectif atteint' : Math.round(g.pct) + ' % du chemin') + '</small>';

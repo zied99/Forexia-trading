@@ -1,4 +1,4 @@
-@import url("planview.css?v=1.2.124");
+@import url("planview.css?v=1.2.125");
 :root {
   --pv-bg: #f5f3ee; --pv-panel: #ffffff; --pv-soft: #f1efe9; --pv-text: #13231f; --pv-muted: #5f6b67; --pv-border: #e4e0d6;
   --pv-accent: #0f6e56; --pv-accent-ink: #ffffff; --pv-accent-ink2: #0f6e56; --pv-accent-soft: #d5ece4;
@@ -181,3 +181,7 @@ button { font: inherit; }
 .cl-ai-ctx pre { white-space: pre-wrap; font-size: 12px; max-height: 220px; overflow: auto; background: var(--pv-soft); border-radius: 10px; padding: 10px; margin: 8px 0 0; }
 .cl-ai-acts { flex-wrap: wrap; align-items: center; } .cl-ai-acts .ad-sp { flex: 1; }
 @media (max-width: 640px) { .cl-ai-grid { grid-template-columns: 1fr; } .cl-ai-acts button { flex: 1 1 45%; } .cl-ai-btn { order: 2; } }
+.cl-bar-labels > span:not(.cl-bar-cur) { display: grid; gap: 1px; }
+.cl-bar-labels small { font-weight: 600; font-size: 12.5px; color: var(--pv-muted); }
+.cl-bar-goal { text-align: right; } .cl-bar-goal small { color: var(--pv-accent-ink2) !important; font-size: 13.5px !important; font-weight: 800 !important; }
+.cl-bar-labels { min-height: 38px; }
