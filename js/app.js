@@ -253,6 +253,8 @@
   let lastFocusedRule = $('longEntry');
   const BRIDGE_URL = 'http://127.0.0.1:8787';
   const BRIDGE_MIN = '1.7'; // version minimale de la passerelle attendue par cette page
+  const BRIDGE_LATEST = '1.9'; // dernière version publiée (bridge/forexia_bridge.py) : proposée en mise à jour
+  const vNum = (v) => String(v || '0').split('.').map(Number).reduce((t, x, i) => t + x / Math.pow(1000, i), 0);
   let bridgeToken = '';
   try { bridgeToken = localStorage.getItem('forexia.bridgeToken') || ''; } catch (e) { /* ignoré */ }
   let csvBars = null, csvName = '';
@@ -1166,19 +1168,23 @@
   let bridgeTerms = [];
   async function brokerStatus() {
     $('brokerConnectBox').hidden = true;
+    $('bridgeLatest').textContent = BRIDGE_LATEST;
     $('brokerState').textContent = 'recherche…'; $('brokerState').className = 'pill';
     try {
       if (!bridgeToken) throw Object.assign(new Error('token'), { code: 401 });
       const st = await bridgeCall('GET', '/status');
       bridgeTerms = st.terminals || [];
       if (!bridgeTerms.length) throw new Error('MT5 introuvable');
-      const old = !st.version || st.version < BRIDGE_MIN;
+      const old = !st.version || vNum(st.version) < vNum(BRIDGE_MIN);
       if (!dbOn) dbConnect();
       $('brokerState').textContent = old ? 'passerelle à mettre à jour (v' + (st.version || '?') + ')' : 'connectée (v' + st.version + ')';
       $('brokerState').className = 'pill ' + (old ? 'ko' : 'ok');
       if (old) { $('brokerConnectBox').hidden = false; }
-      if (!old && st.version >= '1.9') loadBrokerSymbols();
-      else if (!old) $('brokerState').textContent += ' · mettez la passerelle à jour (1.9) pour voir toutes vos paires';
+      if (!old && vNum(st.version) >= vNum('1.9')) loadBrokerSymbols();
+      else if (!old) $('brokerState').textContent += ' · mettez la passerelle à jour pour voir toutes vos paires';
+      const behind = vNum(st.version) < vNum(BRIDGE_LATEST);
+      $('bridgeUpd').hidden = !behind;
+      if (behind) $('bridgeUpd').innerHTML = '⬆ <b>Mise à jour disponible</b> : vous avez la ' + esc(st.version || '?') + ', la ' + BRIDGE_LATEST + ' est prête. Téléchargez <b>forexia_bridge.py</b> ci-dessous, remplacez l\'ancien fichier dans le dossier de la passerelle, fermez sa fenêtre noire et relancez <b>demarrer-passerelle.bat</b>.';
     } catch (e) {
       $('brokerState').textContent = e.code === 401 ? 'à connecter' : e.message === 'MT5 introuvable' ? 'MT5 introuvable' : 'passerelle non détectée';
       $('brokerState').className = 'pill ko';
@@ -2668,9 +2674,9 @@
       const terms = st.terminals || [];
       $('bridgeTerminal').innerHTML = terms.map((t) => '<option value="' + esc(t.id) + '">' + esc(t.name) + ' — ' + esc(t.dataDir) + '</option>').join('');
       if (!terms.length) { bridgeState('MT5 introuvable', 'ko'); $('bridgeSetup').hidden = false; return; }
-      bridgeState(st.version && st.version < BRIDGE_MIN ? 'passerelle à mettre à jour' : 'connectée', st.version && st.version < BRIDGE_MIN ? 'ko' : 'ok');
+      bridgeState(st.version && vNum(st.version) < vNum(BRIDGE_MIN) ? 'passerelle à mettre à jour' : 'connectée', st.version && vNum(st.version) < vNum(BRIDGE_MIN) ? 'ko' : 'ok');
       if (!dbOn) dbConnect();
-      if (st.version && st.version < BRIDGE_MIN) { $('bridgeSetup').hidden = false; }
+      if (st.version && vNum(st.version) < vNum(BRIDGE_MIN)) { $('bridgeSetup').hidden = false; }
       $('bridgeReady').hidden = false;
     } catch (e) {
       bridgeState(e.code === 401 ? 'code incorrect' : 'erreur', 'ko');

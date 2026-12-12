@@ -1173,3 +1173,4 @@ table.eval.batch-table td.name { white-space: normal; max-width: 220px; min-widt
 .pat-scan { margin-bottom: 14px; } .pat-scan-row { cursor: pointer; }
 @media (max-width: 760px) { .pat-grid { grid-template-columns: 1fr; } .pat-v-main b { font-size: 21px; } }
 .pat-actions button { width: auto; flex: 0 0 auto; }
+.bridge-upd { display: block; margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: 13px; }
