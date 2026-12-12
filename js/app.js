@@ -253,7 +253,7 @@
   let lastFocusedRule = $('longEntry');
   const BRIDGE_URL = 'http://127.0.0.1:8787';
   const BRIDGE_MIN = '1.7'; // version minimale de la passerelle attendue par cette page
-  const BRIDGE_LATEST = '1.9'; // dernière version publiée (bridge/forexia_bridge.py) : proposée en mise à jour
+  const BRIDGE_LATEST = '1.9.1'; // dernière version publiée (bridge/forexia_bridge.py) : proposée en mise à jour
   const vNum = (v) => String(v || '0').split('.').map(Number).reduce((t, x, i) => t + x / Math.pow(1000, i), 0);
   let bridgeToken = '';
   try { bridgeToken = localStorage.getItem('forexia.bridgeToken') || ''; } catch (e) { /* ignoré */ }

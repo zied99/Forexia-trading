@@ -67,7 +67,7 @@ def symbol_select(s, on): return s in ("GBPUSD", "EURUSD")
 def _sym(name, b, q, calc=0, vis=True, digits=5): return NS(name=name, currency_base=b, currency_profit=q, trade_calc_mode=calc, digits=digits, point=10 ** -digits, spread=12, visible=vis, trade_mode=4, path="Forex\\" + name)
 ALL = [_sym("EURUSD", "EUR", "USD"), _sym("EURUSD.pro", "EUR", "USD", vis=False), _sym("GBPJPY", "GBP", "JPY", digits=3), _sym("USDSEK", "USD", "SEK"),
        _sym("XAUUSD", "XAU", "USD", calc=2), _sym("US500", "USD", "USD", calc=2), _sym("EURPLN.m", "EUR", "PLN"), _sym("BTCUSD", "BTC", "USD", calc=2)]
-def symbols_get(pattern=None): return ALL if pattern is None else [NS(name="GBPUSD.m")]
+def symbols_get(pattern=None): return ALL if pattern is None else [NS(name="AUDCAD")] if "AUDCAD" in pattern else [NS(name="GBPUSD.m")]
 def symbol_info(s): return NS(digits=5, point=0.00001, trade_contract_size=100000, volume_min=0.01, volume_max=100, volume_step=0.01,
     swap_mode=1, swap_long=-7.5, swap_short=1.2, swap_rollover3days=3, currency_base="GBP", currency_profit="USD", trade_stops_level=0, spread=12)
 def account_info(): return NS(currency="EUR", leverage=100, server="MetaQuotes-Demo", company="MetaQuotes", trade_mode=0, margin_so_so=50.0)
@@ -192,6 +192,8 @@ def main():
     st, js, _ = call("POST", "/bars", {"terminalId": tid, "symbol": "XAUUSD", "timeframe": "D1", "from": "2023-01-01", "to": "2024-12-31"})
     check("symbole absent : symboles proches proposés", js.get("ok") is False and "GBPUSD.m" in js.get("message", ""), js)
 
+    st, js, _ = call("POST", "/bars", {"terminalId": tid, "symbol": "AUDCAD", "timeframe": "D1", "from": "2023-01-01", "to": "2024-12-31", "intrabar": False})
+    check("symbole existant mais refusé par l'Observation du marché : bougies quand même", js.get("ok") is True and len(js.get("bars", [])) == 730, js.get("message"))
     st, js, _ = call("POST", "/symbols", {"terminalId": tid})
     pairs = {x["pair"]: x["name"] for x in js.get("symbols", [])}
     check("liste des paires Forex du courtier (sans or, indices ni crypto ; variante visible retenue)",

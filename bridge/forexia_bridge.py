@@ -28,7 +28,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.9"
+VERSION = "1.9.1"
 DEFAULT_PORT = 8787
 PAGE_ORIGIN = "https://zied99.github.io"
 FILE_RE = re.compile(r"^Forexia_[A-Za-z0-9_]{1,60}\.mq5$")
@@ -334,6 +334,17 @@ def broker_symbols(args, term, body):
         mt5.shutdown()
 
 
+def _select_symbol(mt5, symbol):
+    """Ajoute le symbole à l'Observation du marché. MT5 refuse parfois juste après la connexion (synchronisation en cours,
+    liste pleine) alors que le symbole existe : nouvel essai, puis on continue si le symbole exact figure chez le courtier."""
+    import time
+    for k in range(3):
+        if mt5.symbol_select(symbol, True):
+            return True
+        time.sleep(0.4 * (k + 1))
+    return any(x.name == symbol for x in (mt5.symbols_get(symbol) or []))
+
+
 def broker_bars(args, term, body):
     from datetime import datetime, timezone
     symbol, tf = str(body.get("symbol", "")), str(body.get("timeframe", "D1"))
@@ -349,9 +360,10 @@ def broker_bars(args, term, body):
     if not mt5.initialize(path=term["terminal"]) if term["terminal"] else not mt5.initialize():
         return {"ok": False, "message": "Connexion à MetaTrader 5 impossible (%s). MT5 est-il installé et connecté à votre compte ?" % (mt5.last_error(),)}
     try:
-        if not mt5.symbol_select(symbol, True):
+        if not _select_symbol(mt5, symbol):
+            err = mt5.last_error()
             similar = [x.name for x in (mt5.symbols_get("*" + symbol[:6] + "*") or [])][:10]
-            return {"ok": False, "message": "Symbole « %s » introuvable chez votre courtier." % symbol
+            return {"ok": False, "message": "Symbole « %s » introuvable chez votre courtier (MT5 : %s)." % (symbol, err)
                     + (" Symboles proches : " + ", ".join(similar) if similar else "")}
         info, acc = mt5.symbol_info(symbol), mt5.account_info()
         if info is None or acc is None:
