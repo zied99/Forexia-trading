@@ -209,6 +209,7 @@ function settingsOf(m, md) {
   const w = m.withdraw || {};
   const s = {
     capital: m.capital || 10000, leverage: m.leverage || 10, exposurePct: m.exposurePct || 100,
+    maxLossPct: m.maxLossPct != null ? Number(m.maxLossPct) || 0 : 50, // perte maximale, comme l'EA d'un plan (défaut 50 %, 0 = jamais)
     spreadPips: m.spreadPips != null ? m.spreadPips : D.TYPICAL_SPREAD[md.pair] || 1, pair: md.pair, startIndex: md.startIndex, timeframe: md.timeframe,
     sizing: m.sizing || 'backtest', fixedLots: m.fixedLots || 0.1, riskPct: m.riskPct || 1, commissionPerLot: m.commissionPerLot || 0,
   };
@@ -247,7 +248,7 @@ function record(strat, m, md, res) {
     at: new Date().toISOString(), name: strat.name, pair: md.pair, from: String(md.bars[res.startIndex].date).slice(0, 10), to: String(md.bars[md.bars.length - 1].date).slice(0, 10),
     data: md.label, leverage: m.leverage || 10, capital: m.capital || 10000, returnPct: s.returnPct, maxDrawdownPct: s.maxDrawdownPct, winRate: s.winRate, trades: s.trades,
     profitFactor: Number.isFinite(s.profitFactor) ? s.profitFactor : null, withdrawn: s.totalWithdrawn || 0, source: 'mcp',
-    strategy: strategyView(strat), config: { pair: md.pair, source: md.source, leverage: m.leverage || 10, capital: m.capital || 10000, exposurePct: m.exposurePct || 100,
+    strategy: strategyView(strat), config: { pair: md.pair, source: md.source, leverage: m.leverage || 10, capital: m.capital || 10000, exposurePct: m.exposurePct || 100, maxLossPct: m.maxLossPct != null ? Number(m.maxLossPct) || 0 : 50,
       dateFrom: iso(md.range.start), dateTo: iso(md.range.end), withdraw: { on: !!(w.pct > 0 || w.mode === 'periodic'), mode: w.mode || 'threshold', pct: w.pct, share: w.share, when: w.when, every: w.every, days: w.days, type: w.type, value: w.value } },
   };
   e.key = e.at + '|' + e.name + '|' + Math.random().toString(36).slice(2, 7);
@@ -330,6 +331,7 @@ const marketSchema = {
     symbol: { type: 'string', description: 'broker : symbole MT5 (ex. EURUSD)' }, timeframe: { type: 'string', enum: ['M15', 'M30', 'H1', 'H4', 'D1'] },
     news: { type: 'object', description: 'Filtre des annonces économiques (calendrier MT5, passerelle requise) : {before, after (minutes), mode: block|close, impact: high|medium}' },
     intrabar: { type: 'boolean' }, spreadMode: { type: 'string', enum: ['real', 'fixed', 'add'] }, maxLots: { type: 'number' }, maxSpreadPips: { type: 'number' },
+    maxLossPct: { type: 'number', description: 'perte maximale en % du capital de départ : position fermée et arrêt des trades (comme l\'EA d\'un plan). Défaut 50, 0 = jamais' },
   },
 };
 const durationSchema = { type: 'object', description: 'Durée des périodes aléatoires : {kind: exact|min|max|any, months}', properties: { kind: { type: 'string', enum: ['exact', 'min', 'max', 'any'] }, months: { type: 'number' } } };
@@ -523,13 +525,13 @@ const TOOLS = [
     inputSchema: obj({
       strategy: strategySchema, pair: { type: 'string' }, timeframe: { type: 'string', enum: ['M1', 'M5', 'M15', 'M30', 'H1', 'H4', 'D1', 'W1'] },
       sizing: { type: 'string', enum: ['backtest', 'fixed', 'risk'] }, fixedLots: { type: 'number' }, riskPct: { type: 'number' }, maxLots: { type: 'number' }, maxSpreadPips: { type: 'number' },
-      leverage: { type: 'number' }, exposurePct: { type: 'number' }, news: { type: 'object', description: '{enabled, mode: block|close, before, after, impact: high|medium}' },
+      leverage: { type: 'number' }, exposurePct: { type: 'number' }, maxLossPct: { type: 'number', description: 'perte maximale en % : positions fermées et EA arrêté (0 = jamais)' }, news: { type: 'object', description: '{enabled, mode: block|close, before, after, impact: high|medium}' },
       outputPath: { type: 'string' }, includeCode: { type: 'boolean', description: 'renvoyer le code (défaut : oui si pas de outputPath)' },
     }, ['strategy']),
     handler: async (a) => {
       const s = resolveStrategy(a.strategy);
       const ea = F.mql5.generate(s, { pair: a.pair || 'EUR/USD', timeframe: 'PERIOD_' + (a.timeframe || 'D1'), sizing: a.sizing || 'fixed', fixedLots: a.fixedLots || 0.01, riskPct: a.riskPct || 1,
-        maxLots: a.maxLots || 1, maxSpreadPips: a.maxSpreadPips != null ? a.maxSpreadPips : 5, leverage: a.leverage || 10, exposurePct: a.exposurePct || 100, news: a.news });
+        maxLots: a.maxLots || 1, maxSpreadPips: a.maxSpreadPips != null ? a.maxSpreadPips : 5, leverage: a.leverage || 10, exposurePct: a.exposurePct || 100, maxLossPct: a.maxLossPct || 0, news: a.news });
       const out = { fileName: ea.fileName, magic: ea.magic };
       if (a.outputPath) { const p = path.resolve(a.outputPath.endsWith('.mq5') ? a.outputPath : path.join(a.outputPath, ea.fileName)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, '﻿' + ea.code); out.writtenTo = p; }
       if (a.includeCode !== false && (!a.outputPath || a.includeCode)) out.code = ea.code;

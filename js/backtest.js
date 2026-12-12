@@ -49,6 +49,9 @@
     const span = (i) => (i + 1 < n ? tm[i + 1] - tm[i] : i > 0 ? tm[i] - tm[i - 1] : 86400);
     const commission = settings.commissionPerLot || 0;
     const diag = { signals: 0, paused: 0, newsBlocked: 0, lotsTooSmall: 0, spreadDelayed: 0, spreadMissed: 0, orderFailed: 0 };
+    // Perte maximale (% du capital de départ, retraits comptés comme gardés) : position fermée et plus aucun trade, comme l'EA d'un plan.
+    const maxLoss = settings.maxLossPct > 0 && settings.maxLossPct < 100 ? settings.maxLossPct / 100 : 0;
+    let halted = null; // {date, value} une fois la perte maximale atteinte
 
     let cash = settings.capital;
     let pos = null; // {dir, entryPrice, entryIndex, notional, margin, cost, sl, tp}
@@ -59,7 +62,7 @@
     function pnlAt(price) { return pos.notional * pos.dir * (price / pos.entryPrice - 1); }
 
     function open(dir, i) {
-      if (cash <= 0) return;
+      if (cash <= 0 || halted) return;
       diag.signals++;
       // Annonce économique pendant la bougie d'entrée : pas de nouvelle position.
       if (news.active && news.hits(tm[i], tm[i] + span(i))) { diag.newsBlocked++; return; }
@@ -104,6 +107,7 @@
     }
 
     const wd = makeWithdrawals(settings, bars);
+    function halt(i) { if (!halted) { halted = { date: bars[i].date, value: cash + wd.taken() }; pending = null; } }
     let barsInMarket = 0;
     for (let i = start; i < n; i++) {
       const bar = bars[i];
@@ -126,10 +130,12 @@
         const hit = (level) => level !== null && (pos.dir > 0 ? worst <= level : worst >= level);
         const fill = (level) => (pos.dir > 0 ? Math.min(bar.open, level) : Math.max(bar.open, level));
         // le niveau défavorable le plus proche est touché en premier
-        const slFirst = pos.sl !== null && (pos.dir > 0 ? pos.sl >= liq : pos.sl <= liq);
-        if (slFirst && hit(pos.sl)) close(i, fill(pos.sl), 'Stop-loss');
-        else if (hit(liq)) close(i, fill(liq), 'Margin call');
-        else if (pos.sl !== null && hit(pos.sl)) close(i, fill(pos.sl), 'Stop-loss');
+        // perte maximale : prix où « compte + retraits » atteint capital × (1 − perte max)
+        const lossLv = maxLoss ? pos.entryPrice * (1 + (settings.capital * (1 - maxLoss) - wd.taken() - cash) / (pos.notional * pos.dir)) : null;
+        // le niveau défavorable touché en premier est le plus proche du prix d'entrée
+        const lvls = [[pos.sl, 'Stop-loss'], [liq, 'Margin call'], [lossLv, 'Perte maximale']].filter(([lv]) => lv !== null && Number.isFinite(lv) && hit(lv));
+        lvls.sort((a, b) => (pos.dir > 0 ? b[0] - a[0] : a[0] - b[0]));
+        if (lvls.length) { close(i, fill(lvls[0][0]), lvls[0][1]); if (lvls[0][1] === 'Perte maximale') halt(i); }
         else {
           // Objectifs favorables : take-profit et, en mode « retrait dès le seuil », le prix où le compte atteint le seuil.
           // Le plus proche du prix d'entrée est touché en premier.
@@ -147,16 +153,20 @@
       // 3) fin de période : on solde la position
       if (i === n - 1) {
         if (pos) close(i, bar.close, 'Fin de période');
-      } else if (!ruined) {
+      } else if (!ruined && !halted) {
         // 4) signaux à la clôture -> exécution à l'ouverture suivante
         pending = decide(S, i, pos, pause, diag, strategy);
       }
+      // hors position (frais, retraits…) : perte maximale atteinte à la clôture
+      if (maxLoss && !pos && !halted && cash + wd.taken() <= settings.capital * (1 - maxLoss) + 1e-9) halt(i);
       equity.push(pos ? cash + pnlAt(bar.close) : cash);
       dates.push(bar.date);
       wd.mark();
     }
 
-    return wd.finish({ trades: trades, equity: equity, dates: dates, startIndex: start, ruined: ruined, diag: diag }, barsInMarket);
+    const res = wd.finish({ trades: trades, equity: equity, dates: dates, startIndex: start, ruined: ruined, diag: diag }, barsInMarket);
+    res.stats.maxLossHit = halted; res.stats.maxLossPct = maxLoss * 100;
+    return res;
   }
 
   /**
@@ -207,6 +217,7 @@
     };
     return {
       immediate: immediate, target: base * (1 + threshold), periodic: periodic,
+      taken: () => total, // retraits cumulés (comptés dans la perte maximale)
       /** À l'ouverture de la bougie i : retrait régulier si l'échéance est atteinte. locked = marge des positions ouvertes. */
       // Appelé à l'ouverture de chaque bougie, puis de nouveau entre une sortie et une nouvelle entrée sur la même bougie.
       // Comme chez un courtier, seule la marge libre peut être retirée : sinon le retrait attend (prochaine clôture).

@@ -67,6 +67,9 @@
     const diag = { signals: 0, paused: 0, newsBlocked: 0, spreadDelayed: 0, spreadMissed: 0, lotsTooSmall: 0, orderFailed: 0 };
 
     let balance = s.capital, pos = null, pending = null, ruined = false, barsInMarket = 0, subIdx = 0;
+    // Perte maximale (% du capital de départ, retraits comptés comme gardés) : comme l'EA d'un plan, position fermée et arrêt.
+    const maxLoss = s.maxLossPct > 0 && s.maxLossPct < 100 ? s.maxLossPct / 100 : 0;
+    let halted = null;
     const trades = [], equity = [], dates = [];
     const wd = F.backtest.makeWithdrawals(s, bars);
 
@@ -97,6 +100,7 @@
       const entry = roundTo(dir > 0 ? bid + spread : bid, spec.digits);
       const d = T.distances(strategy, A ? A[i - 1] : NaN, pip);
       if (s.sizing === 'risk' && !(d.sl > 0)) notes.add('Mode risque sans stop-loss : lots fixes utilisés.');
+      if (halted) return;
       const lots = lotsFor(entry, t, balance, d.sl);
       if (lots <= 0) { diag.lotsTooSmall++; notes.add('Ordres annulés : taille inférieure au minimum du courtier (' + vmin + ' lot).'); return; }
       pos = {
@@ -141,7 +145,15 @@
       // prix vus par la position : bid pour un achat, ask (bid + spread) pour une vente
       const o = pos.dir > 0 ? b.open : b.open + spr, hi = pos.dir > 0 ? b.high : b.high + spr, lo = pos.dir > 0 ? b.low : b.low + spr;
       const worse = pos.dir > 0 ? lo : hi, better = pos.dir > 0 ? hi : lo;
-      if (pos.sl !== null && (pos.dir > 0 ? worse <= pos.sl : worse >= pos.sl)) {
+      // perte maximale : prix (vu par la position) où « compte + retraits » atteint capital × (1 − perte max)
+      const lossLv = maxLoss ? pos.entry + (pos.dir * (s.capital * (1 - maxLoss) - wd.taken() - balance - pos.swap + pos.comm)) / (C * pos.lots * conv(b.t)) : null;
+      const lossHit = lossLv !== null && Number.isFinite(lossLv) && (pos.dir > 0 ? worse <= lossLv : worse >= lossLv);
+      const slHit = pos.sl !== null && (pos.dir > 0 ? worse <= pos.sl : worse >= pos.sl);
+      if (lossHit && (!slHit || (pos.dir > 0 ? lossLv > pos.sl : lossLv < pos.sl))) {
+        close(i, first && (pos.dir > 0 ? o <= lossLv : o >= lossLv) ? o : roundTo(lossLv, spec.digits), 'Perte maximale', b.t);
+        halt(i); return;
+      }
+      if (slHit) {
         close(i, first && (pos.dir > 0 ? o <= pos.sl : o >= pos.sl) ? o : pos.sl, 'Stop-loss', b.t); return;
       }
       // Objectifs favorables : take-profit et, en mode « retrait dès le seuil », le prix où le compte atteint le seuil ;
@@ -161,6 +173,7 @@
       if (pos.sl !== before && pos.sl !== null) pos.sl = roundTo(pos.sl, spec.digits);
     }
 
+    function halt(i) { if (!halted) { halted = { date: bars[i].date, value: balance + wd.taken() }; pending = null; } }
     for (let i = start; i < n; i++) {
       const bar = bars[i], tNext = i + 1 < n ? bars[i + 1].t : Infinity;
       const subs = [];
@@ -200,15 +213,17 @@
       const last = subs[subs.length - 1];
       if (i === n - 1) {
         if (pos) close(i, pos.dir > 0 ? bar.close : roundTo(bar.close + sp(last), spec.digits), 'Fin de période', bar.t);
-      } else if (!ruined) {
+      } else if (!ruined && !halted) {
         pending = F.backtest.decide(S, i, pos, pause, diag, strategy);
       }
+      if (maxLoss && !pos && !halted && balance + wd.taken() <= s.capital * (1 - maxLoss) + 1e-9) halt(i);
       equity.push(pos ? balance + pnlAt(pos.dir > 0 ? bar.close : bar.close + sp(last), bar.t) : balance);
       dates.push(bar.date);
       wd.mark();
     }
     const res = wd.finish({ trades: trades, equity: equity, dates: dates, startIndex: start, ruined: ruined, notes: [...notes], diag: diag }, barsInMarket);
     res.stats.totalSwap = trades.reduce((a, t) => a + t.swap, 0);
+    res.stats.maxLossHit = halted; res.stats.maxLossPct = maxLoss * 100;
     return res;
   }
 

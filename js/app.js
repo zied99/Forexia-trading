@@ -436,7 +436,7 @@
   function currentConfig() {
     return {
       pair: $('pair').value, leverage: Number($('leverage').value), capital: Number($('capital').value),
-      exposurePct: Number($('exposure').value), spreadPips: Number($('spread').value) || 0,
+      exposurePct: Number($('exposure').value), spreadPips: Number($('spread').value) || 0, maxLossPct: Number($('maxLoss').value) || 0,
       period: periodValue(), randomSpan: $('randomSpan').value, dateFrom: $('dateFrom').value, dateTo: $('dateTo').value, source: sourceValue(),
       estimateWicks: $('estimateWicks').checked,
       withdraw: { on: $('withdrawOn').checked, pct: $('withdrawPct').value, share: $('withdrawShare').value, when: $('withdrawWhen').value,
@@ -453,6 +453,7 @@
     if (LEVERAGES.includes(c.leverage)) $('leverage').value = String(c.leverage);
     if (c.capital) $('capital').value = c.capital;
     if (c.exposurePct) $('exposure').value = c.exposurePct;
+    if (c.maxLossPct !== undefined) $('maxLoss').value = c.maxLossPct; // anciennes configurations : réglage actuel conservé
     if (c.spreadPips !== undefined) $('spread').value = c.spreadPips;
     const per = document.querySelector('input[name=period][value="' + c.period + '"]');
     if (per) { per.checked = true; syncPeriodUI(); }
@@ -716,7 +717,7 @@
     if (!c) return '';
     const per = c.period === 'custom' ? 'du ' + frDate(c.dateFrom) + ' au ' + frDate(c.dateTo) : PERIOD_LABEL[c.period];
     return c.pair + ' · levier 1:' + c.leverage + ' · capital ' + money.format(c.capital) +
-      (c.exposurePct !== 100 ? ' · exposition ' + c.exposurePct + ' %' : '') + ' · ' + per;
+      (c.exposurePct !== 100 ? ' · exposition ' + c.exposurePct + ' %' : '') + (c.maxLossPct > 0 ? ' · perte max ' + c.maxLossPct + ' %' : '') + ' · ' + per;
   }
   function describeSaved(s) {
     let d = 'Enregistrée le ' + (s.savedAt ? new Date(s.savedAt).toLocaleDateString('fr-FR') : '?');
@@ -1453,7 +1454,7 @@
           ' au ' + frDate(all[all.length - 1].date.slice(0, 10)) + '.');
       }
       const settings = {
-        capital, leverage, exposurePct: exposure, spreadPips: spread, pair, startIndex, timeframe: loaded.timeframe || 'D1',
+        capital, leverage, exposurePct: exposure, spreadPips: spread, pair, startIndex, timeframe: loaded.timeframe || 'D1', maxLossPct: Number($('maxLoss').value) || 0,
         sizing: $('brokerSizing').value, fixedLots: Number($('brokerLots').value) || 0.01, riskPct: Number($('brokerRisk').value) || 1,
         commissionPerLot: Number($('commission').value) || 0,
       };
@@ -1491,6 +1492,7 @@
       const warnings = [];
       if (loaded.warning) warnings.push(loaded.warning);
       if (loaded.info) warnings.push({ info: true, html: loaded.info });
+      if (result.stats.maxLossHit) warnings.push('<b>Perte maximale de ' + result.stats.maxLossPct + ' % atteinte le ' + frDate(String(result.stats.maxLossHit.date).slice(0, 10)) + '</b> : position fermée, plus aucun trade ensuite (comme l\'EA d\'un plan).');
       if (leverage > 30) warnings.push({ info: true, html: 'Levier 1:' + leverage + ' : en Europe, le levier est plafonné à 1:30 sur les grandes paires pour un particulier. Vérifiez le levier réel de votre compte.' });
       if (startIndex < 200) warnings.push('Historique antérieur limité (' + startIndex + ' bougies) : les indicateurs à longue période (ex. EMA 200) peuvent être indisponibles en début de test.');
       if (strat.style === 'scalping' && sourceValue() !== 'csv' && !(loaded.broker && loaded.timeframe !== 'D1')) {
@@ -2590,7 +2592,7 @@
   function deployOptions() {
     const { strat, settings, config } = lastRunCtx;
     return {
-      pair: settings.pair, leverage: settings.leverage, exposurePct: settings.exposurePct, capital: settings.capital,
+      pair: settings.pair, leverage: settings.leverage, exposurePct: settings.exposurePct, capital: settings.capital, maxLossPct: settings.maxLossPct || 0,
       periodLabel: config.period === 'custom' ? 'du ' + frDate(config.dateFrom) + ' au ' + frDate(config.dateTo) : PERIOD_LABEL[config.period],
       stats: lastRun && lastRun.stats, timeframe: $('depTimeframe').value, sizing: $('depSizing').value,
       fixedLots: Number($('depLots').value) || 0.01, riskPct: Number($('depRisk').value) || 1,
@@ -4167,7 +4169,7 @@
     const c = fx.strategy.config || {}, br = c.broker || {};
     {
       const ea = F.mql5.generate(Object.assign({}, strat, { name: fx.strategy.name }), {
-        pair: fx.strategy.pair || c.pair || 'EUR/USD', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, capital: fx.capital,
+        pair: fx.strategy.pair || c.pair || 'EUR/USD', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, capital: fx.capital, maxLossPct: Number(c.maxLossPct) || 0,
         periodLabel: 'FX « ' + fx.name + ' »', stats: null, timeframe: 'PERIOD_' + (br.tf || 'D1'), sizing: 'backtest', fixedLots: Number(br.lots) || 0.01, riskPct: Number(br.risk) || 1,
         maxLots: Number(br.maxLots) || 10, maxSpreadPips: br.maxSpread != null && br.maxSpread !== '' ? Number(br.maxSpread) : 5,
         news: { enabled: !!(c.news && c.news.on), mode: (c.news && c.news.mode) || 'block', before: (c.news && c.news.before) || 0, after: (c.news && c.news.after) || 0, impact: (c.news && c.news.impact) || 'high' },
@@ -4265,7 +4267,7 @@
         let data;
         try { data = await minerBars(pair); } catch (e) { if (pairs.length === 1) throw e; skipped.push(pair + ' : ' + e.message); continue; }
         const base = {
-          capital: o.budget, exposurePct: Number($('exposure').value) || 100, spreadPips: Number($('spread').value) || 0, pair: pair, timeframe: data.tf || 'D1',
+          capital: o.budget, exposurePct: Number($('exposure').value) || 100, maxLossPct: Number($('maxLoss').value) || 0, spreadPips: Number($('spread').value) || 0, pair: pair, timeframe: data.tf || 'D1',
           sizing: $('brokerSizing').value, fixedLots: Number($('brokerLots').value) || 0.01, riskPct: Number($('brokerRisk').value) || 1, commissionPerLot: Number($('commission').value) || 0,
         };
         if (data.broker) Object.assign(base, { broker: data.broker, symbol: data.symbol, spreadMode: $('spreadMode').value, maxLots: Number($('brokerMaxLots').value) || 1, maxSpreadPips: Number($('brokerMaxSpread').value) || 0 });

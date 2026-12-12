@@ -177,7 +177,7 @@ module.exports = function fxTools(ctx) {
   function marketOfEntry(e) {
     const c = e.config || {}, b = c.broker || {}, w = c.withdraw || {};
     const m = { pair: e.pair || c.pair, source: c.source || (/simul/i.test(e.data || '') ? 'synthetic' : /MT5/.test(e.data || '') ? 'broker' : 'online'), capital: Number(c.capital || e.capital) || 10000,
-      leverage: Number(c.leverage || e.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, estimateWicks: c.estimateWicks !== false, commissionPerLot: Number(c.commission || c.commissionPerLot) || 0 };
+      leverage: Number(c.leverage || e.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, maxLossPct: c.maxLossPct != null ? Number(c.maxLossPct) || 0 : 0, estimateWicks: c.estimateWicks !== false, commissionPerLot: Number(c.commission || c.commissionPerLot) || 0 };
     if (c.spreadPips != null && c.spreadPips !== '') m.spreadPips = Number(c.spreadPips);
     // Le mode de spread n'etait pas enregistre : une simulation lancee avec « reel + X pips » ou « spread fixe »
     // etait rechargee au spread reel, et build_fx / vary_batch rendaient les chiffres d'un autre reglage.
@@ -208,7 +208,7 @@ module.exports = function fxTools(ctx) {
       trades: s.trades, winRate: s.winRate, maxDrawdownPct: s.maxDrawdownPct, profitFactor: Number.isFinite(s.profitFactor) ? s.profitFactor : null,
       rules: [strat.longEntry, strat.longExit, strat.shortEntry, strat.shortExit, strat.stopLossPips, strat.takeProfitPips].concat(TM.map((f) => strat[f] || 0)).join('|'),
       strategy: Object.assign({}, strat), source: 'mcp',
-      config: { pair: h.pair, leverage: se.leverage, capital: se.capital, exposurePct: m.exposurePct || 100, spreadPips: se.spreadPips, period: 'custom', dateFrom: dayOf(bars[st]), dateTo: dayOf(bars[bars.length - 1]),
+      config: { pair: h.pair, leverage: se.leverage, capital: se.capital, exposurePct: m.exposurePct || 100, maxLossPct: se.maxLossPct, spreadPips: se.spreadPips, period: 'custom', dateFrom: dayOf(bars[st]), dateTo: dayOf(bars[bars.length - 1]),
         source: h.source, estimateWicks: m.estimateWicks !== false, commission: m.commissionPerLot || 0, csvPath: m.csvPath, spreadMode: m.spreadMode || 'real',
         sizing: m.sizing || 'backtest', fixedLots: m.fixedLots, riskPct: m.riskPct, maxLots: m.maxLots, maxSpreadPips: m.maxSpreadPips, intrabar: m.intrabar !== false,
         withdraw: { on: !!(w.pct > 0 || w.mode === 'periodic'), mode: w.mode || 'threshold', pct: w.pct, share: w.share, when: w.when, every: w.every, days: w.days, type: w.type, value: w.value },
@@ -843,7 +843,7 @@ module.exports = function fxTools(ctx) {
           delete base.startIndex;
           let r;
           try { r = await FC.minePair({ bars: h.bars, base: base, pair: pair, strats: strats, levs: levs, mechs: mechs, o: o, K: K, dataLabel: h.label, synthetic: !!h.synthetic, score: score, eras: eraStore.get().length ? eraStore.get() : undefined,
-            config: { pair: pair, source: h.source, capital: o.budget, exposurePct: m.exposurePct || 100, spreadPips: base.spreadPips, estimateWicks: m.estimateWicks !== false, commission: m.commissionPerLot || 0, period: 'custom' } }); }
+            config: { pair: pair, source: h.source, capital: o.budget, exposurePct: m.exposurePct || 100, maxLossPct: base.maxLossPct, spreadPips: base.spreadPips, estimateWicks: m.estimateWicks !== false, commission: m.commissionPerLot || 0, period: 'custom' } }); }
           catch (e) { if (pairs.length === 1) throw e; skipped.push(pair + ' : ' + e.message); continue; }
           synthetic = synthetic || !!h.synthetic; found.push(...r.found); screened += r.screened; created += r.created.length; done += r.done; combos += r.combos;
         }
@@ -997,7 +997,7 @@ module.exports = function fxTools(ctx) {
         const savedS = store.strategies().find((x) => x.name === fx.strategy.name), newer = savedS && verSig(savedS) !== verSig(fx.strategy.data);
         const useS = newer && a.latest !== false ? savedS : fx.strategy.data;
         const r = await callTool('generate_ea', { strategy: Object.assign(strategyView(useS), { name: fx.strategy.name }), pair: fx.strategy.pair || c.pair || 'EUR/USD',
-          timeframe: a.timeframe || br.tf || 'D1', sizing: 'backtest', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, maxLots: a.maxLots || Number(br.maxLots) || 10,
+          timeframe: a.timeframe || br.tf || 'D1', sizing: 'backtest', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, maxLossPct: Number(c.maxLossPct) || 0, maxLots: a.maxLots || Number(br.maxLots) || 10,
           outputPath: a.outputPath, includeCode: a.includeCode });
         return Object.assign({ fx: fx.name, capital: Math.round(fx.capital), withdrawal: fx.income.desc + ' (à faire à la main)',
           strategyVersion: newer ? (a.latest !== false ? 'version actuelle (plus récente que le FX : à signaler à l\'utilisateur, et refaire le FX pour qu\'il corresponde)' : 'version du FX (une version plus récente existe)') : 'version du FX (à jour)',

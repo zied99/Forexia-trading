@@ -52,7 +52,7 @@ const SYN = { pair: 'EUR/USD', source: 'synthetic', dateFrom: '2019-01-01', date
   await test('mêmes résultats que le moteur du site', async () => {
     for (const f of ['indicators', 'expr', 'trade', 'backtest', 'data', 'presets']) require(path.join(__dirname, '..', 'js', f + '.js'));
     const Fx = globalThis.Forexia, r = Fx.data.customRange('2019-01-01', '2020-12-31'), bars = Fx.data.generateSynthetic('EUR/USD', r.fetchStart, r.end);
-    const res = Fx.backtest.runBacktest(bars, Fx.presets.list.find((x) => x.id === 'macd'), { capital: 10000, leverage: 10, exposurePct: 100, spreadPips: 1, pair: 'EUR/USD', startIndex: Fx.data.indexFrom(bars, r.start), sizing: 'backtest' });
+    const res = Fx.backtest.runBacktest(bars, Fx.presets.list.find((x) => x.id === 'macd'), { capital: 10000, leverage: 10, exposurePct: 100, spreadPips: 1, pair: 'EUR/USD', startIndex: Fx.data.indexFrom(bars, r.start), sizing: 'backtest', maxLossPct: 50 }); // perte maximale par défaut de l'agent
     ok(Math.abs(Math.round(res.stats.returnPct * 100) / 100 - bt.stats.returnPct) < 1e-9, res.stats.returnPct + ' vs ' + bt.stats.returnPct);
   });
   await test('random_batch (durée fixe 6 mois)', async () => {

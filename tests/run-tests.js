@@ -300,6 +300,16 @@ test('Calendrier économique : entrée bloquée ou position fermée', () => {
   const rb = BK.runBrokerBacktest(bb, strat, Object.assign({}, brokerSet, { news: { times: [t0 + 86400 * 2 + 3600], before: 30, after: 30, mode: 'close' } }), { spec: brokerSpec });
   eq(rb.trades[0].reason, 'Annonce'); eq(rb.trades[0].exitIndex, 5);
 });
+test('Perte maximale : position fermée au niveau, puis plus aucun trade (deux moteurs)', () => {
+  const rows = [[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 0.9, 0.92], [0.92, 1, 0.92, 1], [1, 1, 1, 1], [1, 1, 1, 1]];
+  const strat = { longEntry: 'CLOSE == 1' };
+  const r = B.runBacktest(ohlc(rows), strat, Object.assign({}, base, { maxLossPct: 30 }));
+  eq(r.trades.length, 1); eq(r.trades[0].reason, 'Perte maximale'); near(r.trades[0].exitPrice, 0.97, 1e-9);
+  near(r.stats.returnPct, -30, 1e-6); eq(r.stats.maxLossHit.date, '2024-02-03');
+  eq(B.runBacktest(ohlc(rows), strat, base).trades.length > 1, true); // sans perte maximale : il continue
+  const rb = BK.runBrokerBacktest(withT(ohlc(rows)), strat, Object.assign({}, brokerSet, { maxLossPct: 30 }), { spec: brokerSpec });
+  eq(rb.trades.length, 1); eq(rb.trades[0].reason, 'Perte maximale'); near(rb.trades[0].exitPrice, 1 - 3000 / 90000, 1e-5); // 0,9 lot (90 % de la marge libre) near(rb.stats.returnPct, -30, 1e-6);
+});
 test('Commission par lot et taille au risque (moteur standard)', () => {
   const rows = [[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 0.99, 0.99], [0.99, 0.99, 0.99, 0.99]];
   const strat = { longEntry: 'DAY == 2', stopLossPips: 50 };

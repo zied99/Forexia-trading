@@ -978,7 +978,7 @@ input bool InpAllowRealAccount = false; // Autoriser le trading sur un compte R�
 input group "Plan Forexia (rempli par l'agent Forexia)"
 input string InpPlanId = ""; // Identifiant du plan (vide = EA lancé à la main)
 input double InpPlanCapital = 0; // Capital du plan : taille des positions calculée dessus (0 = valeur du compte)
-input double InpPlanMaxLossPct = 0; // Arrêt du plan au-delà de cette perte en % du capital (0 = jamais)
+input double InpPlanMaxLossPct = ${o.maxLossPct > 0 ? o.maxLossPct : 0}; // Perte maximale en % du capital (du plan, sinon du compte au lancement) : positions fermées, EA arrêté (0 = jamais)
 
 #define FX_NAME ${mqlString(name)}
 #define FX_PAIR ${mqlString(pairCode)}
@@ -1002,6 +1002,7 @@ datetime g_newsFrom = 0, g_newsTo = 0;
 string   g_comment = FX_COMMENT;          // commentaire des ordres (identifiant du plan si lancé par l'agent)
 double   g_planRealized = 0.0;            // résultat réalisé du plan (opérations de ce numéro magique)
 bool     g_planHalted = false;            // perte maximale atteinte : plan arrêté
+double   g_baseCap = 0;                   // capital de référence de la perte maximale (plan, sinon compte au lancement)
 
 //--- FX-CALC-BEGIN
 ${CALC_LIB}
@@ -1127,15 +1128,16 @@ void FxPlanWrite(const double eq)
 // Contrôle du plan (toutes les 30 s) : perte maximale, puis état pour l'agent.
 void FxPlanCheck()
   {
-   if(StringLen(InpPlanId) == 0 && InpPlanCapital <= 0.0) return;
+   bool plan = StringLen(InpPlanId) > 0 || InpPlanCapital > 0.0;
+   if(!plan && InpPlanMaxLossPct <= 0.0) return;
    double eq = FxEquity();
-   if(!g_planHalted && InpPlanCapital > 0.0 && InpPlanMaxLossPct > 0.0 && eq <= InpPlanCapital * (1.0 - InpPlanMaxLossPct / 100.0))
+   if(!g_planHalted && g_baseCap > 0.0 && InpPlanMaxLossPct > 0.0 && eq <= g_baseCap * (1.0 - InpPlanMaxLossPct / 100.0))
      {
       g_planHalted = true;
-      PrintFormat("Perte maximale du plan atteinte (valeur %.2f pour un capital de %.2f) : positions fermées, plan arrêté.", eq, InpPlanCapital);
+      PrintFormat("Perte maximale atteinte (valeur %.2f pour un capital de %.2f) : positions fermées, EA arrêté.", eq, g_baseCap);
       FxCloseAll();
      }
-   FxPlanWrite(eq);
+   if(plan) FxPlanWrite(eq);
    if(g_planHalted) ExpertRemove();
   }
 
@@ -1513,9 +1515,13 @@ int OnInit()
    g_last = "en attente de la prochaine bougie";
    FxStatus();
    PrintFormat("%s démarré sur %s (%s).", FX_NAME, _Symbol, EnumToString(InpTimeframe));
-   if(StringLen(InpPlanId) > 0 || InpPlanCapital > 0.0)
+   g_baseCap = InpPlanCapital > 0.0 ? InpPlanCapital : AccountInfoDouble(ACCOUNT_EQUITY);
+   if(StringLen(InpPlanId) > 0 || InpPlanCapital > 0.0 || InpPlanMaxLossPct > 0.0)
      {
-      PrintFormat("Plan %s : capital %.2f, perte maximale %.1f %%, numéro magique %I64u.", InpPlanId, InpPlanCapital, InpPlanMaxLossPct, InpMagic);
+      if(StringLen(InpPlanId) > 0 || InpPlanCapital > 0.0)
+         PrintFormat("Plan %s : capital %.2f, perte maximale %.1f %%, numéro magique %I64u.", InpPlanId, InpPlanCapital, InpPlanMaxLossPct, InpMagic);
+      else
+         PrintFormat("Perte maximale %.1f %% de %.2f (valeur du compte au lancement).", InpPlanMaxLossPct, g_baseCap);
       EventSetTimer(30);
       FxPlanCheck();
      }
