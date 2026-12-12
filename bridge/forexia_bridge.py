@@ -28,7 +28,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.8"
+VERSION = "1.9"
 DEFAULT_PORT = 8787
 PAGE_ORIGIN = "https://zied99.github.io"
 FILE_RE = re.compile(r"^Forexia_[A-Za-z0-9_]{1,60}\.mq5$")
@@ -296,6 +296,42 @@ def _rates(mt5, symbol, tf_const, start, end):
     if rates is None:
         return []
     return [[int(r["time"]), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), int(r["spread"])] for r in rates]
+
+
+FX_CURRENCIES = {"EUR", "USD", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD", "SEK", "NOK", "DKK", "PLN", "HUF", "CZK", "TRY",
+                 "ZAR", "MXN", "SGD", "HKD", "CNH", "ILS", "RON", "THB", "RUB", "ISK", "BGN", "HRK"}
+
+
+def broker_symbols(args, term, body):
+    """Paires Forex proposées par le courtier (majeures, croisées, exotiques) : nom exact dans MT5, décimales, spread."""
+    try:
+        mt5 = _mt5_module(args)
+    except ImportError:
+        return {"ok": False, "needPackage": True, "message": "Module Python « MetaTrader5 » absent : relancez demarrer-passerelle.bat."}
+    if not mt5.initialize(path=term["terminal"]) if term["terminal"] else not mt5.initialize():
+        return {"ok": False, "message": "Connexion à MetaTrader 5 impossible (%s)." % (mt5.last_error(),)}
+    try:
+        best = {}
+        for s in mt5.symbols_get() or []:
+            name = s.name
+            base, prof = getattr(s, "currency_base", ""), getattr(s, "currency_profit", "")
+            m = re.match(r"^([A-Z]{3})([A-Z]{3})", name.upper())
+            if not m or base not in FX_CURRENCIES or prof not in FX_CURRENCIES or base == prof:
+                continue
+            if getattr(s, "trade_calc_mode", 0) not in (0, 5):  # 0 = Forex, 5 = Forex sans levier
+                continue
+            if (m.group(1), m.group(2)) != (base, prof):
+                continue
+            pair = base + "/" + prof
+            row = {"name": name, "pair": pair, "path": getattr(s, "path", ""), "digits": s.digits, "point": s.point,
+                   "spread": s.spread, "visible": bool(s.visible), "tradeMode": s.trade_mode}
+            cur = best.get(pair)
+            # plusieurs variantes (EURUSD, EURUSD.pro…) : la visible, puis la plus courte
+            if cur is None or (row["visible"], -len(name)) > (cur["visible"], -len(cur["name"])):
+                best[pair] = row
+        return {"ok": True, "symbols": sorted(best.values(), key=lambda r: r["pair"])}
+    finally:
+        mt5.shutdown()
 
 
 def broker_bars(args, term, body):
@@ -756,7 +792,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, db_action(self.server.args, path[4:], body))
             except (ValueError, sqlite3.Error, OSError) as e:
                 return self._send(200, {"ok": False, "message": str(e)})
-        actions = {"/deploy": deploy, "/test": run_test, "/attach": attach, "/bars": broker_bars, "/experts": list_experts, "/calendar/export": calendar_export}
+        actions = {"/deploy": deploy, "/test": run_test, "/attach": attach, "/bars": broker_bars, "/symbols": broker_symbols, "/experts": list_experts, "/calendar/export": calendar_export}
         if path not in actions:
             return self._send(404, {"ok": False, "message": "Inconnu."})
         if not self._authorized():

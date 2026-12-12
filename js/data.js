@@ -5,14 +5,25 @@
 (function (root) {
   'use strict';
 
-  const PAIRS = [
-    'EUR/USD', 'GBP/USD', 'USD/JPY', 'USD/CHF', 'AUD/USD', 'USD/CAD', 'NZD/USD',
-    'EUR/GBP', 'EUR/JPY', 'GBP/JPY', 'EUR/CHF', 'AUD/JPY', 'EUR/AUD', 'GBP/CHF',
-  ];
+  // Paires Forex : 7 majeures, 21 croisées (les 8 grandes devises entre elles), exotiques courantes.
+  // Avec la source « courtier MT5 », la liste réelle du courtier s'y ajoute (paires absentes de cette liste).
+  const PAIR_GROUPS = {
+    majeures: ['EUR/USD', 'GBP/USD', 'USD/JPY', 'USD/CHF', 'AUD/USD', 'USD/CAD', 'NZD/USD'],
+    croisees: ['EUR/GBP', 'EUR/JPY', 'EUR/CHF', 'EUR/AUD', 'EUR/CAD', 'EUR/NZD', 'GBP/JPY', 'GBP/CHF', 'GBP/AUD', 'GBP/CAD', 'GBP/NZD',
+      'AUD/JPY', 'AUD/CHF', 'AUD/CAD', 'AUD/NZD', 'CAD/JPY', 'CAD/CHF', 'CHF/JPY', 'NZD/JPY', 'NZD/CHF', 'NZD/CAD'],
+    exotiques: ['USD/SEK', 'USD/NOK', 'USD/DKK', 'USD/PLN', 'USD/HUF', 'USD/CZK', 'USD/TRY', 'USD/ZAR', 'USD/MXN', 'USD/SGD', 'USD/HKD',
+      'EUR/SEK', 'EUR/NOK', 'EUR/DKK', 'EUR/PLN', 'EUR/HUF', 'EUR/CZK', 'EUR/TRY', 'EUR/ZAR', 'EUR/MXN'],
+  };
+  const PAIRS = [].concat(PAIR_GROUPS.majeures, PAIR_GROUPS.croisees, PAIR_GROUPS.exotiques);
+  // cours habituels (données simulées seulement)
   const TYPICAL = {
-    'EUR/USD': 1.08, 'GBP/USD': 1.27, 'USD/JPY': 150, 'USD/CHF': 0.88, 'AUD/USD': 0.66, 'USD/CAD': 1.36,
-    'NZD/USD': 0.61, 'EUR/GBP': 0.85, 'EUR/JPY': 162, 'GBP/JPY': 190, 'EUR/CHF': 0.95, 'AUD/JPY': 99,
-    'EUR/AUD': 1.64, 'GBP/CHF': 1.12,
+    'EUR/USD': 1.08, 'GBP/USD': 1.27, 'USD/JPY': 150, 'USD/CHF': 0.88, 'AUD/USD': 0.66, 'USD/CAD': 1.36, 'NZD/USD': 0.61,
+    'EUR/GBP': 0.85, 'EUR/JPY': 162, 'EUR/CHF': 0.95, 'EUR/AUD': 1.64, 'EUR/CAD': 1.47, 'EUR/NZD': 1.78, 'GBP/JPY': 190, 'GBP/CHF': 1.12,
+    'GBP/AUD': 1.93, 'GBP/CAD': 1.73, 'GBP/NZD': 2.09, 'AUD/JPY': 99, 'AUD/CHF': 0.58, 'AUD/CAD': 0.90, 'AUD/NZD': 1.09, 'CAD/JPY': 110,
+    'CAD/CHF': 0.65, 'CHF/JPY': 170, 'NZD/JPY': 91, 'NZD/CHF': 0.54, 'NZD/CAD': 0.83,
+    'USD/SEK': 10.5, 'USD/NOK': 10.6, 'USD/DKK': 6.9, 'USD/PLN': 4.0, 'USD/HUF': 360, 'USD/CZK': 23, 'USD/TRY': 33, 'USD/ZAR': 18.5,
+    'USD/MXN': 18, 'USD/SGD': 1.34, 'USD/HKD': 7.8, 'EUR/SEK': 11.3, 'EUR/NOK': 11.6, 'EUR/DKK': 7.46, 'EUR/PLN': 4.3, 'EUR/HUF': 390,
+    'EUR/CZK': 25, 'EUR/TRY': 35, 'EUR/ZAR': 20, 'EUR/MXN': 19.5,
   };
   const PERIODS = { '1m': 1, '2m': 2, '3m': 3, '6m': 6, '1y': 12, '2y': 24 };
   const WARMUP_DAYS = 800; // historique supplémentaire pour initialiser les indicateurs (EMA 200, SMA 400 du long terme…)
@@ -204,9 +215,15 @@
     return TF.reduce((best, x) => (Math.abs(Math.log(x[0] / m)) < Math.abs(Math.log(best[0] / m)) ? x : best))[1];
   }
   // Spreads habituels (pips) d'un courtier standard, utilisés par défaut.
+  // spread habituel en pips (repère par défaut ; la source courtier MT5 utilise les vrais spreads bougie par bougie)
   const TYPICAL_SPREAD = {
     'EUR/USD': 1.0, 'GBP/USD': 1.5, 'USD/JPY': 1.2, 'USD/CHF': 1.6, 'AUD/USD': 1.4, 'USD/CAD': 1.8, 'NZD/USD': 1.9,
     'EUR/GBP': 1.6, 'EUR/JPY': 2.0, 'GBP/JPY': 3.0, 'EUR/CHF': 2.0, 'AUD/JPY': 2.2, 'EUR/AUD': 2.6, 'GBP/CHF': 3.2,
+    'EUR/CAD': 2.6, 'EUR/NZD': 3.6, 'GBP/AUD': 3.4, 'GBP/CAD': 3.6, 'GBP/NZD': 4.6, 'AUD/CHF': 2.4, 'AUD/CAD': 2.4, 'AUD/NZD': 2.6,
+    'CAD/JPY': 2.4, 'CAD/CHF': 2.6, 'CHF/JPY': 2.8, 'NZD/JPY': 2.6, 'NZD/CHF': 3.0, 'NZD/CAD': 3.0,
+    'USD/SEK': 30, 'USD/NOK': 30, 'USD/DKK': 15, 'USD/PLN': 25, 'USD/HUF': 25, 'USD/CZK': 30, 'USD/TRY': 120, 'USD/ZAR': 90,
+    'USD/MXN': 60, 'USD/SGD': 3.5, 'USD/HKD': 4, 'EUR/SEK': 30, 'EUR/NOK': 30, 'EUR/DKK': 10, 'EUR/PLN': 25, 'EUR/HUF': 25,
+    'EUR/CZK': 30, 'EUR/TRY': 150, 'EUR/ZAR': 100, 'EUR/MXN': 70,
   };
 
   /** Index de la première barre dont la date >= start (les barres précédentes servent d'historique). */
@@ -250,6 +267,6 @@
 
   root.Forexia.data = {
     TF_SECONDS, TF_ORDER, barTime, resample,
-    PAIRS, PERIODS, ECB_FIRST_DATE, TYPICAL_SPREAD, WICK_FACTOR, periodRange, customRange, estimateWicks, hasRealRange, detectTimeframe, fetchFrankfurter, generateSynthetic, parseCSV, indexFrom, barsFromCloses, iso, addMonths,
+    PAIRS, PAIR_GROUPS, PERIODS, ECB_FIRST_DATE, TYPICAL_SPREAD, WICK_FACTOR, periodRange, customRange, estimateWicks, hasRealRange, detectTimeframe, fetchFrankfurter, generateSynthetic, parseCSV, indexFrom, barsFromCloses, iso, addMonths,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

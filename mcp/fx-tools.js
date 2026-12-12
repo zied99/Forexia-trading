@@ -816,7 +816,7 @@ module.exports = function fxTools(ctx) {
         const mechs = FC.minerMechs(o); if (!mechs.length) fail('Acceptez au moins une manière de retirer (prefs).');
         const strats = a.strategies && a.strategies.length ? a.strategies.map(resolveStrategy)
           : F.presets.list.map((p) => Object.assign({}, p)).concat(a.includeSaved === false ? [] : store.strategies().map((s) => { try { return resolveStrategy(s); } catch (e) { return null; } }).filter(Boolean)).filter((s) => s.longEntry || s.shortEntry);
-        const levs = FC.MINER_LEV.filter((l) => l <= o.maxLev), K = { fast: 12, normal: 20, deep: 40 }[o.effort] || 20, pairs = o.pair === '*' ? D.PAIRS.slice() : [o.pair];
+        const levs = FC.MINER_LEV.filter((l) => l <= o.maxLev), K = { fast: 12, normal: 20, deep: 40 }[o.effort] || 20, pairs = o.pair === '*' ? D.PAIR_GROUPS.majeures.concat(D.PAIR_GROUPS.croisees) : [o.pair];
         const found = [], skipped = [], t0 = Date.now();
         let screened = 0, created = 0, done = 0, combos = 0, synthetic = false;
         const score = (fx, oo, w) => FC.minerScore(fx, oo, w);

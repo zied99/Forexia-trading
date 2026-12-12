@@ -262,7 +262,19 @@
   function fillSelect(sel, items, selected) {
     sel.innerHTML = items.map((it) => '<option value="' + esc(it.value) + '"' + (it.value === selected ? ' selected' : '') + '>' + esc(it.label) + '</option>').join('');
   }
-  fillSelect($('pair'), F.data.PAIRS.map((p) => ({ value: p, label: p })), 'EUR/USD');
+  // Paires Forex groupées ; avec la source « courtier MT5 », seules celles du courtier sont proposées (nom exact du symbole).
+  let brokerFx = null; // Map paire → {name, digits, spread…} lue par la passerelle (/symbols)
+  function fillPairs(selected) {
+    const G = F.data.PAIR_GROUPS, onBroker = brokerFx && sourceValue() === 'broker';
+    const extra = brokerFx ? [...brokerFx.keys()].filter((p) => !F.data.PAIRS.includes(p)).sort() : [];
+    extra.forEach((p) => F.data.PAIRS.push(p));
+    const others = F.data.PAIRS.filter((p) => !G.majeures.includes(p) && !G.croisees.includes(p) && !G.exotiques.includes(p));
+    const opt = (p) => { const absent = onBroker && !brokerFx.has(p); return absent ? '' : '<option value="' + esc(p) + '"' + (p === selected ? ' selected' : '') + '>' + esc(p) + '</option>'; };
+    const grp = (label, list) => { const h = list.map(opt).join(''); return h ? '<optgroup label="' + esc(label) + '">' + h + '</optgroup>' : ''; };
+    $('pair').innerHTML = grp('Majeures', G.majeures) + grp('Croisées', G.croisees) + grp('Exotiques', G.exotiques) + grp('Autres paires du courtier', others);
+    if (selected && ![...$('pair').options].some((o) => o.value === selected)) $('pair').value = 'EUR/USD';
+  }
+  fillPairs('EUR/USD');
   fillSelect($('leverage'), LEVERAGES.map((l) => ({ value: String(l), label: '1:' + l })), '10');
 
   function refreshPresetSelect(selected) {
@@ -1129,12 +1141,15 @@
     if (src === 'broker') brokerStatus();
   }
   document.querySelectorAll('input[name=source]').forEach((r) => r.addEventListener('change', updateWicksField));
+  document.querySelectorAll('input[name=source]').forEach((r) => r.addEventListener('change', () => { const cur = $('pair').value; fillPairs(cur); if ($('pair').value !== cur) $('pair').dispatchEvent(new Event('change')); }));
   $('pair').addEventListener('change', () => {
     if (!(sourceValue() === 'csv' && csvMeta && csvMeta.spreadPips)) $('spread').value = F.data.TYPICAL_SPREAD[$('pair').value] || 1.5;
     syncBrokerSymbol(true);
   });
   // Le symbole MT5 suit la paire choisie ; un suffixe du courtier (GBPUSD.m, GBPUSDpro…) est conservé.
   function syncBrokerSymbol(force) {
+    const known = brokerFx && brokerFx.get($('pair').value);
+    if (known) { if (force || $('brokerSymbol').value.trim() !== known.name) $('brokerSymbol').value = known.name; return; }
     const code = $('pair').value.replace('/', ''), cur = $('brokerSymbol').value.trim();
     if (force || !cur || cur.toUpperCase().indexOf(code) !== 0) {
       const suffix = /^[A-Z]{6}(.*)$/i.exec(cur);
@@ -1162,11 +1177,23 @@
       $('brokerState').textContent = old ? 'passerelle à mettre à jour (v' + (st.version || '?') + ')' : 'connectée (v' + st.version + ')';
       $('brokerState').className = 'pill ' + (old ? 'ko' : 'ok');
       if (old) { $('brokerConnectBox').hidden = false; }
+      if (!old && st.version >= '1.9') loadBrokerSymbols();
+      else if (!old) $('brokerState').textContent += ' · mettez la passerelle à jour (1.9) pour voir toutes vos paires';
     } catch (e) {
       $('brokerState').textContent = e.code === 401 ? 'à connecter' : e.message === 'MT5 introuvable' ? 'MT5 introuvable' : 'passerelle non détectée';
       $('brokerState').className = 'pill ko';
       $('brokerConnectBox').hidden = false;
     }
+  }
+  async function loadBrokerSymbols() {
+    try {
+      const r = await bridgeCall('POST', '/symbols', { terminalId: (bridgeTerms[0] || {}).id });
+      if (!r.ok || !r.symbols) return;
+      brokerFx = new Map(r.symbols.map((x) => [x.pair, x]));
+      const cur = $('pair').value;
+      fillPairs(cur); syncBrokerSymbol(true);
+      $('brokerState').textContent += ' · ' + brokerFx.size + ' paires Forex';
+    } catch (e) { /* ancienne passerelle : liste standard */ }
   }
   $('brokerConnect').addEventListener('click', () => {
     bridgeToken = $('brokerToken').value.trim().toUpperCase();
@@ -1279,7 +1306,8 @@
       if (o.source === 'broker') {
         const cur = $('pair').value.replace('/', ''), mine = $('brokerSymbol').value.trim();
         const suffix = mine.toUpperCase().indexOf(cur) === 0 ? mine.slice(cur.length) : '';
-        const r = await loadBrokerBars({ start: F.data.addMonths(today, -12 * (o.years || 3)), end: today }, { pair: o.pair, symbol: o.pair.replace('/', '') + suffix, tf: o.tf, intrabar: false });
+        const sym = brokerFx && brokerFx.get(o.pair) ? brokerFx.get(o.pair).name : o.pair.replace('/', '') + suffix;
+        const r = await loadBrokerBars({ start: F.data.addMonths(today, -12 * (o.years || 3)), end: today }, { pair: o.pair, symbol: sym, tf: o.tf, intrabar: false });
         return { bars: from ? r.bars.filter((b) => String(b.date) >= from) : r.bars, label: r.source, tf: o.tf };
       }
       if (o.source === 'csv') {
@@ -4174,7 +4202,7 @@
     if (src === 'broker') {
       // symbole MT5 de la paire : celui de la page d'accueil, avec le code de la paire remplacé (ex. EURUSD.m → GBPUSD.m)
       const cur = $('pair').value.replace('/', ''), code = pair.replace('/', ''), sym0 = $('brokerSymbol').value.trim();
-      const symbol = sym0.toUpperCase().indexOf(cur) === 0 ? code + sym0.slice(cur.length) : code;
+      const symbol = brokerFx && brokerFx.get(pair) ? brokerFx.get(pair).name : sym0.toUpperCase().indexOf(cur) === 0 ? code + sym0.slice(cur.length) : code;
       const l = await loadBrokerBars({ start: start, end: today }, { pair: pair, symbol: symbol }); return { bars: l.bars, broker: l.broker, tf: l.timeframe, label: 'MT5', synthetic: false, symbol: l.symbol }; }
     if (src === 'csv') { if (!csvBars) throw new Error('Choisissez d\'abord un fichier CSV (page d\'accueil, section Données).'); return { bars: csvBars, tf: csvMeta.timeframe, label: 'CSV', synthetic: false }; }
     if (src === 'online') {

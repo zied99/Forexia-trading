@@ -691,3 +691,10 @@ neutre avec probabilité de hausse (face au hasard), mouvement attendu, objectif
 « Valider la méthode » refait l'analyse à ~120 dates passées avec les seules données connues alors (walk-forward) : bonnes
 directions, moyenne par signal spread déduit, facteur de profit, courbe. « Scanner toutes les paires » classe les avis.
 Moteur : `js/patterns.js` (tests : `tests/patterns-check.js`) ; fenêtre : `js/patterns-ui.js`.
+
+### Paires Forex
+48 paires dans la liste de base (7 majeures, 21 croisées des 8 grandes devises, 20 exotiques courantes), groupées dans le
+choix de la paire. Avec la source « courtier MT5 » et la passerelle 1.9, la page lit la liste réelle des paires Forex du
+courtier (`/symbols` : majeures, croisées, exotiques, sans or / indices / crypto), ne propose que celles-là, utilise le nom
+exact du symbole (suffixe compris) et ajoute les paires du courtier absentes de la liste de base. La taille du pip vient
+de la fiche MT5 du symbole.

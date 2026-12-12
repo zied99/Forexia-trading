@@ -15,7 +15,7 @@
   'use strict';
   const R = root.Forexia.rules;
 
-  function pipSizeFor(pair) { return /JPY/.test(pair) ? 0.01 : 0.0001; }
+  function pipSizeFor(pair) { return /JPY|HUF/.test(pair) ? 0.01 : 0.0001; } // (courtier MT5 : taille lue dans la fiche du symbole)
 
   function compileStrategy(strategy, bars) {
     const ctx = R.makeContext(bars);
