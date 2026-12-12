@@ -1,0 +1,76 @@
+# Travaux commencés, à reprendre plus tard
+
+Instantané au 12/12/2026. Deux chantiers mis de côté à la demande de Zied, plus le plan de test « gardé à côté ».
+À la reprise : relire la section, vérifier l'état réel (machines, versions), puis proposer la suite et attendre le go.
+
+---
+
+## 1. Les 3 PC (migration et agents Claude)
+
+### Décisions prises
+| PC | Matériel | Rôle |
+|---|---|---|
+| Dell OptiPlex 790 (actuel PC trading, `DESKTOP-G1LRV6J`) | i5-2400S 4 cœurs, 16 Go DDR3, ~447 Go (probablement SSD, à confirmer : Gestionnaire des tâches → Performances → Disque 0) | **Developer / serveur** |
+| Lenovo ThinkCentre M710q Tiny n°1 | Celeron 7e gén., 4 Go, HDD 500 Go | **Trading** (après ajout SSD + 8 Go) |
+| Lenovo ThinkCentre M710q Tiny n°2 | Celeron 7e gén., 4 Go, HDD 500 Go | **Testing** (après ajout SSD + 16 Go) |
+
+- Fonctionnement voulu : Zied exprime le besoin, Claude propose la solution technique, Zied donne son go, Claude exécute sur les PC.
+- Accès de Claude aux PC : **Claude Desktop + Remote Control** sur chaque PC (un dossier partagé, validation une fois).
+  À terme, Claude Code sur le PC developer pilote les deux autres via **Tailscale + SSH**.
+- Accès au PC trading : **maintenance seulement**, chaque action validée ; jamais de trading par Claude.
+- **Temps 1** : on garde Supabase et GitHub en ligne ; le PC developer héberge Claude Code, Tailscale, une copie du Git.
+  **Temps 2** (plus tard, après le réel) : rapatrier base / Git / site sur le serveur, avec sauvegardes, onduleur et
+  accès public sécurisé (tunnel) ; Linux (Ubuntu Server) conseillé à ce moment-là. Le Dell (i5 2e gén.) n'est pas
+  officiellement compatible Windows 11.
+- Constat : le PC personnel « zied » partage déjà 3 dossiers en Remote Control (Forexia-trading, GenIAL, forexia) mais
+  **inutilisables par une session cloud** (application Claude probablement à mettre à jour).
+
+### Achats prévus (non confirmés)
+- SSD : SATA 2,5" 500 Go, ou M.2 NVMe 2280 (le M710q a l'emplacement ; on peut garder le HDD en stockage).
+- RAM DDR4 SO-DIMM 2400 (PC4-19200), max 32 Go, 2 emplacements : +1×8 Go (trading, 12 Go au total) ;
+  kit 2×8 Go (testing). Réf. exemples : Crucial CT8G4SFS824A, Kingston KVR24S17S8/8, kit CT2K8G4SFS824A.
+- Réinstaller Windows 11 sur le SSD (clé USB) ou faire installer par le vendeur.
+
+### Étapes restantes
+1. Équiper les mini PC (SSD, RAM), installer Windows.
+2. **Mini PC n°1 → trading** : Claude Desktop + Remote Control ; Claude installe Python 3.12, agent (`mettre-a-jour-agents.bat`,
+   `ajouter-compte.bat`) ; Zied installe/connecte les MT5 (démo ×2, FxPro réel) ; vérifier ; basculer les plans depuis le Dell
+   (retirer l'ancienne machine dans l'admin, relancer les plans sur la nouvelle).
+3. **Dell → developer** : retirer MT5 et agents ; installer Claude Code, Tailscale (3 PC + téléphone), dépôt Git.
+4. **Mini PC n°2 → testing** : migrer depuis le PC personnel : passerelle (`%APPDATA%\Forexia\forexia.db`, `bridge.json`),
+   page Forexia (export « Base de données », le reste revient par Supabase), MT5 démo de test, Claude Desktop (serveur MCP
+   Forexia + `claude_desktop_config.json`, connecteur Telegram), `%USERPROFILE%\.forexia-mcp`. Vérifier (backtest local et
+   MT5, deep éval, agent IA, Telegram, synchro téléphone), garder l'ancien PC une semaine.
+5. Le PC developer prend la main sur les deux autres (VPN), accès trading limité à la maintenance.
+
+---
+
+## 2. Analyse des patterns (fenêtre « 🧩 Patterns » du simulateur)
+
+### Fait (en ligne, version 1.2.127)
+- Moteur `js/patterns.js` : ressemblance 0–100 (forme = corrélation des log-cours normalisés, agitation = volatilité,
+  tendance de fond en option, formes inversées en option), analogues sans chevauchement ni regard vers le futur,
+  agrégation pondérée (probabilité de hausse vs hasard, mouvement attendu, fourchette 25–75 %, objectif/stop indicatifs,
+  confiance), validation walk-forward (~120 dates, spread déduit, bonnes directions, facteur de profit, courbe).
+- Fenêtre `js/patterns-ui.js` : réglages (paire, BCE D1/W1, courtier MT5 M15→D1, CSV, historique, motif, horizon,
+  ressemblances, score min, préréglages), avis, graphique de superposition, histogramme, tableau cliquable, validation,
+  scan de toutes les paires (BCE). Point d'accès aux historiques : `F.app.history` dans `js/app.js`.
+- Tests : `tests/patterns-check.js` (11 tests, dans `npm test`).
+- Testé seulement sur données simulées (le cours BCE réel n'était pas joignable depuis l'environnement de test).
+
+### Pas fait / pistes
+- Essayer sur les vraies paires et vraies données ; voir si la validation montre un avantage (combinaisons motif / horizon / bougie).
+- Si validé : transformer l'avis en stratégie backtestable (« acheter si avis achat, confiance ≥ X ») → FX → EA.
+- Concordance multi-unités (H4 / D1 / W1) ; contexte des annonces économiques ; calcul en tâche de fond pour les gros historiques M15.
+
+---
+
+## Annexe : plan de test avant le passage au réel (gardé à côté)
+Phase A (mécanismes, démo) : remontée des ordres ; cycle de vie d'un plan (attribution, pause avant/après 1er trade, arrêt,
+fermer les positions, demande d'arrêt, perte maximale, arrêt d'urgence) ; plusieurs plans sur un compte ; résistance
+(redémarrage PC, Internet coupé, MT5 fermé, graphique fermé, mise à jour en cours) ; e-mail d'alerte.
+Phase B (fidélité, 2–4 semaines démo) : trades réels = signaux du backtest ; écarts d'exécution ; valeurs dans la fourchette
+simulée ; aucun incident inexpliqué deux semaines de suite.
+Phase C (réel progressif) : compte hedging, un plan, capital minimal, surveillance quotidienne, montée par paliers.
+Note : un compte réel FxPro (1:50, appel de marge 10 %, clôture forcée 0 %) a déjà été branché le 10/12 ; la perte
+maximale du plan est la seule vraie protection sur ce compte.

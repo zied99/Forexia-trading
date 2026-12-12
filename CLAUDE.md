@@ -31,3 +31,7 @@ Pour une question ponctuelle (un backtest, une explication, une liste), réponds
 
 Site statique (`index.html`, `js/`, `css/`), moteur partagé avec le serveur MCP (`js/*.js`, `mcp/`). Tests :
 `npm test`. Les réponses à l'utilisateur sont en français.
+
+## Travaux mis de côté
+Chantiers commencés et pas finis (les 3 PC, l'analyse des patterns, plan de test avant le réel) : voir
+`docs/travaux-en-cours.md`. Quand l'utilisateur demande de les reprendre, partir de ce fichier.
