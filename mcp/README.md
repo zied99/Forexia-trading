@@ -152,8 +152,8 @@ Les champs fournis complètent ou remplacent la base (ex. `{ "preset": "rsi", "s
 ```
 
 - `period` : `1m`, `2m`, `3m`, `6m`, `1y`, `2y` (jusqu'à aujourd'hui), ou `dateFrom` / `dateTo` (AAAA-MM-JJ).
-- `source` : `online` (BCE, défaut), `synthetic` (marche aléatoire, tests), `csv` (`csvPath`), `broker`
-  (passerelle MT5 : `symbol`, `timeframe` M15…D1 ; même calcul que le testeur MT5).
+- `source` : `broker` (défaut : passerelle MT5, `symbol` facultatif car trouvé chez le courtier, `timeframe` M15…D1 ;
+  même calcul que le testeur MT5), `online` (BCE), `synthetic` (marche aléatoire, tests), `csv` (`csvPath`).
 
 ### En ligne de commande (sans client MCP)
 
