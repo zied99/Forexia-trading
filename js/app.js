@@ -5575,6 +5575,7 @@
       '<td>' + p(mean(list.map((e) => e.returnPct))) + '</td><td class="avg-col" title="Moyenne des gains moyens">' + p(mean(list.map((e) => e.avgGainPct))) + '</td><td>' + signed(mean(list.filter((e) => e.monthlyGain != null).map((e) => e.monthlyGain)), money) + '</td><td>' + money.format(mean(list.map((e) => e.withdrawn || 0))) + '</td>' +
       '<td>' + num1.format(mean(list.map((e) => e.trades))) + '</td><td>' + num1.format(mean(list.map((e) => e.winRate))) + ' %</td>' +
       '<td>−' + num1.format(mean(list.map((e) => e.maxDrawdownPct))) + ' %</td><td></td><td></td></tr>';
+    { const n = shown.length; $('evalClear').textContent = n === all.length ? 'Tout effacer' : n ? 'Effacer les ' + n + ' affichée' + (n > 1 ? 's' : '') : 'Effacer'; $('evalClear').disabled = !n; }
     $('evalBody').innerHTML = (filtered ? '<p class="eval-count">' + shown.length + ' simulation(s) affichée(s) sur ' + all.length + '</p>' : '') + spacingHtml(list) + '<div class="table-wrap"><table class="eval"><thead><tr><th>#</th><th class="l">Date</th><th class="l">Stratégie</th><th class="l">Paire</th>' +
       '<th class="l">Période testée</th><th class="l">Durée</th><th class="l">Données</th><th>Levier</th><th>Capital</th><th>Résultat</th><th class="avg-col">Gain moyen</th><th>Par mois</th><th>Retiré</th>' +
       '<th>Trades</th><th>Gagnants</th><th>Drawdown</th><th></th><th></th></tr></thead><tbody>' + rows + '</tbody><tfoot>' + foot + '</tfoot></table></div>';
@@ -6816,17 +6817,22 @@
     $('evalClearGo').textContent = keys ? 'Effacer' : 'Tout effacer';
     $('evalConfirm').hidden = false;
   }
-  $('evalClear').addEventListener('click', () => askClear(null));
+  // « Effacer » du bas : seulement les simulations affichées (filtres appliqués) ; tout le tableau s'il n'y a aucun filtre
+  function clearShown() {
+    const shown = evalFiltered(evalList()).map((x) => x.e), all = evalList().length;
+    if (!shown.length) { toast('Aucune simulation affichée à effacer.'); return; }
+    if (shown.length === all) askClear(null);
+    else askClear(shown.map((e) => e.key), { q: 'affichées (filtres appliqués)', note: 'Les ' + (all - shown.length) + ' autres simulations sont conservées' });
+    $('evalClearGo').focus();
+    $('evalConfirm').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  $('evalClear').addEventListener('click', clearShown);
   // « Réinitialiser » : onglet « Stratégie en cours » = seulement cette stratégie ; « Historique complet » = les simulations affichées
   $('evalResetAll').addEventListener('click', () => {
     if (evalScope === 'current') {
       const name = currentStratName();
       askClear(evalList().filter((e) => e.name === name).map((e) => e.key), { q: 'de « ' + name + ' »', note: 'Les simulations des autres stratégies sont conservées' });
-    } else {
-      const shown = evalFiltered(evalList()).map((x) => x.e), all = evalList().length;
-      if (shown.length === all) askClear(null);
-      else askClear(shown.map((e) => e.key), { q: 'affichées (filtres appliqués)', note: 'Les ' + (all - shown.length) + ' autres simulations sont conservées' });
-    }
+    } else { clearShown(); return; }
     $('evalClearGo').focus();
     $('evalConfirm').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   });
