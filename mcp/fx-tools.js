@@ -11,7 +11,7 @@
 'use strict';
 
 module.exports = function fxTools(ctx) {
-  const { callTool, F, D, E, readJson, writeJson, store, resolveStrategy, strategyView, statsView, settingsOf, fail, r2, iso, today, onlineHistory, csvHistory, bridge, bridgeTerminal, toBar, subBars, obj, strategySchema, marketSchema } = ctx;
+  const { callTool, F, D, E, readJson, writeJson, store, resolveStrategy, strategyView, statsView, settingsOf, fail, r2, iso, today, onlineHistory, csvHistory, bridge, bridgeTerminal, brokerSymbol, toBar, subBars, obj, strategySchema, marketSchema } = ctx;
   const FC = F.fxcore, A = F.analyzer, ADV = F.advisor, EV = F.events;
   const path = require('path');
 
@@ -123,7 +123,7 @@ module.exports = function fxTools(ctx) {
   async function history(m) {
     const pair = m.pair || 'EUR/USD';
     if (!D.PAIRS.includes(pair)) fail('Paire inconnue : ' + pair + '. Paires : ' + D.PAIRS.join(', '));
-    const src = m.source || 'online', wicks = m.estimateWicks !== false;
+    const src = m.source || 'broker', wicks = m.estimateWicks !== false;
     const key = [src, pair, m.csvPath || '', m.symbol || '', m.timeframe || '', wicks, iso(today())].join('|');
     if (hcache.has(key)) return hcache.get(key);
     let h;
@@ -131,7 +131,7 @@ module.exports = function fxTools(ctx) {
     else if (src === 'online') { const b = await onlineHistory(pair); h = { bars: wicks ? D.estimateWicks(b) : b, label: 'Cours BCE journaliers' + (wicks ? ' + mèches estimées' : ''), timeframe: 'D1' }; }
     else if (src === 'csv') { if (!m.csvPath) fail('source csv : indiquez csvPath.'); const c = csvHistory(m.csvPath); h = { bars: c.bars, label: 'Fichier ' + path.basename(m.csvPath) + ' (' + c.timeframe + ')', timeframe: c.timeframe }; }
     else if (src === 'broker') {
-      const term = await bridgeTerminal(), timeframe = m.timeframe || 'D1', symbol = m.symbol || pair.replace('/', '');
+      const term = await bridgeTerminal(), timeframe = m.timeframe || 'D1', symbol = m.symbol || await brokerSymbol(pair, term.id);
       const r = await bridge('POST', '/bars', { terminalId: term.id, symbol: symbol, timeframe: timeframe, from: '2012-01-01', to: iso(today()), testFrom: '2013-01-01', intrabar: m.intrabar !== false });
       if (!r.ok) fail(r.message || 'Données du courtier indisponibles.');
       h = { bars: r.bars.map((x) => toBar(x, timeframe !== 'D1')), timeframe: timeframe, symbol: r.symbol, broker: { spec: r.spec, account: r.account, conv: r.conv, sub: subBars(r.sub) },
@@ -587,7 +587,7 @@ module.exports = function fxTools(ctx) {
       handler: async (a) => {
         const pair = a.pair || 'EUR/USD', out = {};
         if (a.detect) {
-          const h = await history({ pair: pair, source: a.source || 'online' }), daily = h.timeframe === 'D1' ? h.bars : D.resample(h.bars, 'D1');
+          const h = await history({ pair: pair, source: a.source || 'broker' }), daily = h.timeframe === 'D1' ? h.bars : D.resample(h.bars, 'D1');
           const r = EV.learn(evStore.get(), daily, pair); r.stored.scanned = Object.assign({}, evStore.get().scanned || {}, { [pair]: { from: h.first, to: h.last } });
           evStore.set(r.stored); out.detected = r.added.map((e) => e.date + ' ' + e.title);
         }
@@ -821,7 +821,7 @@ module.exports = function fxTools(ctx) {
         let screened = 0, created = 0, done = 0, combos = 0, synthetic = false;
         const score = (fx, oo, w) => FC.minerScore(fx, oo, w);
         for (const pair of pairs) {
-          const m = Object.assign({}, a.market || {}, { pair: pair, source: a.source || (a.market && a.market.source) || 'online', capital: o.budget });
+          const m = Object.assign({}, a.market || {}, { pair: pair, source: a.source || (a.market && a.market.source) || 'broker', capital: o.budget });
           let h; try { h = await history(m); } catch (e) { if (pairs.length === 1) throw e; skipped.push(pair + ' : ' + e.message); continue; }
           const base = settingsOf(Object.assign({}, m, { withdraw: undefined }), { pair: pair, startIndex: 0, timeframe: h.timeframe, broker: h.broker, symbol: h.symbol });
           delete base.startIndex;

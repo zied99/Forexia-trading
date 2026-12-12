@@ -1174,3 +1174,10 @@ table.eval.batch-table td.name { white-space: normal; max-width: 220px; min-widt
 @media (max-width: 760px) { .pat-grid { grid-template-columns: 1fr; } .pat-v-main b { font-size: 21px; } }
 .pat-actions button { width: auto; flex: 0 0 auto; }
 .bridge-upd { display: block; margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: 13px; }
+
+/* Simulation MT5 impossible : message d'information sous le bouton « Lancer » */
+.mt5-off { margin: 10px 0 0; padding: 10px 12px; border: 1px solid #f5c26b; background: #fff8e6; border-radius: 10px; font-size: .9rem; }
+.mt5-off p { margin: 6px 0; }
+.mt5-off .row.buttons { gap: 8px; flex-wrap: wrap; }
+.mt5-off .row.buttons button { width: auto; }
+@media (prefers-color-scheme: dark) { .mt5-off { background: #3a2f12; border-color: #8a6a1f; } }

@@ -464,7 +464,8 @@
     }
     if (c.period === 'custom' && c.dateFrom && c.dateTo) { $('dateFrom').value = c.dateFrom; $('dateTo').value = c.dateTo; }
     // Le fichier CSV n'est pas conservé par le navigateur : on ne restaure que les autres sources.
-    const src = c.source !== 'csv' && document.querySelector('input[name=source][value="' + c.source + '"]');
+    // Les simulations se font sur MT5 : une configuration enregistrée (ex. ancienne simulation BCE) ne change pas la source choisie.
+    const src = c.source === 'broker' && document.querySelector('input[name=source][value="broker"]');
     if (src) { src.checked = true; $('csvField').hidden = true; }
     if (c.estimateWicks !== undefined) $('estimateWicks').checked = c.estimateWicks;
     if (c.spreadMode) $('spreadMode').value = c.spreadMode;
@@ -800,7 +801,7 @@
       document.querySelector('input[name=period][value=custom]').checked = true;
       syncPeriodUI(); $('dateFrom').value = from; $('dateTo').value = to;
     } finally { restoring = false; }
-    if (atStart && c.source === 'broker' && !bridgeToken) return;
+    if (c.source !== 'broker' || (atStart && !bridgeToken)) return;
     runFromForm({ noRecord: true }).then((ok) => { // déjà dans le tableau d'évaluation
       if (!ok && atStart) { $('formError').textContent = ''; return; }
       $('presetDesc').textContent = (ok ? 'Dernière simulation affichée : ' : 'Dernière simulation : ') + frDate(from) + ' → ' + frDate(to) + ' · ' + esc(c.pair || '') +
@@ -1331,11 +1332,12 @@
 
   async function loadBars(pair, periodKey) {
     const src = sourceValue();
+    $('mt5Off').hidden = true;
     if (src === 'broker') {
       const today = new Date(F.data.iso(new Date()) + 'T00:00:00Z');
       const range = rangeFor(periodKey, today);
       if (range.end > today) range.end = today;
-      return loadBrokerBars(range);
+      try { return await loadBrokerBars(range); } catch (e) { e.mt5Off = true; throw e; }
     }
     if (src === 'csv') {
       if (!csvBars) throw new Error('Choisissez un fichier CSV valide.');
@@ -1531,12 +1533,35 @@
       runTimes.data += tm1 - tm0; runTimes.calc += tm2 - tm1; runTimes.show += performance.now() - tm2; runTimes.n++;
       return true;
     } catch (err) {
-      $('formError').textContent = err.message;
+      if (err.mt5Off) showMt5Off(err.message);
+      else $('formError').textContent = err.message;
       return false;
     } finally {
       btn.disabled = false;
       if (runLabel) btn.innerHTML = '<span class="spinner"></span>' + esc(runLabel); else btn.textContent = 'Lancer le backtest';
     }
+  }
+
+  /** Simulation MT5 impossible : message d'information (raison + que faire), avec un lancement ponctuel sur les cours BCE. */
+  function showMt5Off(reason) {
+    const box = $('mt5Off');
+    box.innerHTML = '<b>ℹ Simulation MT5 impossible pour l\'instant</b><p>' + esc(reason) + '</p>' +
+      '<p class="hint">Les simulations se font sur MetaTrader 5 (bougies, spreads et swaps de votre courtier). Vérifiez que la passerelle est lancée et connectée (section 3. Données), ' +
+      'que MT5 est ouvert et que le symbole existe chez votre courtier, puis relancez.</p>' +
+      '<div class="row buttons"><button type="button" class="secondary" id="mt5OffBce">Simuler cette fois avec les cours BCE</button>' +
+      '<button type="button" class="secondary" id="mt5OffClose">Fermer</button></div>';
+    box.hidden = false;
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    $('mt5OffClose').onclick = () => { box.hidden = true; };
+    $('mt5OffBce').onclick = () => {
+      box.hidden = true;
+      const r = document.querySelector('input[name=source][value="online"]');
+      r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true }));
+      runFromForm().finally(() => {
+        const m = document.querySelector('input[name=source][value="broker"]');
+        m.checked = true; m.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    };
   }
 
   // ---------- Rendu des résultats ----------

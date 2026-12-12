@@ -132,6 +132,18 @@ async function bridge(method, p, body) {
   if (res.status === 401) fail('Code d\'appairage refusé par la passerelle (FOREXIA_BRIDGE_TOKEN).');
   return res.json();
 }
+/** Nom exact du symbole chez le courtier (ex. EURUSD.r) pour une paire, d'après la liste de la passerelle (v1.9+). */
+const symCache = new Map();
+async function brokerSymbol(pair, termId) {
+  if (symCache.has(pair)) return symCache.get(pair);
+  let name = pair.replace('/', '');
+  try {
+    const r = await bridge('POST', '/symbols', { terminalId: termId });
+    if (r && r.ok) for (const x of r.symbols || []) if (x.pair === pair) name = x.name;
+  } catch (e) { /* passerelle ancienne : nom simple */ }
+  symCache.set(pair, name);
+  return name;
+}
 async function bridgeTerminal() {
   const st = await bridge('GET', '/status');
   const t = (st.terminals || [])[0];
@@ -162,7 +174,7 @@ function rangeOf(m, endDefault) {
 async function loadMarket(m, range) {
   const pair = m.pair || 'EUR/USD';
   if (!D.PAIRS.includes(pair)) fail('Paire inconnue : ' + pair + '. Paires : ' + D.PAIRS.join(', '));
-  const src = m.source || 'online';
+  const src = m.source || 'broker'; // les simulations se font sur MT5 par défaut
   const between = (bars, from, to) => bars.filter((b) => { const d = String(b.date).slice(0, 10); return d >= iso(from) && d <= iso(to); });
   let bars, label, timeframe = 'D1', broker = null, symbol;
   if (src === 'synthetic') {
@@ -179,7 +191,7 @@ async function loadMarket(m, range) {
   } else if (src === 'broker') {
     const term = await bridgeTerminal();
     timeframe = m.timeframe || 'D1';
-    symbol = m.symbol || pair.replace('/', '');
+    symbol = m.symbol || await brokerSymbol(pair, term.id);
     const warm = timeframe === 'D1' ? 800 : 120;
     const from = new Date(range.start.getTime() - warm * 864e5), to = new Date(range.end.getTime() + 864e5);
     const r = await bridge('POST', '/bars', { terminalId: term.id, symbol: symbol, timeframe: timeframe, from: iso(from), to: iso(to), testFrom: iso(range.start), intrabar: m.intrabar !== false });
@@ -308,7 +320,7 @@ const marketSchema = {
   type: 'object', description: 'Marché, période, capital et réglages de simulation.',
   properties: {
     pair: { type: 'string', description: 'ex. EUR/USD (voir forexia_help)' },
-    source: { type: 'string', enum: ['online', 'synthetic', 'csv', 'broker'], description: 'online = cours BCE journaliers (défaut) ; synthetic = marche aléatoire (tests hors ligne) ; csv = fichier ; broker = données du courtier via la passerelle MT5 (identique au testeur MT5)' },
+    source: { type: 'string', enum: ['online', 'synthetic', 'csv', 'broker'], description: 'broker = données du courtier via la passerelle MT5, identique au testeur MT5 (défaut : toutes les simulations se font sur MT5) ; online = cours BCE journaliers (seulement si l\'utilisateur le demande ou si MT5 est indisponible et qu\'il l\'accepte) ; synthetic = marche aléatoire (tests hors ligne) ; csv = fichier' },
     period: { type: 'string', enum: ['1m', '2m', '3m', '6m', '1y', '2y'], description: 'jusqu\'à aujourd\'hui (défaut 1y)' },
     dateFrom: { type: 'string', description: 'AAAA-MM-JJ (avec dateTo, remplace period)' }, dateTo: { type: 'string' },
     capital: { type: 'number' }, leverage: { type: 'number' }, exposurePct: { type: 'number' }, spreadPips: { type: 'number' },
@@ -388,7 +400,7 @@ const TOOLS = [
       if (m.source === 'csv') { const c = csvHistory(m.csvPath); csvSpan = { first: new Date(c.bars[0].date.slice(0, 10) + 'T00:00:00Z'), last: new Date(c.bars[c.bars.length - 1].date.slice(0, 10) + 'T00:00:00Z') }; }
       const runs = [];
       for (let k = 0, tries = 0; k < n && tries < n * 3; tries++) {
-        const rr = randomRange(m.source || 'online', a.duration, csvSpan);
+        const rr = randomRange(m.source || 'broker', a.duration, csvSpan);
         try {
           const b = await backtest(a.strategy, Object.assign({}, m, { dateFrom: rr.dateFrom, dateTo: rr.dateTo }));
           runs.push({ from: rr.dateFrom, to: rr.dateTo, months: rr.months, returnPct: r2(b.res.stats.returnPct), maxDrawdownPct: r2(b.res.stats.maxDrawdownPct), trades: b.res.stats.trades, winRate: r2(b.res.stats.winRate), score: r2(E.score(b.res.stats)) });
@@ -654,7 +666,7 @@ const TOOLS = [
     handler: async (a) => {
       const m = Object.assign({}, a.market || {}); delete m.period;
       let periods = a.periods && a.periods.length ? a.periods : [];
-      if (!periods.length) for (let k = 0; k < Math.min(16, a.randomN || 8); k++) periods.push(randomRange(m.source || 'online', a.duration || { kind: 'exact', months: 12 }));
+      if (!periods.length) for (let k = 0; k < Math.min(16, a.randomN || 8); k++) periods.push(randomRange(m.source || 'broker', a.duration || { kind: 'exact', months: 12 }));
       const ctxs = [];
       for (const p of periods) { try { const b = await backtest(a.strategy, Object.assign({}, m, { dateFrom: p.dateFrom, dateTo: p.dateTo }), { record: false }); ctxs.push({ p: p, md: b.md, strat: b.strat, settings: b.settings, base: b.res.stats }); } catch (e) { /* période inutilisable */ } }
       if (!ctxs.length) fail('Aucune période utilisable.');
@@ -719,7 +731,7 @@ const TOOLS = [
 ];
 
 // ---------------------------------------------------------------- démarche FX (batchs, époques, retraits, FX, chercheur) : mcp/fx-tools.js
-const FX_TOOLS = require('./fx-tools')({ callTool: (n, x) => TOOLS.find((t) => t.name === n).handler(x), DATA_DIR, F, D, E, readJson, writeJson, store, resolveStrategy, strategyView, statsView, settingsOf, fail, r2, iso, today, onlineHistory, csvHistory, bridge, bridgeTerminal, toBar, subBars, obj, strategySchema, marketSchema });
+const FX_TOOLS = require('./fx-tools')({ callTool: (n, x) => TOOLS.find((t) => t.name === n).handler(x), DATA_DIR, F, D, E, readJson, writeJson, store, resolveStrategy, strategyView, statsView, settingsOf, fail, r2, iso, today, onlineHistory, csvHistory, bridge, bridgeTerminal, brokerSymbol, toBar, subBars, obj, strategySchema, marketSchema });
 TOOLS.push(...FX_TOOLS);
 // journal des versions : chaque stratégie enregistrée (save_strategy, modify_strategy save, revert_strategy…)
 // stratégies de la page d'abord (list_strategies), si la passerelle est configurée
