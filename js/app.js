@@ -253,7 +253,7 @@
   let lastFocusedRule = $('longEntry');
   const BRIDGE_URL = 'http://127.0.0.1:8787';
   const BRIDGE_MIN = '1.7'; // version minimale de la passerelle attendue par cette page
-  const BRIDGE_LATEST = '1.10'; // dernière version publiée (bridge/forexia_bridge.py) : proposée en mise à jour
+  const BRIDGE_LATEST = '1.10.1'; // dernière version publiée (bridge/forexia_bridge.py) : proposée en mise à jour
   const vNum = (v) => String(v || '0').split('.').map(Number).reduce((t, x, i) => t + x / Math.pow(1000, i), 0);
   let bridgeToken = '';
   try { bridgeToken = localStorage.getItem('forexia.bridgeToken') || ''; } catch (e) { /* ignoré */ }
@@ -1292,6 +1292,7 @@
         if (!r.ok) throw new Error(r.message || 'Données du courtier indisponibles.');
         if (r.subPacked) { r.sub = F.broker.unpackSub(r.subPacked); r.subPacked = null; }
         if (r.timing) runTimes.mt5 = (runTimes.mt5 || 0) + r.timing.subSeconds * 1000;
+        if (r.subNote) runTimes.note = r.subNote;
         r.req = q; brokerCache.set(JSON.stringify(q), r);
         return r;
       };
@@ -1311,6 +1312,7 @@
       source: 'Courtier MT5 ' + r.account.server + ' · ' + r.symbol + ' ' + tf + (r.subTimeframe ? ' (détail ' + r.subTimeframe + ')' : '') + ' · montants en ' + r.account.currency,
       info: 'Simulation avec les bougies, spreads et swaps de votre courtier, et les mêmes règles que l\'EA (lots arrondis, plafond, marge). ' +
         (r.conversionMissing ? '<b>Conversion vers ' + esc(r.account.currency) + ' introuvable : montants en ' + esc(r.spec.currencyProfit) + '.</b> ' : '') +
+        (r.subNote ? '<b>' + esc(r.subNote) + '</b> ' : '') +
         (r.account.leverage !== Number($('leverage').value) ? 'Votre compte est en levier 1:' + r.account.leverage + ' ; le test utilise 1:' + $('leverage').value + ', comme le testeur MT5 lancé depuis Forexia.' : ''),
     };
   }
@@ -1438,7 +1440,7 @@
     const T = runTimes, tot = T.data + T.calc + T.show;
     if (!T.n || !tot) return '';
     const s = (ms) => (ms < 10000 ? num1.format(ms / 1000) : Math.round(ms / 1000)) + ' s', pc = (ms) => Math.round((ms / tot) * 100) + ' %';
-    return '<span class="run-times" title="Temps cumulé sur ' + T.n + ' simulation' + (T.n > 1 ? 's' : '') + '">⏱ ' + s(tot) + ' pour ' + T.n + ' simulation' + (T.n > 1 ? 's' : '') + ' (' + s(tot / T.n) + ' chacune) : données ' + pc(T.data) + ', calcul ' + pc(T.calc) + ', affichage et enregistrement ' + pc(T.show) + (T.mt5 ? ' · dont lecture du détail M1 par MT5 : ' + s(T.mt5) : '') + '</span>';
+    return '<span class="run-times" title="Temps cumulé sur ' + T.n + ' simulation' + (T.n > 1 ? 's' : '') + '">⏱ ' + s(tot) + ' pour ' + T.n + ' simulation' + (T.n > 1 ? 's' : '') + ' (' + s(tot / T.n) + ' chacune) : données ' + pc(T.data) + ', calcul ' + pc(T.calc) + ', affichage et enregistrement ' + pc(T.show) + (T.mt5 ? ' · dont lecture du détail intra-bougie par MT5 : ' + s(T.mt5) : '') + '</span>' + (T.note ? '<br><span class="run-times">ℹ ' + esc(T.note) + '</span>' : '');
   }
   async function runFromForm(opts) {
     // « ne pas enregistrer » est décidé au lancement, pour ce calcul-là (une autre simulation en parallèle ne le change pas)

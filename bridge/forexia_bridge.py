@@ -28,7 +28,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.10"
+VERSION = "1.10.1"
 DEFAULT_PORT = 8787
 PAGE_ORIGIN = "https://zied99.github.io"
 FILE_RE = re.compile(r"^Forexia_[A-Za-z0-9_]{1,60}\.mq5$")
@@ -288,10 +288,10 @@ def _mt5_module(args):
 RATE_FIELDS = ("time", "open", "high", "low", "close", "spread")
 
 
-def _raw_rates(mt5, symbol, tf_const, start, end):
+def _raw_rates(mt5, symbol, tf_const, start, end, tries=15):
     """Bougies brutes de MT5 (tableau numpy) ; MT5 télécharge l'historique à la demande."""
     rates = None
-    for _ in range(15):
+    for _ in range(tries):
         rates = mt5.copy_rates_range(symbol, tf_const, start, end)
         if rates is not None and len(rates) > 0:
             break
@@ -415,17 +415,27 @@ def broker_bars(args, term, body):
         if len(bars) < 30:
             return {"ok": False, "message": "MT5 n'a renvoyé que %d bougies %s %s : historique indisponible pour cette période "
                                             "(ouvrez un graphique %s %s dans MT5 pour le télécharger, puis réessayez)." % (len(bars), symbol, tf, symbol, tf)}
-        sub, sub_tf, sub_packed = None, None, None
+        sub, sub_tf, sub_packed, sub_note = None, None, None, None
         t_mt5 = time.time()
         if body.get("intrabar", True):
             first_test = datetime.strptime(str(body.get("testFrom", date_from)), "%Y-%m-%d").replace(tzinfo=timezone.utc)
             minutes = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 60, "H4": 240, "D1": 1440}
+            # « Nombre max de barres dans le graphique » de MT5 (Outils > Options > Graphiques) : MT5 ne fournit pas
+            # les bougies plus anciennes que cette limite (comptée depuis aujourd'hui). Avant 1.10.1, chaque essai
+            # au-delà attendait 15 s pour rien : l'unité trop fine est maintenant écartée d'emblée.
+            ti = mt5.terminal_info() if hasattr(mt5, "terminal_info") else None
+            maxbars = int(getattr(ti, "maxbars", 0) or 0)
+            back = (datetime.now(timezone.utc) - first_test).total_seconds() / 60
             for cand in SUB_TF:
                 if minutes[cand] >= minutes[tf]:
                     break
                 if (end - first_test).total_seconds() / 60 / minutes[cand] * 5 / 7 > MAX_SUB_BARS:
                     continue
-                raw = _raw_rates(mt5, symbol, tfc(cand), first_test, end)
+                if 0 < maxbars < 100000000 and back / minutes[cand] * 5 / 7 > maxbars * 0.97:
+                    sub_note = sub_note or ("Détail %s indisponible : la période remonte au-delà de la limite « Nombre max de barres dans le graphique » "
+                                            "de MT5 (%d). Mettez « Illimité » (Outils > Options > Graphiques) puis redémarrez MT5." % (cand, maxbars))
+                    continue
+                raw = _raw_rates(mt5, symbol, tfc(cand), first_test, end, tries=3)
                 if raw is not None:
                     if body.get("pack"):  # page 1.2.136 et plus : format compact
                         sub_packed = _pack_sub(raw, info.digits)
@@ -446,7 +456,7 @@ def broker_bars(args, term, body):
                     break
         return {
             "ok": True, "symbol": symbol, "timeframe": tf, "subTimeframe": sub_tf, "bars": bars, "sub": sub, "subPacked": sub_packed, "conv": conv,
-            "timing": {"subSeconds": round(time.time() - t_mt5, 2)},
+            "timing": {"subSeconds": round(time.time() - t_mt5, 2)}, "subNote": sub_note,
             "spec": {
                 "digits": info.digits, "point": info.point, "contract": info.trade_contract_size,
                 "volumeMin": info.volume_min, "volumeMax": info.volume_max, "volumeStep": info.volume_step,
