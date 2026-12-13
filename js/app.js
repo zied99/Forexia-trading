@@ -19,7 +19,7 @@
   // ---------- Toutes les données dans la base : passerelle (base SQLite sur votre PC) et compte en ligne ----------
   // Chaque donnée gardée dans le navigateur est aussi enregistrée dans la base dès qu'elle change, et récupérée
   // à la connexion (la version la plus récente l'emporte ; à la première connexion d'un appareil, les listes sont réunies).
-  const SYNC_KEYS = ['forexia.syncTomb', 'forexia.deepEvals', 'forexia.stratVersions', 'forexia.agentGuide', 'forexia.fx', 'forexia.batches', 'forexia.eras', 'forexia.events', 'forexia.wdPresets', 'forexia.wdResults', 'forexia.drawings', 'forexia.lastRun'];
+  const SYNC_KEYS = ['forexia.syncTomb', 'forexia.deepEvals', 'forexia.stratVersions', 'forexia.agentGuide', 'forexia.fx', 'forexia.batches', 'forexia.eras', 'forexia.events', 'forexia.wdPresets', 'forexia.wdResults', 'forexia.drawings', 'forexia.lastRun', 'forexia.stratNotes'];
   const SYNC_META = 'forexia.syncMeta';
   const syncMeta = () => { try { return JSON.parse(localStorage.getItem(SYNC_META)) || {}; } catch (e) { return {}; } };
   let syncMuted = false, syncTimer = null, kvOldBridge = false;
@@ -5086,6 +5086,58 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('wdModal').hidden) closeWdModal(); });
   $('evalWdBtn').addEventListener('click', () => openWdModal());
   // « Enregistrer un FX » depuis l'évaluation : simulations affichées (ou sélectionnées), sans préférence de retrait
+  // ---- Notes de l'utilisateur, par stratégie ----
+  const NOTE_KEY = 'forexia.stratNotes';
+  let noteMem = {}, noteStrat = '', noteEdit = '';
+  function allNotes() { try { const o = JSON.parse(localStorage.getItem(NOTE_KEY)); return o && typeof o === 'object' && !Array.isArray(o) ? o : noteMem; } catch (e) { return noteMem; } }
+  function saveNotes(o) { noteMem = o; try { localStorage.setItem(NOTE_KEY, JSON.stringify(o)); } catch (e) { /* stockage indisponible : gardé en mémoire */ } }
+  const notesOf = (name) => (allNotes()[name] || []).filter((n) => n && n.text);
+  /** Stratégie des notes : celle des simulations affichées (la plus fréquente), sinon celle du formulaire. */
+  function noteTarget() {
+    let L = [];
+    try { L = evalFiltered(evalList()).map((x) => x.e); } catch (e) { L = []; }
+    const c = {}; L.forEach((e) => { if (e.name) c[e.name] = (c[e.name] || 0) + 1; });
+    return Object.keys(c).sort((a, b) => c[b] - c[a])[0] || currentStratName();
+  }
+  function updateNoteBtn() {
+    const b = $('evalNoteBtn'); if (!b) return;
+    const n = notesOf(noteTarget()).length;
+    b.textContent = '📝 Notes' + (n ? ' (' + n + ')' : '');
+  }
+  function renderNotes() {
+    const L = notesOf(noteStrat).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
+    $('noteTitle').textContent = 'Notes de « ' + noteStrat + ' »';
+    $('noteBody').innerHTML = '<div class="note-new"><textarea id="noteText" rows="4" placeholder="Ex. : perd depuis 2024 ; à tester avec un filtre ADX > 20…"></textarea>' +
+      '<div class="row buttons"><button type="button" class="primary small" id="noteAdd">＋ Ajouter la note</button><span class="hint">Ctrl + Entrée pour ajouter.</span></div></div>' +
+      (L.length ? '<ul class="note-list">' + L.map((n) => '<li class="note-item"><div class="note-meta">' + when(n.at) + (n.edited ? ' · modifiée le ' + when(n.edited) : '') +
+        '<span class="note-acts"><button type="button" class="ghost small" data-note-edit="' + esc(n.id) + '" title="Modifier">✏️</button><button type="button" class="ghost small" data-note-del="' + esc(n.id) + '" title="Supprimer">🗑</button></span></div>' +
+        (noteEdit === n.id ? '<textarea class="note-edit" id="noteEditText" rows="4">' + esc(n.text) + '</textarea><div class="row buttons"><button type="button" class="primary small" id="noteEditSave">Enregistrer</button><button type="button" class="secondary small" id="noteEditCancel">Annuler</button></div>'
+          : '<div class="note-text">' + esc(n.text).replace(/\n/g, '<br>') + '</div>') + '</li>').join('') + '</ul>'
+        : '<p class="eval-empty">Aucune note pour cette stratégie.</p>');
+  }
+  function openNotes() {
+    noteStrat = noteTarget(); noteEdit = '';
+    renderNotes();
+    $('noteModal').hidden = false; document.body.style.overflow = 'hidden';
+    setTimeout(() => { const t = $('noteText'); if (t) t.focus(); }, 50);
+  }
+  function setNotes(list) { const o = Object.assign({}, allNotes()); if (list.length) o[noteStrat] = list; else delete o[noteStrat]; saveNotes(o); renderNotes(); updateNoteBtn(); }
+  function addNote() {
+    const t = $('noteText'), v = t ? t.value.trim() : '';
+    if (!v) return toast('Écrivez une note avant de l\'ajouter.', false);
+    setNotes(notesOf(noteStrat).concat([{ id: 'n' + Date.now().toString(36), at: new Date().toISOString(), text: v.slice(0, 5000) }]));
+  }
+  $('evalNoteBtn').addEventListener('click', openNotes);
+  $('noteModal').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-close]')) { $('noteModal').hidden = true; if ($('evalModal').hidden) document.body.style.overflow = ''; return; }
+    if (ev.target.id === 'noteAdd') return addNote();
+    const ed = ev.target.closest('[data-note-edit]'); if (ed) { noteEdit = ed.dataset.noteEdit; renderNotes(); const t = $('noteEditText'); if (t) t.focus(); return; }
+    if (ev.target.id === 'noteEditCancel') { noteEdit = ''; return renderNotes(); }
+    if (ev.target.id === 'noteEditSave') { const v = $('noteEditText').value.trim(); if (!v) return toast('Une note ne peut pas être vide (supprimez-la plutôt).', false); const id = noteEdit; noteEdit = ''; return setNotes(notesOf(noteStrat).map((n) => n.id === id ? Object.assign({}, n, { text: v.slice(0, 5000), edited: new Date().toISOString() }) : n)); }
+    const dl = ev.target.closest('[data-note-del]'); if (dl && confirm('Supprimer cette note ?')) return setNotes(notesOf(noteStrat).filter((n) => n.id !== dl.dataset.noteDel));
+  });
+  $('noteModal').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && ev.target.id === 'noteText') addNote(); if (ev.key === 'Escape') $('noteModal').querySelector('[data-close]').click(); });
   $('evalFxBtn').addEventListener('click', () => {
     const all = evalFiltered(evalList()).map((x) => x.e).filter((e) => e.strategy && e.config && !e.tag);
     const sel = all.filter((e) => barSel.has(e.key));
@@ -5946,6 +5998,7 @@
       return renderBatches();
     }
     $('evalTitle').textContent = evalBatch ? 'Batch « ' + ((batchStore.get().find((x) => x.id === evalBatch.id) || {}).name || '') + ' »' : evalScope === 'current' ? 'Évaluation de « ' + name + ' »' : 'Historique des simulations';
+    try { updateNoteBtn(); } catch (e) { /* notes indisponibles */ }
     // dans l'onglet « Stratégie en cours », le choix de stratégie et la recherche n'ont pas lieu d'être
     $('evalFStratField').hidden = evalScope === 'current';
     $('evalFSearch').closest('label').hidden = evalScope === 'current';
