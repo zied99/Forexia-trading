@@ -142,6 +142,8 @@ Stop loss 50 pips, take profit 100 pips.
 - **(1.2)** ADX, +DI / -DI, SAR parabolique, SuperTrend, Donchian haut / bas, Keltner, point pivot, R1 / S1, Tenkan / Kijun,
   Heikin Ashi, englobante haussière / baissière, marteau, étoile filante, divergence haussière du RSI, « la pente de la moyenne
   mobile 50 est positive », et une unité de temps après un indicateur : « la moyenne mobile 50 en H4 », « le prix en hebdomadaire ».
+- **(1.3)** Fisher, Connors RSI, Aroon (haut / bas), VI+ / VI-, moyenne de Hull, moyenne pondérée, efficiency ratio, Choppiness,
+  compression (squeeze), largeur de Bollinger, %B de Bollinger, chandelier d'achat / de vente.
 
 La page affiche « Ce que j'ai compris » et signale chaque phrase non comprise.
 
@@ -168,6 +170,10 @@ CLOSE < BB_LOWER(20, 2) OR RSI(14) < 25
 | Tendance (1.2) | `ADX(n)`, `PLUS_DI(n)`, `MINUS_DI(n)`, `PSAR(pas,max)`, `SUPERTREND(n,mult)`, `SUPERTREND_DIR(n,mult)` (1 / −1) |
 | Ichimoku (1.2) | `TENKAN(9)`, `KIJUN(26)`, `SENKOU_A(9,26)`, `SENKOU_B(52,26)` (nuage décalé, sans regarder le futur) |
 | Canaux (1.2) | `DONCHIAN_UPPER/MIDDLE/LOWER(n)`, `KELTNER_UPPER/MIDDLE/LOWER(n,mult,atr)` |
+| Retournement (1.3) | `FISHER(n)` (Fisher Transform), `CRSI(3,2,100)` (Connors RSI), `BB_PCTB(n,k)` (%B : 0 = bande basse, 1 = bande haute) |
+| Continuation (1.3) | `AROON_UP/DOWN/OSC(n)`, `VI_PLUS/VI_MINUS(n)` (Vortex), `HMA(n)` (Hull), `WMA(n)` (pondérée), `ER(n)` (Efficiency Ratio, 0 à 1) |
+| Régime et volatilité (1.3) | `CHOP(n)` (Choppiness : bas = tendance, haut = va-et-vient), `SQUEEZE(n,bb,kc)` (1 = compression), `BB_WIDTH(n,k)` (largeur en %) |
+| Sorties (1.3) | `CHANDELIER_LONG(n,mult)`, `CHANDELIER_SHORT(n,mult)` (plus haut − mult × ATR / plus bas + mult × ATR) |
 | Pivots (1.2) | `PIVOT`, `PIVOT_R1`, `PIVOT_R2`, `PIVOT_S1`, `PIVOT_S2` (journée précédente) |
 | Bougies (1.2) | `HA_OPEN/HIGH/LOW/CLOSE` (Heikin-Ashi), `BULL_ENGULF`, `BEAR_ENGULF`, `HAMMER`, `SHOOTING_STAR` (1 si la figure apparaît) |
 | Divergences (1.2) | `BULL_DIV(RSI(14), 14)`, `BEAR_DIV(osc, n)` |

@@ -220,6 +220,24 @@
     BULL_DIV: (c, a) => divOf(c, a, 1, 'BULL_DIV'),
     BEAR_DIV: (c, a) => divOf(c, a, -1, 'BEAR_DIV'),
     SLOPE: (c, a) => { const [s, n] = srcAndPeriod(c, a, 5, 'SLOPE'); return I.slope(s, n); },
+    // --- Forexia 1.3 : retournement, continuation, volatilité
+    WMA: (c, a) => { const [s, n] = srcAndPeriod(c, a, 20, 'WMA'); return I.wma(s, n); },
+    HMA: (c, a) => { const [s, n] = srcAndPeriod(c, a, 20, 'HMA'); return I.hma(s, n); },
+    ER: (c, a) => { const [s, n] = srcAndPeriod(c, a, 10, 'ER'); return I.efficiency(s, n); },
+    FISHER: (c, a) => { const n = period(constArg(a, 0, 10, 'FISHER'), 'FISHER'); return c.cached('FISH:' + n, () => I.fisher(c.high, c.low, n)); },
+    CRSI: (c, a) => {
+      const r = period(constArg(a, 0, 3, 'CRSI'), 'CRSI'), st = period(constArg(a, 1, 2, 'CRSI'), 'CRSI'), rk = period(constArg(a, 2, 100, 'CRSI'), 'CRSI');
+      return c.cached('CRSI:' + r + ':' + st + ':' + rk, () => I.connorsRsi(c.close, r, st, rk));
+    },
+    AROON_UP: (c, a) => aroonOf(c, a, 'up'), AROON_DOWN: (c, a) => aroonOf(c, a, 'down'), AROON_OSC: (c, a) => aroonOf(c, a, 'osc'),
+    VI_PLUS: (c, a) => vortexOf(c, a, 'plus'), VI_MINUS: (c, a) => vortexOf(c, a, 'minus'),
+    SQUEEZE: (c, a) => {
+      const n = period(constArg(a, 0, 20, 'SQUEEZE'), 'SQUEEZE'), bm = constArg(a, 1, 2, 'SQUEEZE'), km = constArg(a, 2, 1.5, 'SQUEEZE');
+      return c.cached('SQZ:' + n + ':' + bm + ':' + km, () => I.squeeze(c.high, c.low, c.close, n, bm, km));
+    },
+    CHOP: (c, a) => { const n = period(constArg(a, 0, 14, 'CHOP'), 'CHOP'); if (n < 2) throw new RuleError('CHOP : période d\'au moins 2'); return c.cached('CHOP:' + n, () => I.choppiness(c.high, c.low, c.close, n)); },
+    BB_WIDTH: (c, a) => bbxOf(c, a, 'width'), BB_PCTB: (c, a) => bbxOf(c, a, 'pctb'),
+    CHANDELIER_LONG: (c, a) => chanOf(c, a, 'long'), CHANDELIER_SHORT: (c, a) => chanOf(c, a, 'short'),
     // Ligne de tendance dessinée sur le graphique : passe par (t1, v1) et (t2, v2), heures en secondes ; prolongée vers la droite.
     LINE: (c, a) => {
       if (a.length !== 4 || a.some((x) => isSeries(x) || !Number.isFinite(x))) throw new RuleError('LINE(t1, prix1, t2, prix2) : 4 nombres attendus');
@@ -268,6 +286,22 @@
     if (!a.length || !isSeries(a[0])) throw new RuleError(fname + '(oscillateur, n) : indiquez un oscillateur, ex. ' + fname + '(RSI(14), 14)');
     const n = period(constArg(a, 1, 14, fname), fname);
     return I.divergence(dir > 0 ? c.low : c.high, a[0], n, dir);
+  }
+  function aroonOf(c, a, key) {
+    const n = period(constArg(a, 0, 25, 'AROON'), 'AROON');
+    return c.cached('AROON:' + n, () => I.aroon(c.high, c.low, n))[key];
+  }
+  function vortexOf(c, a, key) {
+    const n = period(constArg(a, 0, 14, 'VI'), 'VI');
+    return c.cached('VI:' + n, () => I.vortex(c.high, c.low, c.close, n))[key];
+  }
+  function bbxOf(c, a, key) {
+    const n = period(constArg(a, 0, 20, 'BB'), 'BB'), m = constArg(a, 1, 2, 'BB');
+    return c.cached('BBX:' + n + ':' + m, () => I.bbExtra(c.close, n, m))[key];
+  }
+  function chanOf(c, a, key) {
+    const n = period(constArg(a, 0, 22, 'CHANDELIER'), 'CHANDELIER'), m = constArg(a, 1, 3, 'CHANDELIER');
+    return c.cached('CHAN:' + n + ':' + m, () => I.chandelier(c.high, c.low, c.close, n, m))[key];
   }
   function crossOf(c, a, dir, fname) {
     if (a.length !== 2) throw new RuleError(fname + '(a, b) attend 2 arguments');

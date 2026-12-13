@@ -925,6 +925,9 @@
       'STOCH_K(14,3,3)', 'STOCH_D(14,3,3)', 'BB_UPPER(20,2)', 'BB_MIDDLE(20,2)', 'BB_LOWER(20,2)', 'CCI(20)', 'WILLR(14)', 'ATR(14)', 'MOM(10)', 'ROC(10)']],
     ['Tendance (1.2)', ['ADX(14)', 'PLUS_DI(14)', 'MINUS_DI(14)', 'PSAR(0.02, 0.2)', 'SUPERTREND(10, 3)', 'SUPERTREND_DIR(10, 3)', 'SLOPE(EMA(50), 5)',
       'TENKAN(9)', 'KIJUN(26)', 'SENKOU_A(9, 26)', 'SENKOU_B(52, 26)']],
+    ['Retournement (1.3)', ['FISHER(10)', 'CRSI(3, 2, 100)', 'BB_PCTB(20, 2)']],
+    ['Continuation (1.3)', ['AROON_OSC(25)', 'AROON_UP(25)', 'AROON_DOWN(25)', 'VI_PLUS(14)', 'VI_MINUS(14)', 'HMA(20)', 'WMA(20)', 'ER(10)']],
+    ['Régime et volatilité (1.3)', ['CHOP(14)', 'SQUEEZE(20, 2, 1.5)', 'BB_WIDTH(20, 2)', 'CHANDELIER_LONG(22, 3)', 'CHANDELIER_SHORT(22, 3)']],
     ['Canaux et niveaux', ['DONCHIAN_UPPER(20)', 'DONCHIAN_LOWER(20)', 'KELTNER_UPPER(20, 2, 10)', 'KELTNER_LOWER(20, 2, 10)', 'PIVOT', 'PIVOT_R1', 'PIVOT_S1']],
     ['Bougies', ['HA_CLOSE', 'HA_OPEN', 'BULL_ENGULF', 'BEAR_ENGULF', 'HAMMER', 'SHOOTING_STAR', 'BULL_DIV(RSI(14), 14)', 'BEAR_DIV(RSI(14), 14)']],
     ['Prix et outils', ['CLOSE', 'OPEN', 'HIGH', 'LOW', 'PREV(CLOSE, 1)', 'HIGHEST(HIGH, 20)', 'LOWEST(LOW, 20)', 'ATR(14) * 2']],
@@ -1914,10 +1917,12 @@
   const IND_CHOICES = [
     ['Sous la courbe', [['RSI 14', 'RSI(14)'], ['MACD 12/26/9', 'MACD(12,26,9), MACD_SIGNAL(12,26,9), MACD_HIST(12,26,9)'], ['Stochastique 14/3/3', 'STOCH_K(14,3,3), STOCH_D(14,3,3)'],
       ['ADX 14 et DMI', 'ADX(14), PLUS_DI(14), MINUS_DI(14)'], ['ATR 14', 'ATR(14)'], ['CCI 20', 'CCI(20)'], ['Williams %R 14', 'WILLR(14)'], ['Momentum 10', 'MOM(10)'],
-      ['ROC 10', 'ROC(10)'], ['Pente de l\'EMA 50', 'SLOPE(EMA(50), 5)'], ['Direction SuperTrend', 'SUPERTREND_DIR(10,3)']]],
+      ['ROC 10', 'ROC(10)'], ['Pente de l\'EMA 50', 'SLOPE(EMA(50), 5)'], ['Direction SuperTrend', 'SUPERTREND_DIR(10,3)'],
+      ['Fisher 10', 'FISHER(10)'], ['Connors RSI', 'CRSI(3,2,100)'], ['Aroon 25', 'AROON_UP(25), AROON_DOWN(25)'], ['Vortex 14', 'VI_PLUS(14), VI_MINUS(14)'],
+      ['Choppiness 14', 'CHOP(14)'], ['Efficiency Ratio 10', 'ER(10)'], ['Compression (squeeze)', 'SQUEEZE(20,2,1.5)'], ['%B de Bollinger', 'BB_PCTB(20,2)']]],
     ['Sur la courbe', [['SMA 20', 'SMA(20)'], ['SMA 50', 'SMA(50)'], ['EMA 20', 'EMA(20)'], ['EMA 200', 'EMA(200)'], ['Bollinger 20/2', 'BB_UPPER(20,2), BB_MIDDLE(20,2), BB_LOWER(20,2)'],
       ['SuperTrend 10/3', 'SUPERTREND(10,3)'], ['SAR parabolique', 'PSAR(0.02,0.2)'], ['Donchian 20', 'DONCHIAN_UPPER(20), DONCHIAN_LOWER(20)'],
-      ['Keltner 20', 'KELTNER_UPPER(20,2,10), KELTNER_LOWER(20,2,10)'], ['Ichimoku Tenkan / Kijun', 'TENKAN(9), KIJUN(26)'], ['Points pivots', 'PIVOT, PIVOT_R1, PIVOT_S1']]],
+      ['Keltner 20', 'KELTNER_UPPER(20,2,10), KELTNER_LOWER(20,2,10)'], ['Moyenne de Hull 20', 'HMA(20)'], ['Chandelier 22/3', 'CHANDELIER_LONG(22,3), CHANDELIER_SHORT(22,3)'], ['Ichimoku Tenkan / Kijun', 'TENKAN(9), KIJUN(26)'], ['Points pivots', 'PIVOT, PIVOT_R1, PIVOT_S1']]],
   ];
   const DRAW_COLORS = ['#ea580c', '#16a34a', '#e11d48', '#4f46e5', '#65a30d', '#b45309'];
   let chartView = null, drawPrice = () => {}, drawMode = null, drawPending = null;

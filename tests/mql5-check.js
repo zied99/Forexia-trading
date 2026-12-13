@@ -41,6 +41,9 @@ static bool MathIsValidNumber(double x) { return std::isfinite(x); }
 static double MathAbs(double x) { return std::fabs(x); }
 static double MathSqrt(double x) { return std::sqrt(x); }
 static double MathMax(double a, double b) { return a > b ? a : b; }
+static double MathLog(double x) { return std::log(x); }
+static double MathLog10(double x) { return std::log10(x); }
+static double MathRound(double x) { return std::round(x); }
 `;
 
 function toCpp(mql) {
@@ -114,6 +117,26 @@ cases.push(['Règles avancées', {
   longExit: 'WILLR(14) > -20 OR MOM(10) < 0 OR ROC(5) < -0.5',
   shortEntry: 'CROSS_DOWN(STOCH_K(9,3,3), STOCH_D(9,3,3)) AND CLOSE < BB_MIDDLE(30,2.5) AND HIGH < PREV(HIGHEST(HIGH, 10), 1)',
   shortExit: 'CROSS_UP(MACD_HIST(5,35,5), 0) OR CLOSE > BB_UPPER(20,2)',
+}]);
+
+cases.push(['Indicateurs 1.3 (retournement)', {
+  longEntry: 'CROSS_UP(FISHER(10), 0) AND CRSI(3,2,100) < 40 AND AROON_OSC(25) > -50',
+  longExit: 'CROSS_DOWN(FISHER(9), PREV(FISHER(9), 1)) OR CRSI > 85 OR BB_PCTB(20,2) > 1',
+  shortEntry: 'CROSS_DOWN(FISHER, 0) AND AROON_DOWN(14) > AROON_UP(14)',
+  shortExit: 'CRSI(3,2,50) < 15 OR BB_PCTB < 0',
+}]);
+cases.push(['Indicateurs 1.3 (tendance, volatilité)', {
+  longEntry: 'CLOSE > HMA(20) AND VI_PLUS(14) > VI_MINUS(14) AND ER(10) > 0.2 AND CHOP(14) < 60',
+  longExit: 'CLOSE < CHANDELIER_LONG(22,3) OR SQUEEZE(20,2,1.5) == 1',
+  shortEntry: 'CLOSE < WMA(30) AND HMA(RSI(14), 9) < 50 AND BB_WIDTH(20,2) > 0.3 AND SQUEEZE == 0',
+  shortExit: 'CLOSE > CHANDELIER_SHORT(10,2.5) OR ER(HIGH, 5) < 0.1',
+}]);
+
+cases.push(['Indicateurs 1.3 (filtres proposés par « Améliorer »)', {
+  longEntry: 'CROSS_UP(EMA(9), EMA(21)) AND SQUEEZE(20, 2, 1.5) == 0 AND HIGHEST(SQUEEZE(20, 2, 1.5), 5) == 1 OR CLOSE > HMA(20) AND HMA(20) > PREV(HMA(20), 1) AND BB_WIDTH(20, 2) > SMA(BB_WIDTH(20, 2), 50)',
+  longExit: 'CLOSE < CHANDELIER_LONG(22, 2.5) OR CROSS_DOWN(FISHER(10), 0) AND HIGHEST(FISHER(10), 10) > 1.5',
+  shortEntry: 'CROSS_DOWN(EMA(9), EMA(21)) AND CHOP(14) < 50 AND ER(10) > 0.2 AND AROON_OSC(25) < 0',
+  shortExit: 'CLOSE > CHANDELIER_SHORT(22, 3) OR CROSS_UP(FISHER(10), 0) AND LOWEST(FISHER(10), 10) < -1.5',
 }]);
 
 // Rapport OnTester : le JSON écrit par l'EA doit être valide.

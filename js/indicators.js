@@ -337,9 +337,145 @@
     return out;
   }
 
+  // ---------- Forexia 1.3 : indicateurs de retournement, de continuation et de volatilité ----------
+  // Chaque formule a son double exact dans l'EA (js/mql5.js) ; les tests comparent les signaux bougie par bougie.
+
+  // Moyenne pondérée (poids p, p-1, …, 1 de la plus récente à la plus ancienne).
+  function wma(src, period) {
+    const n = src.length, out = nanArray(n), den = (period * (period + 1)) / 2;
+    for (let i = period - 1; i < n; i++) {
+      let s = 0, ok = true;
+      for (let k = 0; k < period; k++) { const v = src[i - k]; if (!Number.isFinite(v)) { ok = false; break; } s += v * (period - k); }
+      if (ok) out[i] = s / den;
+    }
+    return out;
+  }
+  // Moyenne de Hull : WMA(2 × WMA(n/2) − WMA(n), √n) — rapide et lisse.
+  function hma(src, period) {
+    const half = Math.max(1, Math.floor(period / 2)), sq = Math.max(1, Math.round(Math.sqrt(period)));
+    const a = wma(src, half), b = wma(src, period), n = src.length, d = nanArray(n);
+    for (let i = 0; i < n; i++) if (Number.isFinite(a[i]) && Number.isFinite(b[i])) d[i] = 2 * a[i] - b[i];
+    return wma(d, sq);
+  }
+  // Fisher Transform (Ehlers) sur le prix médian : extrêmes nets aux retournements.
+  function fisher(high, low, period) {
+    const n = high.length, hl = nanArray(n), out = nanArray(n);
+    for (let i = 0; i < n; i++) hl[i] = (high[i] + low[i]) / 2;
+    const hh = highest(hl, period), ll = lowest(hl, period);
+    let val = 0, fish = 0;
+    for (let i = 0; i < n; i++) {
+      if (!Number.isFinite(hh[i]) || !Number.isFinite(ll[i])) continue;
+      const r = hh[i] - ll[i], x = r > 0 ? (hl[i] - ll[i]) / r - 0.5 : 0;
+      val = 0.66 * x + 0.67 * val;
+      if (val > 0.999) val = 0.999; else if (val < -0.999) val = -0.999;
+      fish = 0.5 * Math.log((1 + val) / (1 - val)) + 0.5 * fish;
+      out[i] = fish;
+    }
+    return out;
+  }
+  // Connors RSI : moyenne de RSI(prix, 3), RSI(série de hausses/baisses, 2) et rang du dernier mouvement sur 100 bougies.
+  function connorsRsi(close, rsiP, streakP, rankP) {
+    const n = close.length, streak = new Array(n).fill(0), chg = nanArray(n), rank = nanArray(n), out = nanArray(n);
+    for (let i = 1; i < n; i++) {
+      const p = streak[i - 1];
+      streak[i] = close[i] > close[i - 1] ? (p > 0 ? p + 1 : 1) : close[i] < close[i - 1] ? (p < 0 ? p - 1 : -1) : 0;
+      if (close[i - 1] !== 0) chg[i] = (close[i] - close[i - 1]) / close[i - 1];
+    }
+    for (let i = rankP + 1; i < n; i++) {
+      if (!Number.isFinite(chg[i])) continue;
+      let cnt = 0, ok = true;
+      for (let j = i - rankP; j < i; j++) { if (!Number.isFinite(chg[j])) { ok = false; break; } if (chg[j] < chg[i]) cnt++; }
+      if (ok) rank[i] = (100 * cnt) / rankP;
+    }
+    const r1 = rsi(close, rsiP), r2 = rsi(streak, streakP);
+    for (let i = 0; i < n; i++) if (Number.isFinite(r1[i]) && Number.isFinite(r2[i]) && Number.isFinite(rank[i])) out[i] = (r1[i] + r2[i] + rank[i]) / 3;
+    return out;
+  }
+  // Aroon : 100 × (n − bougies depuis le plus haut / plus bas des n + 1 dernières) / n.
+  function aroon(high, low, period) {
+    const n = high.length, up = nanArray(n), down = nanArray(n), osc = nanArray(n);
+    for (let i = period; i < n; i++) {
+      let hi = -Infinity, lo = Infinity, hj = i, lj = i, ok = true;
+      for (let j = i - period; j <= i; j++) {
+        if (!Number.isFinite(high[j]) || !Number.isFinite(low[j])) { ok = false; break; }
+        if (high[j] >= hi) { hi = high[j]; hj = j; }
+        if (low[j] <= lo) { lo = low[j]; lj = j; }
+      }
+      if (!ok) continue;
+      up[i] = (100 * (period - (i - hj))) / period;
+      down[i] = (100 * (period - (i - lj))) / period;
+      osc[i] = up[i] - down[i];
+    }
+    return { up: up, down: down, osc: osc };
+  }
+  // Vortex : VI+ et VI− (mouvements haussiers / baissiers rapportés au vrai range sur n bougies).
+  function vortex(high, low, close, period) {
+    const n = close.length, plus = nanArray(n), minus = nanArray(n), tr = trueRange(high, low, close);
+    for (let i = period; i < n; i++) {
+      let sp = 0, sm = 0, st = 0;
+      for (let k = i - period + 1; k <= i; k++) { sp += Math.abs(high[k] - low[k - 1]); sm += Math.abs(low[k] - high[k - 1]); st += tr[k]; }
+      if (st > 0 && Number.isFinite(st)) { plus[i] = sp / st; minus[i] = sm / st; }
+    }
+    return { plus: plus, minus: minus };
+  }
+  // Efficiency Ratio (Kaufman) : chemin net / chemin parcouru sur n bougies (1 = tendance droite, 0 = va-et-vient).
+  function efficiency(src, period) {
+    const n = src.length, out = nanArray(n);
+    for (let i = period; i < n; i++) {
+      if (!Number.isFinite(src[i]) || !Number.isFinite(src[i - period])) continue;
+      let den = 0, ok = true;
+      for (let k = i - period + 1; k <= i; k++) { if (!Number.isFinite(src[k]) || !Number.isFinite(src[k - 1])) { ok = false; break; } den += Math.abs(src[k] - src[k - 1]); }
+      if (ok) out[i] = den > 0 ? Math.abs(src[i] - src[i - period]) / den : 0;
+    }
+    return out;
+  }
+  // Squeeze : 1 quand les bandes de Bollinger sont entièrement à l'intérieur du canal de Keltner (marché comprimé).
+  function squeeze(high, low, close, period, bbMult, kcMult) {
+    const bb = bollinger(close, period, bbMult), kc = keltner(high, low, close, period, kcMult, period), n = close.length, out = nanArray(n);
+    for (let i = 0; i < n; i++) {
+      if (![bb.upper[i], bb.lower[i], kc.upper[i], kc.lower[i]].every(Number.isFinite)) continue;
+      out[i] = bb.upper[i] < kc.upper[i] && bb.lower[i] > kc.lower[i] ? 1 : 0;
+    }
+    return out;
+  }
+  // Choppiness Index : proche de 100 = marché sans direction, proche de 0 = tendance.
+  function choppiness(high, low, close, period) {
+    const n = close.length, out = nanArray(n), tr = trueRange(high, low, close), hh = highest(high, period), ll = lowest(low, period);
+    if (period < 2) return out;
+    for (let i = period - 1; i < n; i++) {
+      if (!Number.isFinite(hh[i]) || !Number.isFinite(ll[i])) continue;
+      let s = 0;
+      for (let k = i - period + 1; k <= i; k++) s += tr[k];
+      const r = hh[i] - ll[i];
+      if (r > 0 && s > 0) out[i] = (100 * Math.log10(s / r)) / Math.log10(period);
+    }
+    return out;
+  }
+  // Largeur des bandes de Bollinger (% du milieu) et %B (position du prix dans les bandes : 0 = bas, 1 = haut).
+  function bbExtra(close, period, mult) {
+    const bb = bollinger(close, period, mult), n = close.length, width = nanArray(n), pctb = nanArray(n);
+    for (let i = 0; i < n; i++) {
+      if (!Number.isFinite(bb.upper[i]) || !Number.isFinite(bb.lower[i])) continue;
+      if (bb.middle[i] !== 0) width[i] = ((bb.upper[i] - bb.lower[i]) / bb.middle[i]) * 100;
+      if (bb.upper[i] > bb.lower[i]) pctb[i] = (close[i] - bb.lower[i]) / (bb.upper[i] - bb.lower[i]);
+    }
+    return { width: width, pctb: pctb };
+  }
+  // Chandelier Exit : plus haut − m × ATR (sortie d'achat) et plus bas + m × ATR (sortie de vente) sur n bougies.
+  function chandelier(high, low, close, period, mult) {
+    const hh = highest(high, period), ll = lowest(low, period), a = atr(high, low, close, period), n = close.length, lg = nanArray(n), sh = nanArray(n);
+    for (let i = 0; i < n; i++) {
+      if (!Number.isFinite(a[i])) continue;
+      if (Number.isFinite(hh[i])) lg[i] = hh[i] - mult * a[i];
+      if (Number.isFinite(ll[i])) sh[i] = ll[i] + mult * a[i];
+    }
+    return { long: lg, short: sh };
+  }
+
   root.Forexia = root.Forexia || {};
   root.Forexia.indicators = {
     dmi, psar, supertrend, donchian, keltner, ichimoku, pivots, heikinAshi, candlePattern, divergence, slope, trueRange,
     sma, ema, rma, rsi, macd, stochastic, bollinger, atr, cci, williamsR, momentum, roc, highest, lowest, stdev,
+    wma, hma, fisher, connorsRsi, aroon, vortex, efficiency, squeeze, choppiness, bbExtra, chandelier,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

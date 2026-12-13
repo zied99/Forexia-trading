@@ -129,6 +129,50 @@ test('LINE : ligne de tendance dessinée (prolongée à droite, rien avant le 1e
   eq(Number.isNaN(v[0]), true); near(v[1], 1, 1e-12); near(v[2], 1.1, 1e-12); near(v[4], 1.3, 1e-12);
   if (!R.validate('CLOSE > LINE(' + t[3] + ', 1, ' + t[1] + ', 2)')) throw new Error('2e point avant le 1er accepté');
 });
+console.log('Indicateurs 1.3');
+test('WMA et moyenne de Hull (sans retard sur une droite)', () => {
+  near(I.wma([1, 2, 3, 4, 5], 3)[4], 26 / 6, 1e-12);
+  const line = Array.from({ length: 20 }, (_, i) => i + 1);
+  near(I.hma(line, 4)[19], 20, 1e-9, 'HMA(4) sur une droite');
+});
+test('Efficiency Ratio : 1 en ligne droite, 0 en aller-retour', () => {
+  eq(I.efficiency([1, 2, 3, 4, 5, 6], 5)[5], 1);
+  eq(I.efficiency([1, 2, 1, 2, 1, 2, 1], 6)[6], 0);
+});
+test('Aroon : 100 quand le plus haut est la dernière bougie', () => {
+  const h = [1, 2, 3, 2, 1, 5], l = [0, 1, 2, 1, 1, 4];
+  const a = I.aroon(h, l, 5);
+  eq(a.up[5], 100); eq(a.down[5], 0); eq(a.osc[5], 100);
+});
+test('Choppiness, Squeeze, %B, Chandelier, Fisher, Connors RSI : bornes et formules', () => {
+  const rg = D.periodRange('1y', new Date('2025-06-30'));
+  const b = D.generateSynthetic('EUR/USD', rg.fetchStart, rg.end);
+  const h = b.map((x) => x.high), l = b.map((x) => x.low), c = b.map((x) => x.close);
+  const fin = (arr) => arr.filter(Number.isFinite);
+  const ch = fin(I.choppiness(h, l, c, 14)); if (!ch.length || ch.some((v) => v < 0 || v > 100)) throw new Error('CHOP hors de 0-100');
+  const sq = fin(I.squeeze(h, l, c, 20, 2, 1.5)); if (!sq.length || sq.some((v) => v !== 0 && v !== 1)) throw new Error('SQUEEZE pas 0/1');
+  const cr = fin(I.connorsRsi(c, 3, 2, 100)); if (!cr.length || cr.some((v) => v < 0 || v > 100)) throw new Error('CRSI hors de 0-100');
+  const fi = fin(I.fisher(h, l, 10)); if (!fi.length || fi.some((v) => Math.abs(v) > 10)) throw new Error('Fisher hors bornes');
+  const bb = I.bollinger(c, 20, 2), x = I.bbExtra(c, 20, 2), i = c.length - 1;
+  near(x.pctb[i], (c[i] - bb.lower[i]) / (bb.upper[i] - bb.lower[i]), 1e-12, '%B');
+  near(x.width[i], ((bb.upper[i] - bb.lower[i]) / bb.middle[i]) * 100, 1e-12, 'largeur');
+  const ce = I.chandelier(h, l, c, 22, 3), a = I.atr(h, l, c, 22);
+  near(ce.long[i], I.highest(h, 22)[i] - 3 * a[i], 1e-12, 'chandelier achat');
+  near(ce.short[i], I.lowest(l, 22)[i] + 3 * a[i], 1e-12, 'chandelier vente');
+  const ctx = R.makeContext(b);
+  for (const f of ['FISHER(10)', 'CRSI(3,2,100)', 'AROON_OSC(25)', 'VI_PLUS(14) - VI_MINUS(14)', 'HMA(20)', 'WMA(RSI(14), 9)', 'ER(10)', 'CHOP(14)', 'SQUEEZE(20,2,1.5)', 'BB_WIDTH(20,2)', 'BB_PCTB(20,2)', 'CHANDELIER_LONG(22,3)'])
+    if (!Number.isFinite(R.evaluateSeries(f, ctx)[i])) throw new Error('règle sans valeur : ' + f);
+});
+test('Indicateurs 1.3 en français (et « dans le cas inverse »)', () => {
+  const r = FR.parse("Acheter quand le Fisher 10 passe au-dessus de 0 et que le Choppiness 14 est en dessous de 50. Vendre dans le cas inverse. Sortir de l'achat quand le prix passe sous le chandelier d'achat.");
+  eq(r.longEntry, 'CROSS_UP(FISHER(10), 0) AND CHOP(14) < 50');
+  eq(r.shortEntry, 'CROSS_DOWN(FISHER(10), 0) AND CHOP(14) < 50');
+  eq(r.longExit, 'CROSS_DOWN(CLOSE, CHANDELIER_LONG(22,3))');
+  const v = FR.parse('Acheter quand le VI+ 14 est au-dessus du VI- 14 et que le %B de Bollinger est en dessous de 0.2. Vendre dans le cas inverse.');
+  eq(v.shortEntry, 'VI_MINUS(14) > VI_PLUS(14) AND BB_PCTB(20,2) > 0.8');
+  eq(FR.parse('Acheter quand le Connors RSI est survendu. Vendre dans le cas inverse.').shortEntry, 'CRSI(3,2,100) > 70');
+});
+
 console.log('Backtest');
 const base = { capital: 10000, leverage: 10, exposurePct: 100, spreadPips: 0, pair: 'EUR/USD', startIndex: 1 };
 test('Achat exécuté à l\'ouverture suivante, soldé en fin de période', () => {
@@ -509,6 +553,18 @@ test('Ma propre amélioration : ET, OU, remplacement, sorties, stop-loss', () =>
   if (!E.customSuggestion(bars, macd, set, 'la lune est pleine', 'and').error) throw new Error('texte incompris accepté');
   const c = E.combine(macd, set, [and, { group: 'Stop-loss', apply: ({ strat, settings }) => ({ strat: Object.assign({}, strat, { stopLossPips: 10 }), settings }) }]);
   eq(c.strat.stopLossPips, 10); eq(c.strat.longEntry, sA.longEntry);
+});
+test('Améliorer : filtres 1.3 (régime, direction, Hull, compression, timing, sorties) proposés et traduisibles en EA', () => {
+  const rg = D.periodRange('2y', new Date('2025-06-30'));
+  const bars = D.generateSynthetic('GBP/JPY', rg.fetchStart, rg.end);
+  const set = Object.assign({}, base, { leverage: 20, spreadPips: 1, startIndex: D.indexFrom(bars, rg.start) });
+  const groups = new Set();
+  for (const p of P.list) for (const sg of E.suggest(bars, p, set, 'none').suggestions) {
+    if (!/Choppiness|Aroon|Hull|Squeeze|Fisher/.test(sg.group)) continue;
+    groups.add(sg.group);
+    MQ.generate(sg.apply({ strat: p, settings: set }).strat, { pair: 'GBP/JPY' });
+  }
+  if (groups.size < 4) throw new Error('trop peu de groupes 1.3 proposés : ' + [...groups].join(', '));
 });
 test('« Ne prendre que les achats » garde une sortie', () => {
   const rg = D.periodRange('1y', new Date('2025-06-30'));

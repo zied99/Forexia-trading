@@ -542,12 +542,223 @@ void FxSlope(const double &src[], const int p, double &out[])
    FxInit(out, n);
    for(int i = p; i < n; i++) if(FxOk(src[i]) && FxOk(src[i - p])) out[i] = (src[i] - src[i - p]) / p;
   }
+// --- Forexia 1.3 : retournement, continuation, volatilité (mêmes formules que js/indicators.js)
+void FxWMA(const double &src[], const int p, double &out[])
+  {
+   int n = ArraySize(src);
+   FxInit(out, n);
+   double den = p * (p + 1) / 2.0;
+   for(int i = p - 1; i < n; i++)
+     {
+      double sm = 0.0;
+      bool ok = true;
+      for(int k = 0; k < p; k++) { double v = src[i - k]; if(!FxOk(v)) { ok = false; break; } sm += v * (p - k); }
+      if(ok) out[i] = sm / den;
+     }
+  }
+void FxHMA(const double &src[], const int p, double &out[])
+  {
+   int n = ArraySize(src);
+   int half = (int)MathMax(1.0, MathFloor(p / 2.0)), sq = (int)MathMax(1.0, MathRound(MathSqrt((double)p)));
+   double a[];
+   double b[];
+   double d[];
+   FxWMA(src, half, a);
+   FxWMA(src, p, b);
+   FxInit(d, n);
+   for(int i = 0; i < n; i++) if(FxOk(a[i]) && FxOk(b[i])) d[i] = 2.0 * a[i] - b[i];
+   FxWMA(d, sq, out);
+  }
+void FxFisher(const double &h[], const double &l[], const int p, double &out[])
+  {
+   int n = ArraySize(h);
+   double hl[];
+   double hh[];
+   double ll[];
+   ArrayResize(hl, n);
+   for(int i = 0; i < n; i++) hl[i] = (h[i] + l[i]) / 2.0;
+   FxHighest(hl, p, hh);
+   FxLowest(hl, p, ll);
+   FxInit(out, n);
+   double val = 0.0, fish = 0.0;
+   for(int i = 0; i < n; i++)
+     {
+      if(!FxOk(hh[i]) || !FxOk(ll[i])) continue;
+      double r = hh[i] - ll[i];
+      double x = r > 0.0 ? (hl[i] - ll[i]) / r - 0.5 : 0.0;
+      val = 0.66 * x + 0.67 * val;
+      if(val > 0.999) val = 0.999; else if(val < -0.999) val = -0.999;
+      fish = 0.5 * MathLog((1.0 + val) / (1.0 - val)) + 0.5 * fish;
+      out[i] = fish;
+     }
+  }
+void FxCRSI(const double &c[], const int rp, const int sp, const int rk, double &out[])
+  {
+   int n = ArraySize(c);
+   double st[];
+   double chg[];
+   double rank[];
+   FxConst(st, n, 0.0);
+   FxInit(chg, n);
+   FxInit(rank, n);
+   for(int i = 1; i < n; i++)
+     {
+      double pv = st[i - 1];
+      st[i] = c[i] > c[i - 1] ? (pv > 0.0 ? pv + 1.0 : 1.0) : (c[i] < c[i - 1] ? (pv < 0.0 ? pv - 1.0 : -1.0) : 0.0);
+      if(c[i - 1] != 0.0) chg[i] = (c[i] - c[i - 1]) / c[i - 1];
+     }
+   for(int i = rk + 1; i < n; i++)
+     {
+      if(!FxOk(chg[i])) continue;
+      int cnt = 0;
+      bool ok = true;
+      for(int j = i - rk; j < i; j++) { if(!FxOk(chg[j])) { ok = false; break; } if(chg[j] < chg[i]) cnt++; }
+      if(ok) rank[i] = 100.0 * cnt / rk;
+     }
+   double r1[];
+   double r2[];
+   FxRSI(c, rp, r1);
+   FxRSI(st, sp, r2);
+   FxInit(out, n);
+   for(int i = 0; i < n; i++) if(FxOk(r1[i]) && FxOk(r2[i]) && FxOk(rank[i])) out[i] = (r1[i] + r2[i] + rank[i]) / 3.0;
+  }
+void FxAroon(const double &h[], const double &l[], const int p, double &up[], double &dn[], double &osc[])
+  {
+   int n = ArraySize(h);
+   FxInit(up, n);
+   FxInit(dn, n);
+   FxInit(osc, n);
+   for(int i = p; i < n; i++)
+     {
+      double hi = -DBL_MAX, lo = DBL_MAX;
+      int hj = i, lj = i;
+      bool ok = true;
+      for(int j = i - p; j <= i; j++)
+        {
+         if(!FxOk(h[j]) || !FxOk(l[j])) { ok = false; break; }
+         if(h[j] >= hi) { hi = h[j]; hj = j; }
+         if(l[j] <= lo) { lo = l[j]; lj = j; }
+        }
+      if(!ok) continue;
+      up[i] = 100.0 * (p - (i - hj)) / p;
+      dn[i] = 100.0 * (p - (i - lj)) / p;
+      osc[i] = up[i] - dn[i];
+     }
+  }
+void FxVortex(const double &h[], const double &l[], const double &c[], const int p, double &plus[], double &minus[])
+  {
+   int n = ArraySize(c);
+   FxInit(plus, n);
+   FxInit(minus, n);
+   for(int i = p; i < n; i++)
+     {
+      double sp = 0.0, sm = 0.0, st = 0.0;
+      for(int k = i - p + 1; k <= i; k++)
+        {
+         sp += MathAbs(h[k] - l[k - 1]);
+         sm += MathAbs(l[k] - h[k - 1]);
+         double hl = h[k] - l[k];
+         st += MathMax(hl, MathMax(MathAbs(h[k] - c[k - 1]), MathAbs(l[k] - c[k - 1])));
+        }
+      if(st > 0.0) { plus[i] = sp / st; minus[i] = sm / st; }
+     }
+  }
+void FxER(const double &src[], const int p, double &out[])
+  {
+   int n = ArraySize(src);
+   FxInit(out, n);
+   for(int i = p; i < n; i++)
+     {
+      if(!FxOk(src[i]) || !FxOk(src[i - p])) continue;
+      double den = 0.0;
+      bool ok = true;
+      for(int k = i - p + 1; k <= i; k++) { if(!FxOk(src[k]) || !FxOk(src[k - 1])) { ok = false; break; } den += MathAbs(src[k] - src[k - 1]); }
+      if(ok) out[i] = den > 0.0 ? MathAbs(src[i] - src[i - p]) / den : 0.0;
+     }
+  }
+void FxSqueeze(const double &h[], const double &l[], const double &c[], const int p, const double bm, const double km, double &out[])
+  {
+   int n = ArraySize(c);
+   double bu[];
+   double bmid[];
+   double bl[];
+   double ku[];
+   double kmid[];
+   double kl[];
+   FxBB(c, p, bm, bu, bmid, bl);
+   FxKeltner(h, l, c, p, km, p, ku, kmid, kl);
+   FxInit(out, n);
+   for(int i = 0; i < n; i++)
+     {
+      if(!FxOk(bu[i]) || !FxOk(bl[i]) || !FxOk(ku[i]) || !FxOk(kl[i])) continue;
+      out[i] = (bu[i] < ku[i] && bl[i] > kl[i]) ? 1.0 : 0.0;
+     }
+  }
+void FxChop(const double &h[], const double &l[], const double &c[], const int p, double &out[])
+  {
+   int n = ArraySize(c);
+   FxInit(out, n);
+   if(p < 2) return;
+   double hh[];
+   double ll[];
+   double tr[];
+   FxHighest(h, p, hh);
+   FxLowest(l, p, ll);
+   ArrayResize(tr, n);
+   for(int i = 0; i < n; i++)
+     {
+      double hl = h[i] - l[i];
+      tr[i] = (i == 0) ? hl : MathMax(hl, MathMax(MathAbs(h[i] - c[i - 1]), MathAbs(l[i] - c[i - 1])));
+     }
+   for(int i = p - 1; i < n; i++)
+     {
+      if(!FxOk(hh[i]) || !FxOk(ll[i])) continue;
+      double sm = 0.0;
+      for(int k = i - p + 1; k <= i; k++) sm += tr[k];
+      double r = hh[i] - ll[i];
+      if(r > 0.0 && sm > 0.0) out[i] = 100.0 * MathLog10(sm / r) / MathLog10((double)p);
+     }
+  }
+void FxBBExtra(const double &c[], const int p, const double mult, double &width[], double &pctb[])
+  {
+   int n = ArraySize(c);
+   double up[];
+   double mid[];
+   double lo[];
+   FxBB(c, p, mult, up, mid, lo);
+   FxInit(width, n);
+   FxInit(pctb, n);
+   for(int i = 0; i < n; i++)
+     {
+      if(!FxOk(up[i]) || !FxOk(lo[i])) continue;
+      if(mid[i] != 0.0) width[i] = (up[i] - lo[i]) / mid[i] * 100.0;
+      if(up[i] > lo[i]) pctb[i] = (c[i] - lo[i]) / (up[i] - lo[i]);
+     }
+  }
+void FxChandelier(const double &h[], const double &l[], const double &c[], const int p, const double mult, double &lg[], double &sh[])
+  {
+   int n = ArraySize(c);
+   double hh[];
+   double ll[];
+   double a[];
+   FxHighest(h, p, hh);
+   FxLowest(l, p, ll);
+   FxATR(h, l, c, p, a);
+   FxInit(lg, n);
+   FxInit(sh, n);
+   for(int i = 0; i < n; i++)
+     {
+      if(!FxOk(a[i])) continue;
+      if(FxOk(hh[i])) lg[i] = hh[i] - mult * a[i];
+      if(FxOk(ll[i])) sh[i] = ll[i] + mult * a[i];
+     }
+  }
 `;
 
   // ---------- Traduction des règles en MQL5 ----------
   const OPS = { '+': 0, '-': 1, '*': 2, '/': 3, '>': 4, '<': 5, '>=': 6, '<=': 7, '==': 8, '!=': 9, AND: 10, OR: 11 };
-  const DEF = { SMA: 20, EMA: 20, RSI: 14, MOM: 10, ROC: 10, HIGHEST: 20, LOWEST: 20, ATR: 14, CCI: 20, WILLR: 14, SLOPE: 5 };
-  const SRC_FN = { SMA: 'FxSMA', EMA: 'FxEMA', RSI: 'FxRSI', MOM: 'FxMom', ROC: 'FxRoc', HIGHEST: 'FxHighest', LOWEST: 'FxLowest', SLOPE: 'FxSlope' };
+  const DEF = { SMA: 20, EMA: 20, RSI: 14, MOM: 10, ROC: 10, HIGHEST: 20, LOWEST: 20, ATR: 14, CCI: 20, WILLR: 14, SLOPE: 5, WMA: 20, HMA: 20, ER: 10 };
+  const SRC_FN = { SMA: 'FxSMA', EMA: 'FxEMA', RSI: 'FxRSI', MOM: 'FxMom', ROC: 'FxRoc', HIGHEST: 'FxHighest', LOWEST: 'FxLowest', SLOPE: 'FxSlope', WMA: 'FxWMA', HMA: 'FxHMA', ER: 'FxER' };
   const HLC_FN = { ATR: 'FxATR', CCI: 'FxCCI', WILLR: 'FxWillR' };
   const SERIES = { CLOSE: 'c', PRICE: 'c', OPEN: 'o', HIGH: 'h', LOW: 'l' };  // HOUR, WEEKDAY… : calculés depuis l'heure des bougies
 
@@ -689,6 +900,46 @@ void FxSlope(const double &src[], const int p, double &out[])
           const kv = newVar(), dv = newVar();
           decl([kv, dv]); lines.push('   FxStoch(' + [f.h, f.l, f.c, k, d, sm, kv, dv].join(', ') + ');');
           return { STOCH_K: kv, STOCH_D: dv };
+        });
+        return { s: o[name] };
+      }
+      if (name === 'FISHER') return out1('FxFisher', [f.h, f.l, intParam(a[0], 10, name)]);
+      if (name === 'CRSI') return out1('FxCRSI', [f.c, intParam(a[0], 3, name), intParam(a[1], 2, name), intParam(a[2], 100, name)]);
+      if (name === 'CHOP') return out1('FxChop', [f.h, f.l, f.c, intParam(a[0], 14, name)]);
+      if (name === 'SQUEEZE') return out1('FxSqueeze', [f.h, f.l, f.c, intParam(a[0], 20, name), fmtNum(numParam(a[1], 2)), fmtNum(numParam(a[2], 1.5))]);
+      if (/^AROON_/.test(name)) {
+        const p = intParam(a[0], 25, 'AROON');
+        const o = multi('AROON:' + p, () => {
+          const up = newVar(), dn = newVar(), os = newVar();
+          decl([up, dn, os]); lines.push('   FxAroon(' + [f.h, f.l, p, up, dn, os].join(', ') + ');');
+          return { AROON_UP: up, AROON_DOWN: dn, AROON_OSC: os };
+        });
+        return { s: o[name] };
+      }
+      if (name === 'VI_PLUS' || name === 'VI_MINUS') {
+        const p = intParam(a[0], 14, 'VI');
+        const o = multi('VI:' + p, () => {
+          const pl = newVar(), mi = newVar();
+          decl([pl, mi]); lines.push('   FxVortex(' + [f.h, f.l, f.c, p, pl, mi].join(', ') + ');');
+          return { VI_PLUS: pl, VI_MINUS: mi };
+        });
+        return { s: o[name] };
+      }
+      if (name === 'BB_WIDTH' || name === 'BB_PCTB') {
+        const p = intParam(a[0], 20, 'BB'), m = numParam(a[1], 2);
+        const o = multi('BBX:' + [p, m], () => {
+          const w = newVar(), b = newVar();
+          decl([w, b]); lines.push('   FxBBExtra(' + [f.c, p, fmtNum(m), w, b].join(', ') + ');');
+          return { BB_WIDTH: w, BB_PCTB: b };
+        });
+        return { s: o[name] };
+      }
+      if (/^CHANDELIER_/.test(name)) {
+        const p = intParam(a[0], 22, 'CHANDELIER'), m = numParam(a[1], 3);
+        const o = multi('CHAN:' + [p, m], () => {
+          const lg = newVar(), sh = newVar();
+          decl([lg, sh]); lines.push('   FxChandelier(' + [f.h, f.l, f.c, p, fmtNum(m), lg, sh].join(', ') + ');');
+          return { CHANDELIER_LONG: lg, CHANDELIER_SHORT: sh };
         });
         return { s: o[name] };
       }

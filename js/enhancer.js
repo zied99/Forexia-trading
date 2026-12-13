@@ -21,8 +21,8 @@
       desc: 'Positions de plusieurs mois : indicateurs lents, filtres de tendance, stops larges.' },
   };
 
-  const SINGLE_PERIOD = ['SMA', 'EMA', 'RSI', 'MOM', 'ROC', 'HIGHEST', 'LOWEST', 'CCI', 'WILLR', 'ATR'];
-  const DEFAULTS = { MACD: [12, 26, 9], STOCH: [14, 3, 3], BB: [20, 2], RSI: [14], SMA: [20], EMA: [20], CCI: [20], WILLR: [14], ATR: [14], MOM: [10], ROC: [10] };
+  const SINGLE_PERIOD = ['SMA', 'EMA', 'RSI', 'MOM', 'ROC', 'HIGHEST', 'LOWEST', 'CCI', 'WILLR', 'ATR', 'WMA', 'HMA', 'ER', 'FISHER', 'CHOP'];
+  const DEFAULTS = { MACD: [12, 26, 9], STOCH: [14, 3, 3], BB: [20, 2], RSI: [14], SMA: [20], EMA: [20], CCI: [20], WILLR: [14], ATR: [14], MOM: [10], ROC: [10], WMA: [20], HMA: [20], ER: [10], FISHER: [10], CHOP: [14] };
   const famOf = (name) => (/^MACD/.test(name) ? 'MACD' : /^STOCH/.test(name) ? 'STOCH' : /^BB_/.test(name) ? 'BB' : name);
   const num = (v) => ({ k: 'num', v: v });
   const scaleP = (v, f) => Math.max(2, Math.round(v * f));
@@ -367,6 +367,76 @@
       ].map((v) => ({ id: v.id, title: v.title, detail: v.detail,
         apply: S((s) => Object.assign({}, s, { longEntry: andWith(s.longEntry, v.cond), shortEntry: andWith(s.shortEntry, v.cond) })) })));
     }
+    // 8 ter. Indicateurs 1.3 : un filtre à la fois, chacun contrôlé hors échantillon comme les autres.
+    const entryFilter = (id, title, detail, cond) => ({ id: id, title: title, detail: detail,
+      apply: S((s) => Object.assign({}, s, { longEntry: andWith(s.longEntry, cond), shortEntry: andWith(s.shortEntry, cond) })) });
+    if (hasEntry && !/CHOP\(|ER\(/.test(canon)) {
+      const cp = P(14), ep = P(10);
+      add('Régime (Choppiness, Efficiency)', [
+        entryFilter('chop-45', 'N\'entrer que si le marché est en tendance (Choppiness ' + cp + ' sous 45)', 'Le Choppiness mesure si le prix avance ou tourne en rond : sous 45, il avance.', 'CHOP(' + cp + ') < 45'),
+        entryFilter('chop-50', 'N\'entrer que si le marché n\'est pas en va-et-vient (Choppiness ' + cp + ' sous 50)', 'Évite les périodes où le prix tourne en rond.', 'CHOP(' + cp + ') < 50'),
+        entryFilter('chop-55', 'N\'entrer que si le marché oscille (Choppiness ' + cp + ' au-dessus de 55)', 'Pour les stratégies de retour à la moyenne : elles marchent quand le prix tourne en rond.', 'CHOP(' + cp + ') > 55'),
+        entryFilter('er-20', 'N\'entrer que si le prix avance de façon efficace (Efficiency Ratio ' + ep + ' au-dessus de 0,2)', 'L\'Efficiency Ratio compare le chemin net au chemin parcouru : proche de 1, le mouvement est franc.', 'ER(' + ep + ') > 0.2'),
+        entryFilter('er-30', 'N\'entrer que si le mouvement est franc (Efficiency Ratio ' + ep + ' au-dessus de 0,3)', 'Ne garde que les mouvements nets, sans va-et-vient.', 'ER(' + ep + ') > 0.3'),
+      ]);
+    }
+    if (hasEntry && !/AROON|VI_PLUS|VI_MINUS/.test(canon)) {
+      const ap = P(25), vp = P(14);
+      add('Direction (Aroon, Vortex)', [
+        both('aroon', 'Direction (Aroon ' + ap + ') : acheter seulement si le dernier plus haut est plus récent que le dernier plus bas, vendre dans le cas inverse',
+          'L\'Aroon repère qui fait les nouveaux extrêmes : acheteurs ou vendeurs.', 'AROON_OSC(' + ap + ') > 0', 'AROON_OSC(' + ap + ') < 0'),
+        both('aroon-50', 'Direction nette (Aroon ' + ap + ') : acheter seulement si l\'oscillateur dépasse 50, vendre s\'il passe sous −50',
+          'Tendance bien installée : les nouveaux extrêmes viennent nettement d\'un seul côté.', 'AROON_OSC(' + ap + ') > 50', 'AROON_OSC(' + ap + ') < -50'),
+        both('vortex', 'Direction (Vortex ' + vp + ') : acheter seulement si VI+ dépasse VI−, vendre dans le cas inverse',
+          'Le Vortex compare la poussée haussière et la poussée baissière : il confirme le début des tendances.', 'VI_PLUS(' + vp + ') > VI_MINUS(' + vp + ')', 'VI_MINUS(' + vp + ') > VI_PLUS(' + vp + ')'),
+      ]);
+    }
+    if (hasEntry && !/HMA\(/.test(canon)) {
+      add('Moyenne de Hull', [20, 50].map(P).filter((n, i, a) => a.indexOf(n) === i).map((n) => both('hma-' + n,
+        'Moyenne de Hull : acheter seulement au-dessus de la HMA ' + n + ', vendre seulement en dessous',
+        'La moyenne de Hull suit le prix avec peu de retard : elle signale plus tôt les changements de tendance qu\'une moyenne classique.',
+        'CLOSE > HMA(' + n + ')', 'CLOSE < HMA(' + n + ')')).concat([20].map(P).map((n) => both('hmas-' + n,
+        'Pente de Hull : acheter seulement si la HMA ' + n + ' monte, vendre si elle baisse',
+        'Le sens de la moyenne de Hull donne la direction du moment.', 'HMA(' + n + ') > PREV(HMA(' + n + '), 1)', 'HMA(' + n + ') < PREV(HMA(' + n + '), 1)'))));
+    }
+    if (hasEntry && !/SQUEEZE|BB_WIDTH/.test(canon)) {
+      const bp = P(20), lp = P(50);
+      add('Compression (Squeeze)', [
+        entryFilter('sqz-off', 'Ne pas entrer pendant une compression (Bollinger à l\'intérieur de Keltner, ' + bp + ' bougies)', 'Pendant une compression, le marché hésite : on attend qu\'il choisisse sa direction.', 'SQUEEZE(' + bp + ', 2, 1.5) == 0'),
+        entryFilter('sqz-rel', 'N\'entrer que dans les 5 bougies qui suivent la fin d\'une compression', 'Une sortie de compression lance souvent un mouvement fort.',
+          'SQUEEZE(' + bp + ', 2, 1.5) == 0 AND HIGHEST(SQUEEZE(' + bp + ', 2, 1.5), 5) == 1'),
+        entryFilter('bbw-up', 'N\'entrer que si les bandes de Bollinger s\'élargissent (largeur au-dessus de sa moyenne sur ' + lp + ' bougies)', 'La volatilité se réveille : le mouvement a de la place pour se développer.',
+          'BB_WIDTH(' + bp + ', 2) > SMA(BB_WIDTH(' + bp + ', 2), ' + lp + ')'),
+      ]);
+    }
+    if (hasEntry && !/FISHER|CRSI|BB_PCTB/.test(canon)) {
+      const fp = P(10), bp = P(20);
+      add('Timing de l\'entrée (Fisher, Connors RSI, %B)', [
+        both('fish-turn', 'Timing (Fisher ' + fp + ') : acheter seulement si le Fisher remonte, vendre s\'il redescend',
+          'Le Fisher Transform marque nettement les retournements : on entre quand il tourne dans le sens du trade.', 'FISHER(' + fp + ') > PREV(FISHER(' + fp + '), 1)', 'FISHER(' + fp + ') < PREV(FISHER(' + fp + '), 1)'),
+        both('crsi-30', 'Timing (Connors RSI) : acheter seulement après un repli (sous 30), vendre après une poussée (au-dessus de 70)',
+          'Le Connors RSI repère les excès de court terme : on achète les creux et on vend les sommets.', 'CRSI(3, 2, 100) < 30', 'CRSI(3, 2, 100) > 70'),
+        both('crsi-50', 'Timing (Connors RSI) : acheter seulement sous 50, vendre seulement au-dessus de 50', 'Évite d\'acheter après une hausse déjà forte (et inversement).', 'CRSI(3, 2, 100) < 50', 'CRSI(3, 2, 100) > 50'),
+        both('pctb', 'Timing (%B ' + bp + ') : acheter seulement dans la moitié basse des bandes de Bollinger, vendre dans la moitié haute',
+          'On entre sur un prix encore bas dans sa fourchette récente plutôt qu\'au sommet.', 'BB_PCTB(' + bp + ', 2) < 0.5', 'BB_PCTB(' + bp + ', 2) > 0.5'),
+      ]);
+    }
+    if (hasEntry && !/CHANDELIER|FISHER/.test(canon)) {
+      const cp = P(22), fp = P(10);
+      add('Sortie (Chandelier, Fisher)', [2.5, 3].map((m) => ({
+        id: 'chan-' + m, title: 'Sortie Chandelier : clôturer l\'achat sous le plus haut ' + cp + ' − ' + fmt(m) + ' ATR, la vente au-dessus du plus bas + ' + fmt(m) + ' ATR',
+        detail: 'Sortie qui suit la tendance : elle laisse courir les gains et coupe quand le prix recule nettement depuis son extrême.',
+        apply: S((s) => Object.assign({}, s, {
+          longExit: s.longEntry ? orWith(s.longExit, 'CLOSE < CHANDELIER_LONG(' + cp + ', ' + m + ')') : s.longExit,
+          shortExit: s.shortEntry ? orWith(s.shortExit, 'CLOSE > CHANDELIER_SHORT(' + cp + ', ' + m + ')') : s.shortExit })),
+      })).concat([{
+        id: 'fish-exit', title: 'Sortie Fisher : clôturer l\'achat quand le Fisher ' + fp + ' passe sous 0 après avoir dépassé 1,5 (vente : l\'inverse)',
+        detail: 'Encaisse les gains au retournement d\'un excès.',
+        apply: S((s) => Object.assign({}, s, {
+          longExit: s.longEntry ? orWith(s.longExit, 'CROSS_DOWN(FISHER(' + fp + '), 0) AND HIGHEST(FISHER(' + fp + '), 10) > 1.5') : s.longExit,
+          shortExit: s.shortEntry ? orWith(s.shortExit, 'CROSS_UP(FISHER(' + fp + '), 0) AND LOWEST(FISHER(' + fp + '), 10) < -1.5') : s.shortExit })),
+      }]));
+    }
     if (hasEntry && !/WEEKDAY|HOUR/.test(canon)) {
       const intraday = bars.length > 1 && String(bars[bars.length - 1].date).length > 10;
       const days = [[5, 'le vendredi'], [1, 'le lundi']].map(([d, l]) => ({ cond: 'WEEKDAY != ' + d, id: 'wd-' + d, title: 'Ne pas entrer ' + l, detail: 'Évite un jour de semaine défavorable à cette stratégie.' }));
@@ -500,7 +570,7 @@
 
   // Ordre d'application : réglages, seuils, filtres, sorties, sens, stop/objectif, levier.
   const ORDER = ['Réglage des indicateurs', 'Seuils des oscillateurs', 'Filtre de tendance', 'Pente de la moyenne', 'Alignement des moyennes', 'Force de la tendance (ADX)', 'Régime de marché',
-    'Tendance supérieure', 'Croisement de moyennes (entrée)', 'Croisement de moyennes (confirmation)', 'Confirmation', 'Filtre de volatilité', 'Jours et heures', 'Sortie',
+    'Tendance supérieure', 'Croisement de moyennes (entrée)', 'Croisement de moyennes (confirmation)', 'Confirmation', 'Régime (Choppiness, Efficiency)', 'Direction (Aroon, Vortex)', 'Moyenne de Hull', 'Compression (Squeeze)', 'Timing de l\'entrée (Fisher, Connors RSI, %B)', 'Filtre de volatilité', 'Jours et heures', 'Sortie', 'Sortie (Chandelier, Fisher)',
     'Sens des positions', 'Stop-loss', 'Take-profit', 'Stops selon la volatilité (ATR)', 'Stop suiveur', 'Passage à l\'équilibre', 'Durée maximale', 'Pause après des pertes',
     'Taille au risque', 'Annonces économiques', 'Gestion du risque', 'Combinaison recommandée', 'Mon amélioration'];
 

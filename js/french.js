@@ -50,6 +50,22 @@
       return ind('MACD', macdCtx.slice(), 'MACD');
     } },
     { re: /(?:(?:sa|la)\s+)?(?:ligne\s+de\s+)?signal(?:\s+du\s+macd)?/g, make: () => ind('MACD_SIGNAL', macdCtx.slice(), 'MACD') },
+    // Forexia 1.3 (avant le RSI et les moyennes, qui captureraient « connors rsi » ou « hma 20 »)
+    { re: /(?:le\s+)?(?:connors\s+rsi|crsi)(?:\s*\(?\s*(\d+)\s*[,;/ ]\s*(\d+)\s*[,;/ ]\s*(\d+)\s*\)?)?/g, make: (m) => ind('CRSI', m[1] ? [+m[1], +m[2], +m[3]] : [3, 2, 100], 'RSI') },
+    { re: /(?:la\s+)?(?:moyenne\s+(?:mobile\s+)?de\s+hull|hull|hma)(?:\s*\(?\s*(\d+)\s*\)?)?/g, make: (m) => ind('HMA', [toInt(m[1], 20)], 'PRICE') },
+    { re: /(?:la\s+)?(?:moyenne\s+mobile\s+ponderee|moyenne\s+ponderee|wma)(?:\s*\(?\s*(\d+)\s*\)?)?/g, make: (m) => ind('WMA', [toInt(m[1], 20)], 'PRICE') },
+    { re: /(?:le\s+)?(?:fisher(?:\s+transform)?|transformee\s+de\s+fisher)(?:\s*\(?\s*(\d+)\s*\)?)?/g, make: (m) => ind('FISHER', remember('FISHER', m[1], 10)) },
+    { re: /(?:l'\s*)?(?:oscillateur\s+)?aroon\s+(haut|up|bas|down|oscillateur)?(?:\s*\(?\s*(\d+)\s*\)?)?|(?:l'\s*)?aroon(?:\s*\(?\s*(\d+)\s*\)?)?/g,
+      make: (m) => { const k = m[1] || ''; const p = toInt(m[2] || m[3], 25); return /^(haut|up)/.test(k) ? ind('AROON_UP', [p], 'DMI') : /^(bas|down)/.test(k) ? ind('AROON_DOWN', [p], 'DMI') : ind('AROON_OSC', [p]); } },
+    { re: /(?:le\s+)?(?:vi\s*\+|vi\s+plus|vortex\s+(?:positif|plus|\+))(?:\s*\(?\s*(\d+)\s*\)?)?/g, make: (m) => ind('VI_PLUS', remember('VI', m[1], 14), 'DMI') },
+    { re: /(?:le\s+)?(?:vi\s*-|vi\s*−|vi\s+moins|vortex\s+(?:negatif|moins|-|−))(?:\s*\(?\s*(\d+)\s*\)?)?/g, make: (m) => ind('VI_MINUS', remember('VI', m[1], 14), 'DMI') },
+    { re: /(?:l'\s*|le\s+)?(?:efficiency\s+ratio|ratio\s+d'\s*efficacite|efficacite\s+de\s+kaufman)(?:\s*\(?\s*(\d+)\s*\)?)?/g, make: (m) => ind('ER', [toInt(m[1], 10)], 'ADX') },
+    { re: /(?:le\s+|la\s+)?(?:squeeze|compression)(?:\s+de\s+volatilite)?/g, make: () => ind('SQUEEZE', [20, 2, 1.5], 'PATTERN') },
+    { re: /(?:l'\s*|le\s+)?(?:indice\s+de\s+)?(?:choppiness|chop)(?:\s+index)?(?:\s*\(?\s*(\d+)\s*\)?)?/g, make: (m) => ind('CHOP', [toInt(m[1], 14)], 'ADX') },
+    { re: /(?:la\s+)?largeur\s+(?:des\s+)?(?:bandes\s+)?(?:de\s+)?bollinger(?:\s*\(?\s*(\d+)\s*[,;/]\s*(\d+(?:[.,]\d+)?)\s*\)?)?/g, make: (m) => ind('BB_WIDTH', [toInt(m[1], 20), m[2] ? Number(m[2].replace(',', '.')) : 2], 'ADX') },
+    { re: /(?:le\s+)?(?:%\s*b|pourcentage\s+b)(?:\s+de\s+bollinger)?(?:\s*\(?\s*(\d+)\s*[,;/]\s*(\d+(?:[.,]\d+)?)\s*\)?)?/g, make: (m) => ind('BB_PCTB', [toInt(m[1], 20), m[2] ? Number(m[2].replace(',', '.')) : 2], 'PCTB') },
+    { re: /(?:le\s+)?chandelier(?:\s+exit)?\s+(?:d'\s*)?(achat|long|vente|short)(?:\s*\(?\s*(\d+)\s*[,;/]\s*(\d+(?:[.,]\d+)?)\s*\)?)?/g,
+      make: (m) => ind(/^(achat|long)/.test(m[1]) ? 'CHANDELIER_LONG' : 'CHANDELIER_SHORT', [toInt(m[2], 22), m[3] ? Number(m[3].replace(',', '.')) : 3], 'PRICE') },
     { re: /rsi(?:\s*\(?\s*(?:sur\s+)?(\d+)\s*\)?(?:\s*(?:periodes?|jours|bougies|seances))?)?/g, make: (m) => ind('RSI', remember('RSI', m[1], 14)) },
     { re: /(?:oscillateur\s+)?(?:stochastique|stoch)(?:\s*%?k\b)?(?:\s*\(?\s*(\d+)(?:\s*[,;/]\s*(\d+))?(?:\s*[,;/]\s*(\d+))?\s*\)?)?|%k/g, make: (m) => {
       if (m[1]) stochCtx = [+m[1], toInt(m[2], 3), toInt(m[3], 3)];
@@ -212,12 +228,14 @@
   function mirrorNum(n, fam) {
     if (fam === 'RSI' || fam === 'STOCH') return 100 - n;
     if (fam === 'WILLR') return -100 - n;
-    if (fam === 'PRICE' || fam === 'BB' || fam === 'ATR') return n;
+    if (fam === 'PRICE' || fam === 'BB' || fam === 'ATR' || fam === 'ADX') return n;
+    if (fam === 'PCTB') return 1 - n;
     return -n;
   }
   const MIRROR_PAT = { BULL_ENGULF: 'BEAR_ENGULF', BEAR_ENGULF: 'BULL_ENGULF', HAMMER: 'SHOOTING_STAR', SHOOTING_STAR: 'HAMMER', PLUS_DI: 'MINUS_DI', MINUS_DI: 'PLUS_DI',
     DONCHIAN_UPPER: 'DONCHIAN_LOWER', DONCHIAN_LOWER: 'DONCHIAN_UPPER', KELTNER_UPPER: 'KELTNER_LOWER', KELTNER_LOWER: 'KELTNER_UPPER',
-    PIVOT_R1: 'PIVOT_S1', PIVOT_S1: 'PIVOT_R1', PIVOT_R2: 'PIVOT_S2', PIVOT_S2: 'PIVOT_R2' };
+    PIVOT_R1: 'PIVOT_S1', PIVOT_S1: 'PIVOT_R1', PIVOT_R2: 'PIVOT_S2', PIVOT_S2: 'PIVOT_R2',
+    AROON_UP: 'AROON_DOWN', AROON_DOWN: 'AROON_UP', VI_PLUS: 'VI_MINUS', VI_MINUS: 'VI_PLUS', CHANDELIER_LONG: 'CHANDELIER_SHORT', CHANDELIER_SHORT: 'CHANDELIER_LONG' };
   function mirrorOp(o, fam) {
     if (o.num !== undefined) return { num: fam === 'PATTERN' ? o.num : mirrorNum(o.num, fam) };
     if (o.raw && /^BULL_DIV/.test(o.raw)) return Object.assign({}, o, { raw: o.raw.replace('BULL_DIV', 'BEAR_DIV'), ind: o.raw.replace('BULL_DIV', 'BEAR_DIV') });
@@ -231,10 +249,10 @@
     const fam = c.a.fam;
     switch (c.kind) {
       case 'cross': return { kind: 'cross', dir: -c.dir, a: mirrorOp(c.a, fam), b: mirrorOp(c.b, fam) };
-      case 'cmp': return fam === 'PATTERN' || (fam === 'ADX' && c.b.num !== undefined) || (fam === 'DMI' && c.b.fam === 'DMI') ? { kind: 'cmp', op: c.op, a: mirrorOp(c.a, fam), b: c.b.num !== undefined ? c.b : mirrorOp(c.b, fam) }
+      case 'cmp': return fam === 'PATTERN' || (fam === 'ADX' && c.b.num !== undefined) || (fam === 'DMI' && (c.b.fam === 'DMI' || c.b.num !== undefined)) ? { kind: 'cmp', op: c.op, a: mirrorOp(c.a, fam), b: c.b.num !== undefined ? c.b : mirrorOp(c.b, fam) }
         : { kind: 'cmp', op: { '>': '<', '<': '>', '==': '==' }[c.op], a: mirrorOp(c.a, fam), b: mirrorOp(c.b, fam) };
       case 'between': { const x = mirrorNum(c.lo, fam), y = mirrorNum(c.hi, fam); return { kind: 'between', a: c.a, lo: Math.min(x, y), hi: Math.max(x, y) }; }
-      case 'trend': return { kind: 'trend', dir: -c.dir, a: c.a };
+      case 'trend': return { kind: 'trend', dir: fam === 'ADX' ? c.dir : -c.dir, a: c.a }; // largeur, force : même sens
     }
     return c;
   }
@@ -482,6 +500,22 @@
       case 'DONCHIAN_MIDDLE': return 'le Donchian médian ' + p(20);
       case 'TENKAN': return 'la Tenkan ' + p(9);
       case 'KIJUN': return 'la Kijun ' + p(26);
+      case 'WMA': return 'la moyenne pondérée ' + p(20);
+      case 'HMA': return 'la moyenne de Hull ' + p(20);
+      case 'FISHER': return 'le Fisher ' + p(10);
+      case 'CRSI': return 'le Connors RSI (' + (a.length ? a : [3, 2, 100]).join(',') + ')';
+      case 'AROON_UP': return "l'Aroon haut " + p(25);
+      case 'AROON_DOWN': return "l'Aroon bas " + p(25);
+      case 'AROON_OSC': return "l'Aroon " + p(25);
+      case 'VI_PLUS': return 'le VI+ ' + p(14);
+      case 'VI_MINUS': return 'le VI- ' + p(14);
+      case 'ER': return "l'efficiency ratio " + p(10);
+      case 'CHOP': return 'le Choppiness ' + p(14);
+      case 'SQUEEZE': if (!a.length || a.join() === '20,2,1.5') return 'la compression'; break;
+      case 'BB_WIDTH': return 'la largeur de Bollinger (' + (a.length ? a : [20, 2]).join(',') + ')';
+      case 'BB_PCTB': return 'le %B de Bollinger (' + (a.length ? a : [20, 2]).join(',') + ')';
+      case 'CHANDELIER_LONG': return "le chandelier d'achat (" + (a.length ? a : [22, 3]).join(',') + ')';
+      case 'CHANDELIER_SHORT': return 'le chandelier de vente (' + (a.length ? a : [22, 3]).join(',') + ')';
       case 'PSAR': if (!a.length) return 'le SAR parabolique'; break;
       case 'KELTNER_UPPER': if (!a.length) return 'le canal de Keltner haut'; break;
       case 'KELTNER_LOWER': if (!a.length) return 'le canal de Keltner bas'; break;

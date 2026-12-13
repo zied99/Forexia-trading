@@ -92,6 +92,8 @@ Rappels du langage (détail complet dans `forexia_help`) :
 - Indicateurs : `RSI(14)`, `MACD(12,26,9)` / `MACD_SIGNAL` / `MACD_HIST`, `SMA(n)`, `EMA(n)`, `STOCH_K/D`, `BB_UPPER/MIDDLE/LOWER(20,2)`,
   `ATR`, `ADX`, `PLUS_DI`, `MINUS_DI`, `PSAR`, `SUPERTREND`, `DONCHIAN_*`, `KELTNER_*`, `TENKAN`, `KIJUN`, `PIVOT*`, `HA_*`,
   `BULL_ENGULF`, `HAMMER`, `BULL_DIV(RSI(14), 14)`, `SLOPE(x, n)`, `HIGHEST`, `LOWEST`, `PREV(x, n)`, `CROSS_UP/DOWN(a, b)`.
+- Indicateurs 1.3 : `FISHER(10)`, `CRSI(3,2,100)`, `AROON_UP/DOWN/OSC(25)`, `VI_PLUS/VI_MINUS(14)`, `HMA(20)`, `WMA(20)`, `ER(10)`,
+  `CHOP(14)`, `SQUEEZE(20,2,1.5)`, `BB_WIDTH(20,2)`, `BB_PCTB(20,2)`, `CHANDELIER_LONG/SHORT(22,3)`.
 - Unité supérieure : `EMA(50)@W1`, `CLOSE@D1` (bougies closes, pas de triche sur le futur).
 - Temps : `HOUR`, `WEEKDAY` (1 = lundi), `DAY`, `MONTH`. Logique : `AND`, `OR`, `NOT`, parenthèses.
 - Gestion des trades : `stopLossPips`, `takeProfitPips`, `stopAtr`, `takeAtr`, `trailPips`, `trailAtr`, `breakevenPips`,
