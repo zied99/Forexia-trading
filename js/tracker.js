@@ -338,7 +338,7 @@
     ok: { label: 'Normal', icon: '✅', action: 'Rien à faire.' },
     watch: { label: 'Surveillance', icon: '👀', action: 'Surveiller : une règle est déclenchée ou l\'indice est sous ' + CONTROL.watchBelow + '.' },
     alert: { label: 'Alerte', icon: '🚨', action: 'Alerte : la fenêtre perd de l\'argent, et une règle de résultat (R1 à R3) est confirmée par une autre règle ou par un indice sous 55 (ou l\'indice est sous ' + CONTROL.alertBelow + '). Avertir l\'administrateur.' },
-    stop: { label: 'Arrêt conseillé', icon: '⏹', action: 'Alerte maintenue ' + CONTROL.confirmMonths + ' mois de suite et résultat des 12 derniers mois négatif : mettre le plan en pause. L\'arrêt reste conseillé jusqu\'à une vraie reprise (12 derniers mois positifs, fenêtre gagnante et indice ≥ 70, trois mois de suite).' },
+    stop: { label: 'Arrêt conseillé', icon: '⏹', action: 'Alerte maintenue ' + CONTROL.confirmMonths + ' mois de suite et résultat des 12 derniers mois négatif : mettre le plan en pause. L\'arrêt reste conseillé jusqu\'à une vraie reprise (12 derniers mois positifs et fenêtre gagnante, trois mois de suite).' },
   };
   /** Règles déclenchées et niveau (sans la confirmation dans le temps, gérée par le rejeu). */
   function control(s) {
@@ -378,7 +378,7 @@
     // Rejeu séquentiel, comme en réel :
     // - dès qu'une alerte commence, le socle est figé (les mois en alerte n'entrent pas dans la référence) ;
     // - un arrêt conseillé reste en place tant que la stratégie n'a pas vraiment récupéré
-    //   (12 derniers mois positifs, fenêtre gagnante et indice ≥ 70, trois mois de suite).
+    //   (12 derniers mois positifs et fenêtre gagnante, trois mois de suite).
     const Wsec = (opt.windowMonths || 6) * 30.44 * DAY, userTo = opt.socleTo != null ? opt.socleTo : Infinity;
     let run = 0, frozen = null, stopped = false, recov = 0;
     for (const at of ends) {
@@ -387,7 +387,7 @@
       let level = s.control ? s.control.level : 'ok';
       if (s.ready) {
         if (stopped) {
-          const good = s.roll12 >= 0 && s.control && !s.control.losing && s.index >= CONTROL.watchBelow;
+          const good = s.roll12 >= 0 && s.control && !s.control.losing;
           recov = good ? recov + 1 : 0;
           if (recov >= 3) { stopped = false; recov = 0; run = 0; level = 'watch'; } else level = 'stop';
         } else if (level === 'alert') {
@@ -426,5 +426,17 @@
     return { months, points, trades, features, alerts, current };
   }
 
-  F.tracker = { REGIMES, ORDER, STATES, CONTROL, RULES, LEVELS, control, regimes, regimeMix, regimeStats, regimeVerdict, strategyFeatures, survival, replay, prepTrades, equityCurve, maxDD, classify };
+    /** Construction de l'indice (affichée dans la page) : contrôles et poids, tels qu'utilisés par survival(). */
+  const INDEX_PARTS = [
+    { fam: 'Résultats', label: 'Résultat glissant', w: 30, text: 'résultat des derniers mois (la fenêtre) comparé à toutes les périodes de même durée du socle' },
+    { fam: 'Résultats', label: 'Gain moyen par trade', w: 25, text: 'test statistique contre le gain moyen du socle (pas de pénalité forte tant qu\'il reste positif)' },
+    { fam: 'Résultats', label: 'Baisse récente', w: 25, text: 'baisse des derniers trades comparée à 400 tirages au hasard des trades du socle' },
+    { fam: 'Résultats', label: 'Part de trades gagnants', w: 10, text: 'comparée à celle du socle' },
+    { fam: 'Marché', label: 'Régime du marché', w: 13, text: 'gain que le socle faisait dans les régimes de marché des derniers mois' },
+    { fam: 'Marché', label: 'Indicateurs à l\'entrée', w: 12, text: 'valeurs des indicateurs de la stratégie au moment des entrées, comparées au socle' },
+    { fam: 'Comportement', label: 'Nombre de trades', w: 7, text: 'trades par mois comparés au socle' },
+    { fam: 'Comportement', label: 'Sorties sur stop', w: 5, text: 'part des trades fermés sur stop' },
+    { fam: 'Comportement', label: 'Durée des trades', w: 3, text: 'durée moyenne comparée au socle' },
+  ];
+  F.tracker = { INDEX_PARTS, REGIMES, ORDER, STATES, CONTROL, RULES, LEVELS, control, regimes, regimeMix, regimeStats, regimeVerdict, strategyFeatures, survival, replay, prepTrades, equityCurve, maxDD, classify };
 })(typeof window !== 'undefined' ? window : globalThis);

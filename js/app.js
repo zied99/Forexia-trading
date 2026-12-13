@@ -5334,7 +5334,16 @@
     const x = (t) => L + ((Math.max(x0, Math.min(x1, t)) - x0) / (x1 - x0)) * (W - L - R), LV = F.tracker.LEVELS;
     const P = rp.points.filter((p) => p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1);
     if (!P.length) return '';
-    let g = '<text class="tl-tick" x="' + (L - 6) + '" y="14" text-anchor="end">Suiveur</text><text class="tl-tick trk-sub" x="' + (L - 6) + '" y="36" text-anchor="end">indice</text>';
+    const P0 = rp.points.filter((p) => !p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1 && p.t < P[0].t);
+    let g = '<text class="tl-tick" x="' + (L - 6) + '" y="14" text-anchor="end">Suiveur</text>' +
+      '<g class="trk-info" data-trk-info="1"><circle cx="' + (L - 40) + '" cy="32.5" r="6"/><text x="' + (L - 40) + '" y="36" text-anchor="middle">i</text><title>Comment l\'indice est construit (cliquer)</title></g>' +
+      '<text class="tl-tick trk-sub" x="' + (L - 6) + '" y="36" text-anchor="end">indice</text>';
+    // mois du socle : la référence, pas encore jugée
+    if (P0.length) {
+      const d0 = new Date(P0[0].t * 1000), a = x(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1)), d1 = new Date(P[0].t * 1000), b = x(Date.UTC(d1.getUTCFullYear(), d1.getUTCMonth(), 1));
+      g += '<rect class="trk-brick socle" x="' + a.toFixed(1) + '" y="4" width="' + Math.max(1, b - a - 0.6).toFixed(1) + '" height="14" rx="1.5"><title>Socle : ' + monthFr(P0[0].t) + ' → ' + monthFr(P0[P0.length - 1].t) + '. Ces mois servent de référence ; le suiveur juge à partir du moment où il a assez d\'historique (au moins 15 trades ou ' + (12 + (trackState.res ? trackState.res.win : 6)) + ' mois).</title></rect>' +
+        (b - a > 36 ? '<text class="trk-socle-lbl" x="' + ((a + b) / 2).toFixed(1) + '" y="14.5" text-anchor="middle">' + (b - a > 110 ? 'socle (référence)' : 'socle') + '</text>' : '');
+    }
     for (const p of P) {
       const d = new Date(p.t * 1000), a = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), b = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
       g += '<rect class="trk-brick ' + p.level + (tlOpt.lv[p.level] ? '' : ' off') + '" x="' + (a + 0.3).toFixed(1) + '" y="4" width="' + Math.max(0.6, b - a - 0.6).toFixed(1) + '" height="14" rx="1.5"><title>' + monthFr(p.t) + ' : ' + LV[p.level].icon + ' ' + LV[p.level].label + ' · indice ' + p.index + (p.rules.length ? ' · règles ' + p.rules.join(', ') : '') + (p.top ? ' · ' + esc(p.top) : '') + '</title></rect>';
@@ -5342,7 +5351,17 @@
     const y = (v) => 24 + ((100 - v) / 100) * 18;
     g += '<line class="trk-ref" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(40).toFixed(1) + '" y2="' + y(40).toFixed(1) + '"/>';
     g += '<polyline class="trk-spark" points="' + P.map((p) => x(p.t * 1000).toFixed(1) + ',' + y(p.index).toFixed(1)).join(' ') + '"/>';
-    return '<svg class="tl-svg trk-strip" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Niveau du suiveur et indice de survie, mois par mois">' + g + '</svg>';
+    return '<svg class="tl-svg trk-strip" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Niveau du suiveur et indice de survie, mois par mois">' + g + '</svg>' + (trackInfoOpen ? trackInfoHtml() : '');
+  }
+  let trackInfoOpen = false;
+  function trackInfoHtml() {
+    const TR = F.tracker, C = TR.CONTROL, win = trackState.res ? trackState.res.win : trackState.win;
+    return '<div class="trk-info-box"><button type="button" class="ghost small trk-info-close" data-trk-info="1" aria-label="Fermer">✕</button><b>Comment l\'indice de survie est construit</b>' +
+      '<p>Chaque fin de mois, le suiveur compare les <b>' + win + ' derniers mois</b> (la fenêtre) au <b>socle</b> : ce que faisait la stratégie avant. Le socle est figé dès la première alerte, pour que des pertes ne deviennent jamais « normales ». Il n\'utilise que les données connues à cette date.</p>' +
+      '<p>Chaque contrôle donne une note de 0 à 100 (100 : comme dans le socle ; 0 : presque jamais vu dans le socle). L\'indice est la <b>moyenne pondérée</b> des notes disponibles :</p><table class="eval trk-parts"><tbody>' +
+      TR.INDEX_PARTS.map((x) => '<tr><td class="l">' + x.fam + '</td><td class="l"><b>' + esc(x.label) + '</b><br><small class="hint">' + esc(x.text) + '</small></td><td>' + x.w + '</td></tr>').join('') +
+      '</tbody></table><p>Un résultat très anormal ne peut pas être compensé par le reste : l\'indice est alors plafonné à 45, ou à 30. Lecture : <b>70 à 100</b> vivante, <b>40 à 70</b> fragile, <b>sous 40</b> en train de mourir (ligne rouge pointillée).</p>' +
+      '<p>Les couleurs de la bande viennent du <b>mécanisme de contrôle</b>, qui ajoute à l\'indice les règles R1 à R5 et une confirmation dans le temps : ' + ['watch', 'alert', 'stop'].map((k) => TR.LEVELS[k].icon + ' <b>' + TR.LEVELS[k].label + '</b> : ' + esc(TR.LEVELS[k].action)).join(' ') + '</p></div>';
   }
   let trackOpen = false;
   function trackerHtml(list, T) {
@@ -5534,6 +5553,7 @@
     $('batchRun').click();
   }
   $('evalBody').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-trk-info]')) { trackInfoOpen = !trackInfoOpen; return renderEvaluation(); }
     const b = ev.target.closest('[data-time-lot],[data-time-ana],#tlRun,#trkRun');
     if (!b) return;
     if (b.id === 'trkRun') return runTracker();

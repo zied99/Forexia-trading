@@ -1251,3 +1251,12 @@ table.eval.batch-table td.name { white-space: normal; max-width: 220px; min-widt
 .lv-chip.ok i { background: #7fcf9f; } .lv-chip.watch i { background: #f0b429; } .lv-chip.alert i { background: #e05252; } .lv-chip.stop i { background: #334155; }
 .trk-details { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 6px 12px; }
 .trk-details > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.tl-svg .trk-brick.socle { fill: #cfe3f7; }
+.tl-svg .trk-socle-lbl { font-size: 9.5px; fill: #3b5b7d; }
+.tl-svg .trk-info { cursor: pointer; }
+.tl-svg .trk-info circle { fill: none; stroke: #7b4bd1; stroke-width: 1.2; }
+.tl-svg .trk-info text { fill: #7b4bd1; font-size: 9px; font-weight: 700; font-style: italic; }
+.trk-info-box { position: relative; border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin: 4px 0 10px; font-size: 13px; background: var(--panel); }
+.trk-info-box p { margin: 6px 0; }
+.trk-info-close { position: absolute; top: 6px; right: 6px; }
+.trk-parts td { white-space: normal; padding: 4px 8px; }
