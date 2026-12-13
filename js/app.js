@@ -5153,7 +5153,7 @@
   // ---------- Analyse temporelle (graphiques de l'évaluation) ----------
   const tDate = (d) => Date.parse(String(d).slice(0, 10) + 'T00:00:00Z');
   /** Frise : chaque simulation est un trait de sa date de début à sa date de fin, à la hauteur de son résultat. */
-  function timelineSvg(list, T, cap, price) {
+  function timelineSvg(list, T, cap, price, track) {
     const W = 800, H = 256, L = 46, R = price ? 52 : 10, TOP = 40, B = 26;
     const x0 = Date.UTC(T.minYear, 0, 1), x1 = Date.UTC(T.maxYear + 1, 0, 1);
     const x = (t) => L + ((t - x0) / (x1 - x0)) * (W - L - R), y = (v) => TOP + ((cap - Math.max(-cap, Math.min(cap, v))) / (2 * cap)) * (H - TOP - B);
@@ -5185,6 +5185,7 @@
         '<title>' + frDate(ev.date) + ' · ' + esc(ev.title) + '</title></g>';
     });
     if (price) g += priceOverlaySvg(price, x0, x1, x, TOP, H - B, W - R);
+    if (track) g += trackOverlaySvg(track, x0, x1, x, TOP, H - B);
     const all = evalList();
     for (const e of list) {
       const xa = x(tDate(e.from)), xb = Math.max(xa + 3, x(tDate(e.to))), yy = y(e.returnPct).toFixed(1);
@@ -5210,7 +5211,7 @@
   }
 
   // ---------- Analyseur de tendance (cours de la paire, régimes) et suiveur (indice de survie) ----------
-  const tlOpt = (() => { try { return { price: localStorage.getItem('forexia.tlPrice') === '1', reg: localStorage.getItem('forexia.tlReg') === '1' }; } catch (e) { return { price: false, reg: false }; } })();
+  const tlOpt = (() => { try { return { price: localStorage.getItem('forexia.tlPrice') === '1', reg: localStorage.getItem('forexia.tlReg') === '1', track: localStorage.getItem('forexia.tlTrack') === '1' }; } catch (e) { return { price: false, reg: false, track: false }; } })();
   let tlData = { key: '', bars: null, months: null, src: '', loading: false, err: '' };
   const tlKey = (T) => T.pair + '|' + T.minYear + '|' + T.maxYear;
   const tlReady = (T) => tlData.key === tlKey(T) && !!tlData.bars;
@@ -5242,7 +5243,9 @@
     if (tlOpt.price || tlOpt.reg) tlEnsure(T);
     const st = tlData.key === tlKey(T) ? (tlData.loading ? ' <span class="hint">⏳ chargement des cours de ' + esc(T.pair) + '…</span>' : tlData.err ? ' <span class="val ko">Cours indisponibles : ' + esc(tlData.err) + '</span>' : tlData.bars ? ' <span class="hint">Cours : ' + esc(tlData.src) + '</span>' : '') : '';
     return '<div class="tl-opts"><label><input type="checkbox" id="tlPrice"' + (tlOpt.price ? ' checked' : '') + '> Superposer le cours de ' + esc(T.pair) + '</label>' +
-      '<label><input type="checkbox" id="tlReg"' + (tlOpt.reg ? ' checked' : '') + '> Régimes de marché</label>' + (tlOpt.price || tlOpt.reg ? st : '') + '</div>';
+      '<label><input type="checkbox" id="tlReg"' + (tlOpt.reg ? ' checked' : '') + '> Régimes de marché</label>' +
+      '<label><input type="checkbox" id="tlTrack"' + (tlOpt.track ? ' checked' : '') + '> Indices du suiveur</label>' + (tlOpt.track && trackState.status === 'run' ? ' <span class="hint">⏳ suiveur en cours…</span>' : '') + (tlOpt.price || tlOpt.reg ? st : '') + '</div>' +
+      (tlOpt.track ? '<p class="hint tl-trk-legend">Suiveur : bande du haut = niveau de contrôle (<i class="lv ok"></i> normal, <i class="lv watch"></i> surveillance, <i class="lv alert"></i> alerte, <i class="lv stop"></i> arrêt conseillé) ; ligne violette = indice de survie (en haut 100, en bas 0) ; pointillés rouges = alerte, trait noir = arrêt conseillé.</p>' : '');
   }
   /** Courbe du cours (échelle à droite) dans la zone de la frise. */
   function priceOverlaySvg(bars, x0, x1, x, top, bottom, right) {
@@ -5299,6 +5302,28 @@
     const from = M.map((x) => x.from).sort()[0], to = M.map((x) => x.to).sort().pop();
     return { e, name, from, to, n: M.length, key: name + '|' + e.pair + '|' + from + '|' + to };
   }
+  /** Résultat du suiveur pour la stratégie affichée (s'il a été lancé). */
+  function trackRpFor(list) { const tg = trackTarget(list); return tg && trackState.res && trackState.key === tg.key ? trackState.res.rp : null; }
+  /** Suiveur sur la frise des résultats : bande des niveaux, indice de survie, alertes et arrêts conseillés. */
+  function trackOverlaySvg(rp, x0, x1, x, top, bottom) {
+    const P = rp.points.filter((p) => p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1);
+    if (!P.length) return '';
+    const LV = F.tracker.LEVELS, y = (v) => top + ((100 - v) / 100) * (bottom - top);
+    let g = '';
+    P.forEach((p) => {
+      const d = new Date(p.t * 1000), a = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), b = x(Math.min(x1, Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)));
+      g += '<rect class="trk-lv ' + p.level + '" x="' + a.toFixed(1) + '" y="' + (top + 1) + '" width="' + Math.max(0.8, b - a).toFixed(1) + '" height="6"><title>' + monthFr(p.t) + ' : ' + LV[p.level].label + ', indice ' + p.index + (p.rules.length ? ' (règles ' + p.rules.join(', ') + ')' : '') + '</title></rect>';
+    });
+    g += '<polyline class="trk-ov-line" points="' + P.map((p) => x(p.t * 1000).toFixed(1) + ',' + y(p.index).toFixed(1)).join(' ') + '"/>';
+    P.forEach((p) => { g += '<circle class="trk-ov-pt" cx="' + x(p.t * 1000).toFixed(1) + '" cy="' + y(p.index).toFixed(1) + '" r="3"><title>' + monthFr(p.t) + ' : indice de survie ' + p.index + ' · ' + LV[p.level].label + (p.top ? ' · ' + esc(p.top) : '') + '</title></circle>'; });
+    let lastLbl = -1e9;
+    for (const a of rp.alerts) {
+      if (a.t * 1000 >= x0 && a.t * 1000 <= x1) { const xa = x(a.t * 1000).toFixed(1); g += '<line class="trk-alert" x1="' + xa + '" x2="' + xa + '" y1="' + top + '" y2="' + bottom + '"><title>Alerte ' + monthFr(a.t) + ' (indice ' + a.index + ', règles ' + (a.rules.join(', ') || '—') + ') : ' + esc(a.reason || '') + '</title></line>'; }
+      if (a.stop && a.stop.t * 1000 >= x0 && a.stop.t * 1000 <= x1) { const xs = x(a.stop.t * 1000).toFixed(1); g += '<line class="trk-stop" x1="' + xs + '" x2="' + xs + '" y1="' + top + '" y2="' + bottom + '"><title>Arrêt conseillé ' + monthFr(a.stop.t) + '</title></line>' + (+xs - lastLbl > 46 ? '<text class="trk-stop-lbl" x="' + (+xs + 3) + '" y="' + (top + 18) + '">arrêt</text>' : ''); if (+xs - lastLbl > 46) lastLbl = +xs; }
+    }
+    return g;
+  }
+  let trackOpen = false;
   function trackerHtml(list, T) {
     const tg = trackTarget(list);
     let h = '<div class="track-sec" id="trackSec"><h5>🩺 Suiveur : la stratégie est-elle encore vivante ?</h5>' +
@@ -5312,7 +5337,11 @@
       ' <button type="button" class="primary small" id="trkRun"' + (trackState.status === 'run' ? ' disabled' : '') + '>🩺 ' + (trackState.res && trackState.key === tg.key ? 'Relancer' : 'Lancer') + ' le suiveur</button></div>';
     if (trackState.status === 'run') return h + '<div class="modal-loading"><span class="spinner"></span>Simulation continue de « ' + esc(tg.name) + ' » puis rejeu du suiveur mois par mois…</div></div>';
     if (trackState.err && trackState.key === tg.key) h += '<p class="val ko">Suiveur impossible : ' + esc(trackState.err) + '</p>';
-    if (trackState.res && trackState.key === tg.key) h += trackResultHtml(trackState.res, T);
+    if (trackState.res && trackState.key === tg.key) {
+      const rp = trackState.res.rp, last = rp.points.filter((p) => p.ready).pop(), cur = rp.current;
+      const sum = cur && cur.ready ? F.tracker.STATES[cur.state].icon + ' ' + F.tracker.STATES[cur.state].label + ' · indice ' + cur.index + (last ? ' · ' + F.tracker.LEVELS[last.level].icon + ' ' + F.tracker.LEVELS[last.level].label : '') + ' · ' + rp.alerts.length + ' alerte' + (rp.alerts.length > 1 ? 's' : '') : 'pas encore jugée';
+      h += '<details class="trk-details" id="trkDetails"' + (trackOpen ? ' open' : '') + '><summary>Détails du suiveur : ' + sum + '</summary>' + trackResultHtml(trackState.res, T) + '</details>';
+    }
     return h + '</div>';
   }
   async function runTracker() {
@@ -5417,14 +5446,18 @@
   }
   $('evalBody').addEventListener('change', (ev) => {
     const id = ev.target.id;
-    if (id === 'tlPrice' || id === 'tlReg') {
-      tlOpt[id === 'tlPrice' ? 'price' : 'reg'] = ev.target.checked;
-      try { localStorage.setItem(id === 'tlPrice' ? 'forexia.tlPrice' : 'forexia.tlReg', ev.target.checked ? '1' : '0'); } catch (e) { /* stockage indisponible */ }
+    if (id === 'tlPrice' || id === 'tlReg' || id === 'tlTrack') {
+      const k = { tlPrice: 'price', tlReg: 'reg', tlTrack: 'track' }[id];
+      tlOpt[k] = ev.target.checked;
+      try { localStorage.setItem('forexia.' + id, ev.target.checked ? '1' : '0'); } catch (e) { /* stockage indisponible */ }
+      // indices du suiveur demandés et pas encore calculés pour cette stratégie : on lance le suiveur
+      if (k === 'track' && ev.target.checked && !trackRpFor(evalFiltered(evalList()).map((x) => x.e)) && trackState.status !== 'run') return runTracker();
       renderEvaluation();
     }
     if (id === 'trkWin') trackState.win = +ev.target.value;
     if (id === 'trkSocle') trackState.socle = ev.target.value;
   });
+  $('evalBody').addEventListener('toggle', (ev) => { if (ev.target.id === 'trkDetails') trackOpen = ev.target.open; }, true);
   let timeLotOpt = null; // {n, from, to} proposé dans la section
   function timeSectionHtml(list) {
     const T = F.advisor.timeline(list, activeEras());
@@ -5449,7 +5482,7 @@
       '<p class="hint">La stratégie marche-t-elle mieux à certaines époques ? Chaque simulation est placée selon ses dates.</p>' +
       '<div class="modal-note">' + T.verdict.map((v) => '<p>' + v + '</p>').join('') + '</div>' +
       (warn.length ? '<div class="banner warn">' + warn.map((w) => '<p>' + w + '</p>').join('') + '</div>' : '') +
-      '<h5>Résultat de chaque simulation selon sa période</h5><p class="hint">Un trait = une simulation (du début à la fin de sa période), en hauteur son résultat.' + (T.eras.some((er) => er.custom) ? ' Bandes colorées : vos époques.' : T.weak ? ' Fond rouge : époque faible ; vert : époque forte.' : '') + ' Numéros violets : grands événements de marché (' + esc(mainPair) + '). <b>Glissez la souris sur la frise pour définir une époque.</b></p>' + tlControlsHtml(T) + timelineSvg(list, T, cap, tlOpt.price && tlReady(T) ? tlData.bars : null) + regimeStripSvg(T) + regimeTableHtml(list, T) +
+      '<h5>Résultat de chaque simulation selon sa période</h5><p class="hint">Un trait = une simulation (du début à la fin de sa période), en hauteur son résultat.' + (T.eras.some((er) => er.custom) ? ' Bandes colorées : vos époques.' : T.weak ? ' Fond rouge : époque faible ; vert : époque forte.' : '') + ' Numéros violets : grands événements de marché (' + esc(mainPair) + '). <b>Glissez la souris sur la frise pour définir une époque.</b></p>' + tlControlsHtml(T) + timelineSvg(list, T, cap, tlOpt.price && tlReady(T) ? tlData.bars : null, tlOpt.track ? trackRpFor(list) : null) + regimeStripSvg(T) + regimeTableHtml(list, T) +
       (T.events.length ? '<details class="ev-legend"><summary>Événements numérotés sur la frise (' + T.events.length + ')</summary><ul class="ev-list">' + T.events.map((e, k) => evLine(e, k + 1)).join('') + '</ul></details>' : '') +
       '<div class="row buttons"><button type="button" class="secondary small" data-ev-open="' + esc(mainPair) + '">📰 Tous les événements de ' + esc(mainPair) + '</button></div>' +
       '<h5>Par année</h5><p class="hint">Résultat médian des simulations dont la période est centrée sur l\'année ; au-dessus, la part de gagnantes.</p>' + yearBarsSvg(T, cap) +

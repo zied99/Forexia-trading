@@ -1,7 +1,8 @@
 /* Fenêtres (popups) déplaçables et réductibles.
  * - glisser la barre de titre pour déplacer la fenêtre (double-clic : la remettre au centre) ;
  * - « — » la réduit en une petite barre en bas de l'écran : la page derrière redevient visible et utilisable
- *   (ex. regarder les simulations ou les résultats) ; « ▢ » ou un clic sur la barre la rouvre.
+ *   (ex. regarder les simulations ou les résultats) ; « ▢ » ou un clic sur la barre la rouvre ;
+ * - « ⤢ » l'agrandit en plein écran (« ❐ » : taille normale).
  * Le calcul en cours dans une fenêtre réduite continue. */
 (function () {
   'use strict';
@@ -41,8 +42,14 @@
     b.type = 'button'; b.className = 'ghost close win-min-btn'; b.textContent = '—';
     b.title = 'Réduire la fenêtre (pour voir la page derrière)'; b.setAttribute('aria-label', b.title);
     const acts = document.createElement('div'); acts.className = 'win-acts';
-    if (close && close.parentNode === head) { head.insertBefore(acts, close); acts.appendChild(b); acts.appendChild(close); } else { head.appendChild(acts); acts.appendChild(b); }
+    // « agrandir » : la fenêtre prend tout l'écran (re-clic : taille normale)
+    const mx = document.createElement('button');
+    mx.type = 'button'; mx.className = 'ghost close win-max-btn'; mx.textContent = '⤢';
+    const setMax = (on) => { m.classList.toggle('win-max', on); mx.textContent = on ? '❐' : '⤢'; mx.title = on ? 'Revenir à la taille normale' : 'Agrandir la fenêtre (plein écran)'; mx.setAttribute('aria-label', mx.title); };
+    setMax(false);
+    if (close && close.parentNode === head) { head.insertBefore(acts, close); acts.appendChild(b); acts.appendChild(mx); acts.appendChild(close); } else { head.appendChild(acts); acts.appendChild(b); acts.appendChild(mx); }
     b.addEventListener('click', (e) => { e.stopPropagation(); setMin(m, !m.classList.contains('win-min')); });
+    mx.addEventListener('click', (e) => { e.stopPropagation(); if (m.classList.contains('win-min')) setMin(m, false); setMax(!m.classList.contains('win-max')); });
 
     let drag = null;
     head.addEventListener('pointerdown', (e) => {
