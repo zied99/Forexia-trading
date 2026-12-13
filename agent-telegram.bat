@@ -74,15 +74,35 @@ if "%HASTG%"=="0" (
 ) else (
   echo [5/6] Extension Telegram : presente.
 )
-if not exist "%TGDIR%\.env" (
-  echo.
-  echo   Jeton du bot Telegram introuvable.
-  echo   Dans Telegram : @BotFather, commande /mybots, votre bot, "API Token" ^(ou /newbot pour en creer un^).
-  set /p "TGTOKEN=  Collez le jeton du bot puis Entree : "
-  call :savetoken
-) else (
-  echo       Jeton du bot : present.
+rem ---- jeton du bot : present, non vide et accepte par Telegram ----
+set "TGTOKEN="
+if exist "%TGDIR%\.env" for /f "usebackq tokens=1,* delims==" %%A in ("%TGDIR%\.env") do if /i "%%A"=="TELEGRAM_BOT_TOKEN" set "TGTOKEN=%%B"
+:checktoken
+if "%TGTOKEN%"=="" goto asktoken
+set "TGOK=0"
+powershell -NoProfile -Command "try { if ((Invoke-RestMethod -TimeoutSec 15 ('https://api.telegram.org/bot' + $env:TGTOKEN.Trim() + '/getMe')).ok) { exit 0 } } catch {} ; exit 1" >nul 2>&1 && set "TGOK=1"
+if "%TGOK%"=="1" (
+  echo       Jeton du bot : valide.
+  goto tokenok
 )
+echo.
+echo   Le jeton enregistre est refuse par Telegram ^(faux, revoque, ou internet coupe^).
+:asktoken
+echo.
+echo   Jeton du bot Telegram a saisir.
+echo   Dans Telegram : @BotFather, /mybots, votre bot, "API Token" : touchez le jeton pour le copier.
+set "TGTOKEN="
+set /p "TGTOKEN=  Collez le jeton du bot puis Entree (rien = continuer sans Telegram) : "
+if "%TGTOKEN%"=="" (
+  echo   Pas de jeton : l'agent demarre sans Telegram.
+  goto tokenok
+)
+set "TGTOKEN=%TGTOKEN: =%"
+if not exist "%TGDIR%" mkdir "%TGDIR%"
+> "%TGDIR%\.env" echo TELEGRAM_BOT_TOKEN=%TGTOKEN%
+echo   Jeton enregistre dans %TGDIR%\.env
+goto checktoken
+:tokenok
 
 rem ---- 6. lancement ----
 echo.
@@ -102,13 +122,6 @@ goto :fin
 set "HASTG=0"
 call claude plugin list 2>nul | findstr /i "telegram" >nul && set "HASTG=1"
 if "%HASTG%"=="0" dir /s /b /ad "%USERPROFILE%\.claude\plugins" 2>nul | findstr /i "telegram" >nul && set "HASTG=1"
-exit /b
-
-:savetoken
-if "%TGTOKEN%"=="" (echo   Aucun jeton saisi : Telegram ne marchera pas tant qu'il manque. & exit /b)
-if not exist "%TGDIR%" mkdir "%TGDIR%"
-> "%TGDIR%\.env" echo TELEGRAM_BOT_TOKEN=%TGTOKEN%
-echo   Jeton enregistre dans %TGDIR%\.env
 exit /b
 
 :fin
