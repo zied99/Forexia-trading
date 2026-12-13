@@ -253,7 +253,7 @@
   let lastFocusedRule = $('longEntry');
   const BRIDGE_URL = 'http://127.0.0.1:8787';
   const BRIDGE_MIN = '1.7'; // version minimale de la passerelle attendue par cette page
-  const BRIDGE_LATEST = '1.9.1'; // dernière version publiée (bridge/forexia_bridge.py) : proposée en mise à jour
+  const BRIDGE_LATEST = '1.10'; // dernière version publiée (bridge/forexia_bridge.py) : proposée en mise à jour
   const vNum = (v) => String(v || '0').split('.').map(Number).reduce((t, x, i) => t + x / Math.pow(1000, i), 0);
   let bridgeToken = '';
   try { bridgeToken = localStorage.getItem('forexia.bridgeToken') || ''; } catch (e) { /* ignoré */ }
@@ -1268,7 +1268,7 @@
     const from = new Date(range.start); from.setUTCDate(from.getUTCDate() - warmDays);
     const to = new Date(range.end); to.setUTCDate(to.getUTCDate() + 1);
     const body = { terminalId: (bridgeTerms[0] || {}).id, symbol: symbol, timeframe: tf, from: F.data.iso(from), to: F.data.iso(to),
-      testFrom: F.data.iso(range.start), intrabar: opt && opt.intrabar === false ? false : $('brokerIntrabar').checked };
+      testFrom: F.data.iso(range.start), intrabar: opt && opt.intrabar === false ? false : $('brokerIntrabar').checked, pack: 1 };
     const key = JSON.stringify(body);
     if (!brokerCache.has(key)) { const cov = brokerCover(body); if (cov) brokerCache.set(key, cov); }
     if (!brokerCache.has(key)) {
@@ -1290,6 +1290,8 @@
           throw new Error(e.code === 401 ? 'Code d\'appairage refusé : reconnectez la passerelle (section Données).' : 'Passerelle MT5 injoignable : la fenêtre de la passerelle est-elle ouverte ?');
         }
         if (!r.ok) throw new Error(r.message || 'Données du courtier indisponibles.');
+        if (r.subPacked) { r.sub = F.broker.unpackSub(r.subPacked); r.subPacked = null; }
+        if (r.timing) runTimes.mt5 = (runTimes.mt5 || 0) + r.timing.subSeconds * 1000;
         r.req = q; brokerCache.set(JSON.stringify(q), r);
         return r;
       };
@@ -1436,7 +1438,7 @@
     const T = runTimes, tot = T.data + T.calc + T.show;
     if (!T.n || !tot) return '';
     const s = (ms) => (ms < 10000 ? num1.format(ms / 1000) : Math.round(ms / 1000)) + ' s', pc = (ms) => Math.round((ms / tot) * 100) + ' %';
-    return '<span class="run-times" title="Temps cumulé sur ' + T.n + ' simulation' + (T.n > 1 ? 's' : '') + '">⏱ ' + s(tot) + ' pour ' + T.n + ' simulation' + (T.n > 1 ? 's' : '') + ' (' + s(tot / T.n) + ' chacune) : données ' + pc(T.data) + ', calcul ' + pc(T.calc) + ', affichage et enregistrement ' + pc(T.show) + '</span>';
+    return '<span class="run-times" title="Temps cumulé sur ' + T.n + ' simulation' + (T.n > 1 ? 's' : '') + '">⏱ ' + s(tot) + ' pour ' + T.n + ' simulation' + (T.n > 1 ? 's' : '') + ' (' + s(tot / T.n) + ' chacune) : données ' + pc(T.data) + ', calcul ' + pc(T.calc) + ', affichage et enregistrement ' + pc(T.show) + (T.mt5 ? ' · dont lecture du détail M1 par MT5 : ' + s(T.mt5) : '') + '</span>';
   }
   async function runFromForm(opts) {
     // « ne pas enregistrer » est décidé au lancement, pour ce calcul-là (une autre simulation en parallèle ne le change pas)

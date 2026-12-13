@@ -566,6 +566,12 @@ test('Améliorer : filtres 1.3 (régime, direction, Hull, compression, timing, s
   }
   if (groups.size < 4) throw new Error('trop peu de groupes 1.3 proposés : ' + [...groups].join(', '));
 });
+test('Bougies fines compactées (passerelle 1.10) : décodage exact', () => {
+  const sub = BK.unpackSub({ digits: 5, t: [1700000000, 60, 60], o: [108123, 2, -1], h: [5, 0, 3], l: [1, 4, 0], c: [3, -2, 2], s: [8, 9, 10] });
+  eq(sub.t.join(), '1700000000,1700000060,1700000120');
+  eq(sub.open.join(), '1.08123,1.08128,1.08125'); eq(sub.high.join(), '1.08128,1.08128,1.08128');
+  eq(sub.low.join(), '1.08122,1.08124,1.08125'); eq(sub.close.join(), '1.08126,1.08126,1.08127'); eq(sub.spread.join(), '8,9,10');
+});
 test('« Ne prendre que les achats » garde une sortie', () => {
   const rg = D.periodRange('1y', new Date('2025-06-30'));
   const bars = D.generateSynthetic('EUR/USD', rg.fetchStart, rg.end);

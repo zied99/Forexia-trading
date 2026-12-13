@@ -28,7 +28,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.9.1"
+VERSION = "1.10"
 DEFAULT_PORT = 8787
 PAGE_ORIGIN = "https://zied99.github.io"
 FILE_RE = re.compile(r"^Forexia_[A-Za-z0-9_]{1,60}\.mq5$")
@@ -285,17 +285,57 @@ def _mt5_module(args):
     return MetaTrader5
 
 
-def _rates(mt5, symbol, tf_const, start, end):
-    """Bougies [t, open, high, low, close, spread] ; MT5 télécharge l'historique à la demande."""
+RATE_FIELDS = ("time", "open", "high", "low", "close", "spread")
+
+
+def _raw_rates(mt5, symbol, tf_const, start, end):
+    """Bougies brutes de MT5 (tableau numpy) ; MT5 télécharge l'historique à la demande."""
     rates = None
     for _ in range(15):
         rates = mt5.copy_rates_range(symbol, tf_const, start, end)
         if rates is not None and len(rates) > 0:
             break
         time.sleep(1)
+    return rates if rates is not None and len(rates) > 0 else None
+
+
+def _columns(rates):
+    """Colonnes Python (time, open, high, low, close, spread) : conversion d'un bloc, bien plus rapide que ligne à ligne."""
+    if hasattr(rates, "dtype"):
+        return [rates[k].tolist() for k in RATE_FIELDS]
+    return [[r[k] for r in rates] for k in RATE_FIELDS]
+
+
+def _rates(mt5, symbol, tf_const, start, end):
+    """Bougies [t, open, high, low, close, spread]."""
+    rates = _raw_rates(mt5, symbol, tf_const, start, end)
     if rates is None:
         return []
-    return [[int(r["time"]), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]), int(r["spread"])] for r in rates]
+    t, o, h, l, c, sp = _columns(rates)
+    return [[int(a), float(b), float(cc), float(d), float(e), int(f)] for a, b, cc, d, e, f in zip(t, o, h, l, c, sp)]
+
+
+def _pack_sub(rates, digits):
+    """Bougies fines compactées (Forexia 1.10) : prix en points entiers, écarts à la place des valeurs.
+    t : écart avec la bougie précédente (le premier en absolu) ; o : ouverture − clôture précédente ;
+    h : haut − ouverture ; l : ouverture − bas ; c : clôture − ouverture ; s : spread. Prix = points / 10^digits.
+    Environ 4 fois moins de données qu'en clair, décodage exact (js/broker.js, unpackSub)."""
+    scale = 10 ** int(digits)
+    try:
+        import numpy as np
+        t = np.asarray(rates["time"], dtype=np.int64)
+        O, H, L, C = (np.rint(np.asarray(rates[k], dtype=np.float64) * scale).astype(np.int64) for k in ("open", "high", "low", "close"))
+        prevc = np.concatenate(([0], C[:-1]))
+        dt = np.diff(t, prepend=0)
+        cols = [dt, O - prevc, H - O, O - L, C - O, np.asarray(rates["spread"], dtype=np.int64)]
+        cols = [x.tolist() for x in cols]
+    except (ImportError, TypeError, ValueError, KeyError, IndexError):
+        t, o, h, l, c, sp = _columns(rates)
+        O, H, L, C = ([int(round(x * scale)) for x in col] for col in (o, h, l, c))
+        prevc = [0] + C[:-1]
+        cols = [[t[i] - (t[i - 1] if i else 0) for i in range(len(t))], [O[i] - prevc[i] for i in range(len(O))],
+                [H[i] - O[i] for i in range(len(O))], [O[i] - L[i] for i in range(len(O))], [C[i] - O[i] for i in range(len(O))], [int(x) for x in sp]]
+    return dict(zip(("t", "o", "h", "l", "c", "s"), cols), digits=int(digits))
 
 
 FX_CURRENCIES = {"EUR", "USD", "GBP", "JPY", "CHF", "AUD", "CAD", "NZD", "SEK", "NOK", "DKK", "PLN", "HUF", "CZK", "TRY",
@@ -375,7 +415,8 @@ def broker_bars(args, term, body):
         if len(bars) < 30:
             return {"ok": False, "message": "MT5 n'a renvoyé que %d bougies %s %s : historique indisponible pour cette période "
                                             "(ouvrez un graphique %s %s dans MT5 pour le télécharger, puis réessayez)." % (len(bars), symbol, tf, symbol, tf)}
-        sub, sub_tf = None, None
+        sub, sub_tf, sub_packed = None, None, None
+        t_mt5 = time.time()
         if body.get("intrabar", True):
             first_test = datetime.strptime(str(body.get("testFrom", date_from)), "%Y-%m-%d").replace(tzinfo=timezone.utc)
             minutes = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 60, "H4": 240, "D1": 1440}
@@ -384,10 +425,12 @@ def broker_bars(args, term, body):
                     break
                 if (end - first_test).total_seconds() / 60 / minutes[cand] * 5 / 7 > MAX_SUB_BARS:
                     continue
-                rows = _rates(mt5, symbol, tfc(cand), first_test, end)
-                if rows:
-                    # En colonnes (bien plus compact que des objets) : t, open, high, low, close, spread
-                    sub = {k: [r[i] for r in rows] for i, k in enumerate(("t", "open", "high", "low", "close", "spread"))}
+                raw = _raw_rates(mt5, symbol, tfc(cand), first_test, end)
+                if raw is not None:
+                    if body.get("pack"):  # page 1.2.136 et plus : format compact
+                        sub_packed = _pack_sub(raw, info.digits)
+                    else:  # en colonnes (anciens clients) : t, open, high, low, close, spread
+                        sub = dict(zip(("t", "open", "high", "low", "close", "spread"), _columns(raw)))
                     sub_tf = cand
                     break
         conv = None
@@ -402,7 +445,8 @@ def broker_bars(args, term, body):
                 if conv:
                     break
         return {
-            "ok": True, "symbol": symbol, "timeframe": tf, "subTimeframe": sub_tf, "bars": bars, "sub": sub, "conv": conv,
+            "ok": True, "symbol": symbol, "timeframe": tf, "subTimeframe": sub_tf, "bars": bars, "sub": sub, "subPacked": sub_packed, "conv": conv,
+            "timing": {"subSeconds": round(time.time() - t_mt5, 2)},
             "spec": {
                 "digits": info.digits, "point": info.point, "contract": info.trade_contract_size,
                 "volumeMin": info.volume_min, "volumeMax": info.volume_max, "volumeStep": info.volume_step,
@@ -740,7 +784,7 @@ class Handler(BaseHTTPRequestHandler):
         gz = len(data) > 100000 and "gzip" in self.headers.get("Accept-Encoding", "")
         if gz:
             import gzip
-            data = gzip.compress(data, compresslevel=5)
+            data = gzip.compress(data, compresslevel=1)  # rapide : la taille compte moins que le temps (envoi local)
         self.send_response(code)
         self._cors()
         if gz:

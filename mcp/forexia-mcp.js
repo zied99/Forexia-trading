@@ -194,8 +194,9 @@ async function loadMarket(m, range) {
     symbol = m.symbol || await brokerSymbol(pair, term.id);
     const warm = timeframe === 'D1' ? 800 : 120;
     const from = new Date(range.start.getTime() - warm * 864e5), to = new Date(range.end.getTime() + 864e5);
-    const r = await bridge('POST', '/bars', { terminalId: term.id, symbol: symbol, timeframe: timeframe, from: iso(from), to: iso(to), testFrom: iso(range.start), intrabar: m.intrabar !== false });
+    const r = await bridge('POST', '/bars', { terminalId: term.id, symbol: symbol, timeframe: timeframe, from: iso(from), to: iso(to), testFrom: iso(range.start), intrabar: m.intrabar !== false, pack: 1 });
     if (!r.ok) fail(r.message || 'Données du courtier indisponibles.');
+    if (r.subPacked) r.sub = F.broker.unpackSub(r.subPacked);
     bars = r.bars.map((x) => toBar(x, timeframe !== 'D1')).filter((b) => b.date.slice(0, 10) <= iso(range.end));
     broker = { spec: r.spec, account: r.account, conv: r.conv, sub: subBars(r.sub) };
     label = 'Courtier MT5 ' + r.account.server + ' · ' + r.symbol + ' ' + timeframe + ' · montants en ' + r.account.currency;

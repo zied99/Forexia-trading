@@ -227,5 +227,19 @@
     return res;
   }
 
-  F.broker = { runBrokerBacktest, convFactor, swapNights, pipOf };
+  /** Bougies fines compactées par la passerelle 1.10 (écarts en points entiers) -> colonnes {t, open, high, low, close, spread}. */
+  function unpackSub(p) {
+    const n = p.t.length, sc = Math.pow(10, p.digits);
+    const t = new Array(n), open = new Array(n), high = new Array(n), low = new Array(n), close = new Array(n), spread = new Array(n);
+    let tt = 0, pc = 0;
+    for (let i = 0; i < n; i++) {
+      tt += p.t[i];
+      const o = pc + p.o[i], c = o + p.c[i];
+      t[i] = tt; open[i] = o / sc; high[i] = (o + p.h[i]) / sc; low[i] = (o - p.l[i]) / sc; close[i] = c / sc; spread[i] = p.s[i];
+      pc = c;
+    }
+    return { t: t, open: open, high: high, low: low, close: close, spread: spread };
+  }
+
+  F.broker = { runBrokerBacktest, convFactor, swapNights, pipOf, unpackSub };
 })(typeof window !== 'undefined' ? window : globalThis);

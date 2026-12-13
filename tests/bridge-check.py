@@ -189,6 +189,16 @@ def main():
     check("caractéristiques du symbole et du compte", js.get("spec", {}).get("contract") == 100000 and js["spec"]["swapLong"] == -7.5
           and js["account"]["currency"] == "EUR" and js["account"]["leverage"] == 100, js.get("spec"))
     check("conversion USD -> EUR via EURUSD", (js.get("conv") or {}).get("symbol") == "EURUSD" and js["conv"]["divide"] is True and len(js["conv"]["rates"]) == 730, js.get("conv", {}).get("symbol"))
+    plain = js.get("sub") or {}
+    st, js, _ = call("POST", "/bars", {"terminalId": tid, "symbol": "GBPUSD", "timeframe": "D1", "from": "2023-01-01", "to": "2024-12-31", "testFrom": "2024-01-01", "pack": 1})
+    pk = js.get("subPacked") or {}
+    dec, tt, pc = {"t": [], "open": [], "high": [], "low": [], "close": []}, 0, 0
+    sc = 10 ** pk.get("digits", 5)
+    for i in range(len(pk.get("t", []))):
+        tt += pk["t"][i]; o = pc + pk["o"][i]; c = o + pk["c"][i]; pc = c
+        dec["t"].append(tt); dec["open"].append(o / sc); dec["high"].append((o + pk["h"][i]) / sc); dec["low"].append((o - pk["l"][i]) / sc); dec["close"].append(c / sc)
+    check("bougies fines compactées (1.10) : identiques une fois décodées (au point près ; les vrais cours MT5 tombent juste)", js.get("ok") and js.get("sub") is None and len(dec["t"]) == len(plain.get("t", [])) > 0
+          and dec["t"] == plain["t"] and all(abs(dec[k][i] - plain[k][i]) <= 0.6e-5 for k in ("open", "high", "low", "close") for i in range(0, len(dec["t"]), 997)), len(dec["t"]))
     st, js, _ = call("POST", "/bars", {"terminalId": tid, "symbol": "XAUUSD", "timeframe": "D1", "from": "2023-01-01", "to": "2024-12-31"})
     check("symbole absent : symboles proches proposés", js.get("ok") is False and "GBPUSD.m" in js.get("message", ""), js)
 

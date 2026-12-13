@@ -134,8 +134,9 @@ module.exports = function fxTools(ctx) {
       const term = await bridgeTerminal(), timeframe = m.timeframe || 'D1', symbol = m.symbol || await brokerSymbol(pair, term.id);
       // Tout l'historique du courtier quand on ne demande pas les bougies intrabar (sinon le volume de sous-bougies devient ingerable).
       const hFrom = m.historyFrom || (m.intrabar === false ? '1999-01-01' : '2012-01-01');
-      const r = await bridge('POST', '/bars', { terminalId: term.id, symbol: symbol, timeframe: timeframe, from: hFrom, to: iso(today()), testFrom: hFrom, intrabar: m.intrabar !== false });
+      const r = await bridge('POST', '/bars', { terminalId: term.id, symbol: symbol, timeframe: timeframe, from: hFrom, to: iso(today()), testFrom: hFrom, intrabar: m.intrabar !== false, pack: 1 });
       if (!r.ok) fail(r.message || 'Données du courtier indisponibles.');
+      if (r.subPacked) r.sub = globalThis.Forexia.broker.unpackSub(r.subPacked);
       h = { bars: r.bars.map((x) => toBar(x, timeframe !== 'D1')), timeframe: timeframe, symbol: r.symbol, broker: { spec: r.spec, account: r.account, conv: r.conv, sub: subBars(r.sub) },
         label: 'Courtier MT5 ' + r.account.server + ' · ' + r.symbol + ' ' + timeframe + ' · montants en ' + r.account.currency };
     } else fail('source inconnue : online | synthetic | csv | broker');
