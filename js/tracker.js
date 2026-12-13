@@ -208,13 +208,20 @@
    */
   function survival(opt) {
     const at = opt.at, W = (opt.windowMonths || 6) * 30.44 * DAY;
-    const wFrom = at - W, sTo = Math.min(opt.socleTo != null ? opt.socleTo : wFrom, wFrom), sFrom = opt.socleFrom != null ? opt.socleFrom : -Infinity;
-    const socle = opt.trades.filter((t) => t.tx <= sTo && t.tx >= sFrom), win = opt.trades.filter((t) => t.tx > wFrom && t.tx <= at);
-    const sMonths = socle.length ? Math.max(1, (sTo - Math.max(sFrom, socle[0].te || socle[0].tx)) / (30.44 * DAY)) : 0;
+    const wFrom = at - W, MON = 30.44 * DAY, eq = opt.eq, eqStart = eq && eq.T && eq.T.length ? eq.T[0] : null, eqEnd = eqStart != null ? eq.T[eq.T.length - 1] : null;
+    // socle : une plage (tout ce qui précède la fenêtre, ou jusqu'à socleTo), ou les époques choisies par l'utilisateur (socleRanges)
+    const manual = !!(opt.socleRanges && opt.socleRanges.length);
+    const ranges = manual ? opt.socleRanges.map((r) => [r[0], r[1]]).filter((r) => r[1] > r[0])
+      : [[opt.socleFrom != null ? opt.socleFrom : -Infinity, Math.min(opt.socleTo != null ? opt.socleTo : wFrom, wFrom)]];
+    const inR = (t) => ranges.some((r) => t >= r[0] && t <= r[1]);
+    const sFrom = ranges.length ? Math.min(...ranges.map((r) => r[0])) : -Infinity, sTo = ranges.length ? Math.max(...ranges.map((r) => r[1])) : -Infinity;
+    const socle = opt.trades.filter((t) => inR(t.tx)), win = opt.trades.filter((t) => t.tx > wFrom && t.tx <= at);
+    // durée couverte par le socle (en mois), bornée par l'historique disponible
+    const covered = (lo) => ranges.reduce((acc, r) => { const a = Math.max(r[0], lo), b = eqEnd != null && manual ? Math.min(r[1], eqEnd) : r[1]; return acc + Math.max(0, b - a); }, 0) / MON;
+    const sMonths = socle.length ? Math.max(1, covered(manual ? (eqStart != null ? eqStart : -Infinity) : (socle[0].te || socle[0].tx))) : 0;
     const checks = [];
     const add = (fam, key, label, h, weight, detail, v) => checks.push({ fam, key, label, h: clamp01(h), weight, detail, v });
-    const MON = 30.44 * DAY, eq = opt.eq, eqStart = eq && eq.T && eq.T.length ? eq.T[0] : null;
-    const sMonthsEq = eqStart != null ? (sTo - Math.max(sFrom, eqStart)) / MON : 0, wMo = W / MON;
+    const sMonthsEq = eqStart != null ? covered(eqStart) : 0, wMo = W / MON;
     // le socle doit couvrir au moins un an d'historique (au-delà de la fenêtre) ou 15 trades
     if (socle.length < 15 && sMonthsEq < 12 + wMo) return { at, ready: false, index: null, state: 'unknown', checks: [], nSocle: socle.length, nWindow: win.length, reason: 'Socle trop court : ' + socle.length + ' trades sur ' + Math.max(0, Math.round(sMonthsEq)) + ' mois (il faut au moins 15 trades ou ' + Math.round(12 + wMo) + ' mois d\'historique).' };
     const tradesOk = socle.length >= 10;
@@ -225,7 +232,7 @@
     if (eqStart != null && at - W >= eqStart) {
       const rr = (t) => { const a = eq.at(t - W), b = eq.at(t); return a > 0 ? (b / a - 1) * 100 : NaN; };
       const samples = [];
-      for (let u = Math.max(sFrom, eqStart) + W; u <= sTo; u += MON / 2) { const v = rr(u); if (Number.isFinite(v)) samples.push(v); }
+      for (const r of ranges) for (let u = Math.max(r[0], eqStart) + W; u <= Math.min(r[1], eqEnd); u += MON / 2) { const v = rr(u); if (Number.isFinite(v)) samples.push(v); }
       const cur = rr(at);
       if (samples.length >= 12 && Number.isFinite(cur)) {
         const pW = samples.filter((v) => v <= cur).length / samples.length, neg = samples.filter((v) => v < 0).length / samples.length;
@@ -379,19 +386,25 @@
     // - dès qu'une alerte commence, le socle est figé (les mois en alerte n'entrent pas dans la référence) ;
     // - un arrêt conseillé reste en place tant que la stratégie n'a pas vraiment récupéré
     //   (12 derniers mois positifs et fenêtre gagnante, trois mois de suite).
+    // Socle choisi par l'utilisateur (ses époques « socle ») : référence fixe, jamais figée ni élargie ;
+    // les mois à l'intérieur du socle ne sont pas jugés (c'est la référence).
+    const SR = opt.socleRanges && opt.socleRanges.length ? opt.socleRanges : null;
+    const inSocle = (t) => !!SR && SR.some((r) => t >= r[0] && t <= r[1]);
     const Wsec = (opt.windowMonths || 6) * 30.44 * DAY, userTo = opt.socleTo != null ? opt.socleTo : Infinity;
     let run = 0, frozen = null, stopped = false, recov = 0;
     for (const at of ends) {
-      const sTo = frozen != null ? Math.min(frozen, userTo) : (opt.socleTo != null ? opt.socleTo : null);
-      const s = survival({ at, trades, months: months.filter((m) => m.t0 <= at), features, windowMonths: opt.windowMonths, socleTo: sTo, eq });
+      if (inSocle(at)) { stopped = false; run = 0; recov = 0; points.push({ t: at, ym: ymOf(at), roll12: null, index: null, state: 'unknown', ready: false, socle: true, level: 'ok', frozen: false, rules: [], top: 'Mois du socle (référence choisie)', eq: eq.at(at) }); continue; }
+      const sTo = SR ? null : frozen != null ? Math.min(frozen, userTo) : (opt.socleTo != null ? opt.socleTo : null);
+      const s = survival({ at, trades, months: months.filter((m) => m.t0 <= (SR ? Infinity : at)), features, windowMonths: opt.windowMonths, socleTo: sTo, socleRanges: SR, eq });
       let level = s.control ? s.control.level : 'ok';
       if (s.ready) {
+        if (SR) frozen = null;
         if (stopped) {
           const good = s.roll12 >= 0 && s.control && !s.control.losing;
           recov = good ? recov + 1 : 0;
           if (recov >= 3) { stopped = false; recov = 0; run = 0; level = 'watch'; } else level = 'stop';
         } else if (level === 'alert') {
-          if (frozen == null) frozen = at - Wsec;
+          if (frozen == null && !SR) frozen = at - Wsec;
           run++;
           if (run >= CONTROL.confirmMonths && !(s.roll12 >= 0)) { level = 'stop'; stopped = true; recov = 0; }
         } else {
@@ -410,6 +423,7 @@
     // épisode : de la première alerte au retour à « Normal » ; on note l'arrêt conseillé s'il arrive
     let ep = null, calm = 0;
     for (const p of points) {
+      if (p.socle) { ep = null; continue; }
       if (!p.ready) continue;
       const hot = p.level === 'alert' || p.level === 'stop';
       if (!ep && hot) {
@@ -421,9 +435,9 @@
       if (ep) { calm = p.level === 'ok' ? calm + 1 : 0; if (calm >= 2) ep = null; }
     }
     const lastAt = points.length ? points[points.length - 1].t : null;
-    const current = lastAt != null ? survival({ at: lastAt, trades, months, features, windowMonths: opt.windowMonths, socleTo: frozen != null ? Math.min(frozen, userTo) : opt.socleTo, eq }) : null;
+    const current = lastAt != null ? survival({ at: lastAt, trades, months, features, windowMonths: opt.windowMonths, socleTo: SR ? null : frozen != null ? Math.min(frozen, userTo) : opt.socleTo, socleRanges: SR, eq }) : null;
     if (current && points.length) current.level = points[points.length - 1].level;
-    return { months, points, trades, features, alerts, current };
+    return { months, points, trades, features, alerts, current, socleRanges: SR };
   }
 
     /** Construction de l'indice (affichée dans la page) : contrôles et poids, tels qu'utilisés par survival(). */

@@ -982,6 +982,26 @@ test('Pas de requête avant 1999 (début des cours BCE)', async () => {
       if (!(rp.alerts.find((a) => a.stop).stop.toEnd < 0)) throw new Error('l\'arrêt aurait dû éviter une perte');
       const c = rp.current.control; eq(c.rules.length, 5);
     });
+    test('Socle choisi (une époque au milieu) : mois du socle non jugés, avant et après jugés contre lui', () => {
+      let sd = 7; const r = () => { sd = (sd * 1103515245 + 12345) % 2147483648; return sd / 2147483648; }, g = () => { let u = 0; for (let i = 0; i < 6; i++) u += r(); return (u - 3) / 0.707; };
+      const bars = []; let p = 1.1;
+      for (let t = Date.UTC(2019, 0, 2); t <= Date.UTC(2026, 5, 30); t += 864e5) { const d = new Date(t); if (d.getUTCDay() % 6 === 0) continue; const o = p; p *= 1 + g() * 0.005; bars.push({ date: d.toISOString().slice(0, 10), open: o, high: Math.max(o, p) * 1.001, low: Math.min(o, p) * 0.999, close: p }); }
+      const T = []; let k = 0;
+      for (let t = Date.UTC(2019, 6, 1); t < Date.UTC(2026, 5, 1); t += 10 * 864e5) { const d = new Date(t), y = d.getUTCFullYear(), m = y < 2022 ? -0.8 : y < 2024 ? 1.6 : -0.9, ret = m + g() * 2.5;
+        T.push({ entryDate: d.toISOString().slice(0, 10), exitDate: new Date(t + 6 * 864e5).toISOString().slice(0, 10), returnPct: ret, pnl: ret * 100, bars: 6, entryIndex: 10 + k++ * 5, reason: ret < 0 ? 'Stop-loss' : 'Signal' }); }
+      const by = {}; T.forEach((x) => (by[x.exitDate] = by[x.exitDate] || []).push(x));
+      const dates = [], equity = []; let v = 1e4;
+      for (const b of bars) { (by[b.date] || []).forEach((x) => { v *= 1 + x.returnPct / 100; }); dates.push(b.date); equity.push(v); }
+      const SR = [[Date.UTC(2022, 0, 1) / 1000, Date.UTC(2023, 11, 31, 23, 59, 59) / 1000]];
+      const rp = TR.replay({ bars, trades: T, dates, equity, strat: { longEntry: 'RSI(14) < 30' }, socleRanges: SR });
+      const inS = rp.points.filter((x) => x.ym >= '2022-01' && x.ym <= '2023-11');
+      if (!inS.every((x) => x.socle && !x.ready)) throw new Error('mois du socle jugés');
+      const early = rp.points.filter((x) => x.ready && x.ym < '2022-01');
+      if (!early.length || !early.some((x) => x.level === 'alert' || x.level === 'stop')) throw new Error('2020-2021 perdants pas signalés : ' + early.map((x) => x.level).join(','));
+      const late = rp.points.filter((x) => x.ready && x.ym >= '2024-06');
+      if (late.some((x) => x.level === 'ok')) throw new Error('Normal après 2024');
+      if (!rp.alerts.some((a) => a.stop && a.stop.ym >= '2024')) throw new Error('pas d\'arrêt conseillé en 2024+');
+    });
     test('Où gagne la stratégie : simulations regroupées par régime dominant', () => {
       const months = [{ ym: '2020-01', t0: Date.UTC(2020, 0, 1) / 1000, t1: Date.UTC(2020, 0, 31) / 1000, regime: 'up' }, { ym: '2020-02', t0: Date.UTC(2020, 1, 1) / 1000, t1: Date.UTC(2020, 1, 28) / 1000, regime: 'calm' }];
       const S = TR.regimeStats([{ from: '2020-01-02', to: '2020-01-30', returnPct: 5 }, { from: '2020-01-05', to: '2020-01-25', returnPct: 3 }, { from: '2020-02-02', to: '2020-02-25', returnPct: -4 }], months);

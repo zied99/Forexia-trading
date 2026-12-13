@@ -173,7 +173,7 @@
    */
   function normEras(eras) {
     if (!eras || !eras.length || typeof eras[0] === 'number') return erasFromCuts(eras && eras.length ? eras : DEFAULT_CUTS);
-    return eras.map((er) => ({ id: er.id, label: er.name || er.label || 'Époque', custom: true, fromD: er.from || '0000-01-01', toD: er.to || '9999-12-31',
+    return eras.map((er) => ({ id: er.id, label: er.name || er.label || 'Époque', custom: true, socle: !!er.socle, fromD: er.from || '0000-01-01', toD: er.to || '9999-12-31',
       from: er.from ? +er.from.slice(0, 4) : -Infinity, to: er.to ? +er.to.slice(0, 4) : Infinity }));
   }
   const ERAS = erasFromCuts(DEFAULT_CUTS);

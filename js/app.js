@@ -3259,6 +3259,7 @@
       '<label class="field">Nom<input id="eraFName" type="text" maxlength="60" value="' + esc(d.name || '') + '" placeholder="ex. Dollar fort, Après Covid…"></label>' +
       '<label class="field">Du<input id="eraFFrom" type="date" value="' + esc(d.from || '') + '"></label>' +
       '<label class="field">Au<input id="eraFTo" type="date" value="' + esc(d.to || '') + '"></label>' +
+      '<label class="era-socle-pick"><input id="eraFSocle" type="checkbox"' + (d.socle ? ' checked' : '') + '> Socle du suiveur (période de référence)</label>' +
       '<button type="button" class="primary small" id="eraFSave">' + (d.id ? 'Enregistrer' : 'Ajouter l\'époque') + '</button><button type="button" class="secondary small" id="eraFCancel">Annuler</button>' +
       '<span class="hint">Date vide = depuis le début / jusqu\'à aujourd\'hui.</span></div>';
   }
@@ -3268,9 +3269,11 @@
     let h = '<div class="era-edit" id="eraEdit"><div class="era-title"><b>Époques</b> <span class="ev-badge ' + (isMine ? 'user' : '') + '">' + (isMine ? 'vos époques' : 'par défaut (Forexia)') + '</span></div>' +
       '<p class="hint">Une simulation compte dans l\'époque qui contient le <b>milieu</b> de sa période. ' +
       (isMine ? '' : 'Époques par défaut, aux grands changements du marché des changes : ' + F.advisor.DEFAULT_CUTS.map((y, k) => { const e = F.events.cutEvents()[k]; return '<b>' + y + '</b> : ' + (e ? esc(e.title) + ' (' + frDate(e.date) + ')' : ''); }).join(' ; ') + '. ') +
-      '<b>Pour définir vos époques : glissez la souris sur la frise ci-dessus</b> pour sélectionner une plage, ou ajoutez-les à la main. L\'analyseur d\'époque utilise ensuite vos époques.</p>';
-    if (isMine) h += '<table class="ana-table era-table"><thead><tr><th>Époque</th><th>Plage</th><th>Simulations</th><th></th></tr></thead><tbody>' + mine.map((er) =>
-      '<tr><td><b>' + esc(er.name) + '</b></td><td>' + eraSpan(er) + '</td><td>' + count(er) + '</td><td class="era-acts"><button type="button" class="ghost small" data-era-edit="' + esc(er.id) + '" title="Modifier">✏️</button><button type="button" class="ghost small" data-era-del="' + esc(er.id) + '" title="Supprimer">🗑</button></td></tr>').join('') + '</tbody></table>' +
+      '<b>Pour définir vos époques : glissez la souris sur la frise ci-dessus</b> pour sélectionner une plage, ou ajoutez-les à la main. L\'analyseur d\'époque utilise ensuite vos époques. ' +
+      'Cochez <b>« Socle du suiveur »</b> sur les époques où la stratégie fait ce que vous attendez d\'elle : le suiveur les prend comme référence (plusieurs époques possibles, à n\'importe quel moment) et juge tout le reste par rapport à elles.</p>';
+    if (isMine) h += '<table class="ana-table era-table"><thead><tr><th>Époque</th><th>Plage</th><th>Simulations</th><th title="Période de référence du suiveur">Socle du suiveur</th><th></th></tr></thead><tbody>' + mine.map((er) =>
+      '<tr' + (er.socle ? ' class="era-is-socle"' : '') + '><td><b>' + esc(er.name) + '</b></td><td>' + eraSpan(er) + '</td><td>' + count(er) + '</td>' +
+      '<td><label class="era-socle-pick"><input type="checkbox" data-era-socle="' + esc(er.id) + '"' + (er.socle ? ' checked' : '') + '> ' + (er.socle ? 'socle' : 'à juger') + '</label></td><td class="era-acts"><button type="button" class="ghost small" data-era-edit="' + esc(er.id) + '" title="Modifier">✏️</button><button type="button" class="ghost small" data-era-del="' + esc(er.id) + '" title="Supprimer">🗑</button></td></tr>').join('') + '</tbody></table>' +
       (T.outside ? '<p class="hint">' + T.outside + ' simulation' + (T.outside > 1 ? 's' : '') + ' en dehors de vos époques (non comptée' + (T.outside > 1 ? 's' : '') + ').</p>' : '');
     if (eraDraft) h += eraFormHtml(eraDraft);
     h += '<div class="row buttons era-row"><button type="button" class="secondary small" id="eraAddManual">＋ Ajouter une époque à la main</button>' +
@@ -3453,17 +3456,19 @@
     if (id === 'eraAddManual') { eraDraft = { name: 'Époque ' + (userEras().length + 1), from: '', to: '' }; renderEvaluation(); const f = $('eraForm'); if (f) { f.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('eraFName').select(); } return; }
     if (id === 'eraFCancel') { eraDraft = null; return renderEvaluation(); }
     if (id === 'eraFSave') {
-      const name = $('eraFName').value.trim().replace(/\|/g, '/').slice(0, 60) || 'Époque', from = $('eraFFrom').value, to = $('eraFTo').value;
+      const name = $('eraFName').value.trim().replace(/\|/g, '/').slice(0, 60) || 'Époque', from = $('eraFFrom').value, to = $('eraFTo').value, socle = !!($('eraFSocle') && $('eraFSocle').checked);
       if (from && to && from > to) return toast('La date de début doit précéder la date de fin.', false);
       const l = userEras().slice();
       // première époque personnalisée : on part de zéro (les époques par défaut ne sont pas recopiées)
-      if (eraDraft && eraDraft.id) { const k = l.findIndex((x) => x.id === eraDraft.id); if (k >= 0) l[k] = { id: eraDraft.id, name: name, from: from, to: to }; }
-      else l.push({ id: 'e' + Date.now().toString(36), name: name, from: from, to: to });
+      if (eraDraft && eraDraft.id) { const k = l.findIndex((x) => x.id === eraDraft.id); if (k >= 0) l[k] = { id: eraDraft.id, name: name, from: from, to: to, socle: socle }; }
+      else l.push({ id: 'e' + Date.now().toString(36), name: name, from: from, to: to, socle: socle });
       l.sort((x, y) => (x.from || '0000') < (y.from || '0000') ? -1 : 1);
       return setUserEras(l);
     }
     const ed = ev.target.closest('[data-era-edit]');
     if (ed) { const er = userEras().find((x) => x.id === ed.dataset.eraEdit); if (er) { eraDraft = Object.assign({}, er); renderEvaluation(); const f = $('eraForm'); if (f) f.scrollIntoView({ behavior: 'smooth', block: 'center' }); } return; }
+    const so = ev.target.closest('input[data-era-socle]');
+    if (so) return setUserEras(userEras().map((x) => x.id === so.dataset.eraSocle ? Object.assign({}, x, { socle: so.checked }) : x));
     const dl = ev.target.closest('[data-era-del]');
     if (dl) return setUserEras(userEras().filter((x) => x.id !== dl.dataset.eraDel));
     if (id === 'eraAnalyze') return openEraAnalyzer(evalFiltered(evalList()).map((x) => x.e));
@@ -5166,8 +5171,10 @@
       mine.forEach((er, k) => {
         const a = xs(er.fromD), b = xs(er.toD);
         if (b - a < 1) return;
-        g += '<rect class="tl-era c' + (k % 4) + '" x="' + a.toFixed(1) + '" y="' + TOP + '" width="' + (b - a).toFixed(1) + '" height="' + (H - TOP - B) + '"><title>' + esc(er.label) + '</title></rect>' +
-          '<text class="tl-era-label" x="' + (a + 4).toFixed(1) + '" y="' + (H - B - 6) + '">' + esc(er.label.length > Math.max(4, (b - a) / 6.5) ? er.label.slice(0, Math.max(3, Math.floor((b - a) / 6.5))) + '…' : er.label) + '</text>';
+        const lab = (er.socle ? '★ ' : '') + er.label;
+        g += '<rect class="tl-era c' + (k % 4) + '" x="' + a.toFixed(1) + '" y="' + TOP + '" width="' + (b - a).toFixed(1) + '" height="' + (H - TOP - B) + '"><title>' + esc(er.label) + (er.socle ? ' : socle du suiveur (référence)' : '') + '</title></rect>' +
+          (er.socle ? '<rect class="tl-era-socle" x="' + a.toFixed(1) + '" y="' + (H - B - 3) + '" width="' + (b - a).toFixed(1) + '" height="3"/>' : '') +
+          '<text class="tl-era-label' + (er.socle ? ' socle' : '') + '" x="' + (a + 4).toFixed(1) + '" y="' + (H - B - 6) + '">' + esc(lab.length > Math.max(4, (b - a) / 6.5) ? lab.slice(0, Math.max(3, Math.floor((b - a) / 6.5))) + '…' : lab) + '</text>';
       });
     } else g += band(T.weak, 'weak') + band(T.strong, 'strong');
     for (const gp of T.gaps) g += '<rect class="tl-gap" x="' + x(Date.UTC(gp.from, 0, 1)).toFixed(1) + '" y="' + TOP + '" width="' + (x(Date.UTC(gp.to + 1, 0, 1)) - x(Date.UTC(gp.from, 0, 1))).toFixed(1) + '" height="' + (H - TOP - B) + '"><title>Aucune simulation en ' + (gp.from === gp.to ? gp.from : gp.from + '–' + gp.to) + '</title></rect>';
@@ -5302,8 +5309,28 @@
     const from = M.map((x) => x.from).sort()[0], to = M.map((x) => x.to).sort().pop();
     return { e, name, from, to, n: M.length, key: name + '|' + e.pair + '|' + from + '|' + to };
   }
-  /** Résultat du suiveur pour la stratégie affichée (s'il a été lancé). */
-  function trackRpFor(list) { const tg = trackTarget(list); return tg && trackState.res && trackState.key === tg.key ? trackState.res.rp : null; }
+  /** Socle choisi : les époques cochées « Socle du suiveur » (plages en secondes), ou null (socle automatique). */
+  function socleEras() { return userEras().filter((er) => er.socle); }
+  function socleRanges() {
+    const L = socleEras();
+    if (!L.length) return null;
+    return L.map((er) => [er.from ? Date.parse(er.from + 'T00:00:00Z') / 1000 : -1e12, er.to ? Date.parse(er.to + 'T23:59:59Z') / 1000 : 1e12]);
+  }
+  const socleSig = () => JSON.stringify(socleRanges()) + '|' + trackState.socle;
+  /** Rejeu du suiveur (sans relancer la simulation) avec le socle actuel. */
+  function trackReplay(res) {
+    const SR = socleRanges(), socleTo = !SR && trackState.socle ? Date.UTC(+trackState.socle, 0, 1) / 1000 - 1 : null;
+    res.rp = F.tracker.replay(Object.assign({}, res.input, { windowMonths: res.win, socleTo: socleTo, socleRanges: SR }));
+    res.socleTo = socleTo; res.sig = socleSig();
+    return res.rp;
+  }
+  /** Résultat du suiveur pour la stratégie affichée (s'il a été lancé) ; recalculé si le socle a changé. */
+  function trackRpFor(list) {
+    const tg = trackTarget(list);
+    if (!(tg && trackState.res && trackState.key === tg.key)) return null;
+    if (trackState.res.input && trackState.res.sig !== socleSig()) { try { trackReplay(trackState.res); } catch (e) { /* socle invalide : ancien résultat */ } }
+    return trackState.res.rp;
+  }
   /** Suiveur sur la frise des résultats : fond teinté pendant les mois des niveaux cochés, repères discrets au début des alertes et des arrêts. */
   function trackOverlaySvg(rp, x0, x1, x, top, bottom) {
     const P = rp.points.filter((p) => p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1);
@@ -5334,7 +5361,7 @@
     const x = (t) => L + ((Math.max(x0, Math.min(x1, t)) - x0) / (x1 - x0)) * (W - L - R), LV = F.tracker.LEVELS;
     const P = rp.points.filter((p) => p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1);
     if (!P.length) return '';
-    const P0 = rp.points.filter((p) => !p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1 && p.t < P[0].t);
+    const P0 = rp.socleRanges ? [] : rp.points.filter((p) => !p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1 && p.t < P[0].t);
     let g = '<text class="tl-tick" x="' + (L - 6) + '" y="14" text-anchor="end">Suiveur</text>' +
       '<g class="trk-info" data-trk-info="1"><circle cx="' + (L - 40) + '" cy="32.5" r="6"/><text x="' + (L - 40) + '" y="36" text-anchor="middle">i</text><title>Comment l\'indice est construit (cliquer)</title></g>' +
       '<text class="tl-tick trk-sub" x="' + (L - 6) + '" y="36" text-anchor="end">indice</text>';
@@ -5344,20 +5371,36 @@
       g += '<rect class="trk-brick socle" x="' + a.toFixed(1) + '" y="4" width="' + Math.max(1, b - a - 0.6).toFixed(1) + '" height="14" rx="1.5"><title>Socle : ' + monthFr(P0[0].t) + ' → ' + monthFr(P0[P0.length - 1].t) + '. Ces mois servent de référence ; le suiveur juge à partir du moment où il a assez d\'historique (au moins 15 trades ou ' + (12 + (trackState.res ? trackState.res.win : 6)) + ' mois).</title></rect>' +
         (b - a > 36 ? '<text class="trk-socle-lbl" x="' + ((a + b) / 2).toFixed(1) + '" y="14.5" text-anchor="middle">' + (b - a > 110 ? 'socle (référence)' : 'socle') + '</text>' : '');
     }
+    // socle choisi (vos époques ★) : un bloc bleu par suite de mois du socle
+    if (rp.socleRanges) {
+      const S = rp.points.filter((p) => p.socle && p.t * 1000 >= x0 && p.t * 1000 <= x1);
+      let i = 0;
+      while (i < S.length) {
+        let j = i; while (j + 1 < S.length && S[j + 1].t - S[j].t < 40 * 86400) j++;
+        const d0 = new Date(S[i].t * 1000), d1 = new Date(S[j].t * 1000), a = x(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1)), b = x(Date.UTC(d1.getUTCFullYear(), d1.getUTCMonth() + 1, 1));
+        g += '<rect class="trk-brick socle" x="' + (a + 0.3).toFixed(1) + '" y="4" width="' + Math.max(1, b - a - 0.6).toFixed(1) + '" height="14" rx="1.5"><title>Socle (vos époques ★) : ' + monthFr(S[i].t) + ' → ' + monthFr(S[j].t) + '. Référence du suiveur : ces mois ne sont pas jugés.</title></rect>' +
+          (b - a > 36 ? '<text class="trk-socle-lbl" x="' + ((a + b) / 2).toFixed(1) + '" y="14.5" text-anchor="middle">' + (b - a > 70 ? '★ socle' : '★') + '</text>' : '');
+        i = j + 1;
+      }
+    }
     for (const p of P) {
       const d = new Date(p.t * 1000), a = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), b = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
       g += '<rect class="trk-brick ' + p.level + (tlOpt.lv[p.level] ? '' : ' off') + '" x="' + (a + 0.3).toFixed(1) + '" y="4" width="' + Math.max(0.6, b - a - 0.6).toFixed(1) + '" height="14" rx="1.5"><title>' + monthFr(p.t) + ' : ' + LV[p.level].icon + ' ' + LV[p.level].label + ' · indice ' + p.index + (p.rules.length ? ' · règles ' + p.rules.join(', ') : '') + (p.top ? ' · ' + esc(p.top) : '') + '</title></rect>';
     }
     const y = (v) => 24 + ((100 - v) / 100) * 18;
     g += '<line class="trk-ref" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(40).toFixed(1) + '" y2="' + y(40).toFixed(1) + '"/>';
-    g += '<polyline class="trk-spark" points="' + P.map((p) => x(p.t * 1000).toFixed(1) + ',' + y(p.index).toFixed(1)).join(' ') + '"/>';
+    // courbe coupée là où le suiveur ne juge pas (mois du socle)
+    const segs = []; let cur = [];
+    P.forEach((p, k) => { if (k && p.t - P[k - 1].t > 40 * 86400) { segs.push(cur); cur = []; } cur.push(p); });
+    if (cur.length) segs.push(cur);
+    segs.forEach((S) => { g += '<polyline class="trk-spark" points="' + S.map((p) => x(p.t * 1000).toFixed(1) + ',' + y(p.index).toFixed(1)).join(' ') + '"/>'; });
     return '<svg class="tl-svg trk-strip" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Niveau du suiveur et indice de survie, mois par mois">' + g + '</svg>' + (trackInfoOpen ? trackInfoHtml() : '');
   }
   let trackInfoOpen = false;
   function trackInfoHtml() {
     const TR = F.tracker, C = TR.CONTROL, win = trackState.res ? trackState.res.win : trackState.win;
     return '<div class="trk-info-box"><button type="button" class="ghost small trk-info-close" data-trk-info="1" aria-label="Fermer">✕</button><b>Comment l\'indice de survie est construit</b>' +
-      '<p>Chaque fin de mois, le suiveur compare les <b>' + win + ' derniers mois</b> (la fenêtre) au <b>socle</b> : ce que faisait la stratégie avant. Le socle est figé dès la première alerte, pour que des pertes ne deviennent jamais « normales ». Il n\'utilise que les données connues à cette date.</p>' +
+      '<p>Chaque fin de mois, le suiveur compare les <b>' + win + ' derniers mois</b> (la fenêtre) au <b>socle</b> : ce que faisait la stratégie avant. ' + (socleEras().length ? 'Ici, le socle est <b>celui que vous avez choisi</b> : vos époques ★ (' + socleEras().map((er) => esc(er.name)).join(', ') + '). Il reste fixe ; les mois du socle ne sont pas jugés.' : 'Sans choix de votre part, le socle est tout ce qui précède la fenêtre, figé dès la première alerte pour que des pertes ne deviennent jamais « normales ». Vous pouvez le choisir vous-même : cochez « Socle du suiveur » sur vos époques.') + '</p>' +
       '<p>Chaque contrôle donne une note de 0 à 100 (100 : comme dans le socle ; 0 : presque jamais vu dans le socle). L\'indice est la <b>moyenne pondérée</b> des notes disponibles :</p><table class="eval trk-parts"><tbody>' +
       TR.INDEX_PARTS.map((x) => '<tr><td class="l">' + x.fam + '</td><td class="l"><b>' + esc(x.label) + '</b><br><small class="hint">' + esc(x.text) + '</small></td><td>' + x.w + '</td></tr>').join('') +
       '</tbody></table><p>Un résultat très anormal ne peut pas être compensé par le reste : l\'indice est alors plafonné à 45, ou à 30. Lecture : <b>70 à 100</b> vivante, <b>40 à 70</b> fragile, <b>sous 40</b> en train de mourir (ligne rouge pointillée).</p>' +
@@ -5373,12 +5416,13 @@
     for (let y = y0 + 2; y <= y1; y++) yrs.push(y);
     h += '<div class="trk-opts">Stratégie <b>« ' + esc(tg.name) + ' »</b> du ' + frDate(tg.from) + ' au ' + frDate(tg.to) +
       ' · fenêtre <select id="trkWin">' + [3, 6, 12].map((m) => '<option value="' + m + '"' + (trackState.win === m ? ' selected' : '') + '>' + m + ' mois</option>').join('') + '</select>' +
-      ' · socle <select id="trkSocle"><option value="">tout ce qui précède (glissant)</option>' + yrs.map((y) => '<option value="' + y + '"' + (String(trackState.socle) === String(y) ? ' selected' : '') + '>jusqu\'à fin ' + (y - 1) + '</option>').join('') + '</select>' +
+      (socleEras().length ? ' · socle : <b>vos époques ★ ' + socleEras().map((er) => esc(er.name)).join(', ') + '</b>'
+        : ' · socle <select id="trkSocle"><option value="">tout ce qui précède (glissant)</option>' + yrs.map((y) => '<option value="' + y + '"' + (String(trackState.socle) === String(y) ? ' selected' : '') + '>jusqu\'à fin ' + (y - 1) + '</option>').join('') + '</select> <span class="hint">(ou cochez « Socle du suiveur » sur vos époques)</span>') +
       ' <button type="button" class="primary small" id="trkRun"' + (trackState.status === 'run' ? ' disabled' : '') + '>🩺 ' + (trackState.res && trackState.key === tg.key ? 'Relancer' : 'Lancer') + ' le suiveur</button></div>';
     if (trackState.status === 'run') return h + '<div class="modal-loading"><span class="spinner"></span>Simulation continue de « ' + esc(tg.name) + ' » puis rejeu du suiveur mois par mois…</div></div>';
     if (trackState.err && trackState.key === tg.key) h += '<p class="val ko">Suiveur impossible : ' + esc(trackState.err) + '</p>';
     if (trackState.res && trackState.key === tg.key) {
-      const rp = trackState.res.rp, last = rp.points.filter((p) => p.ready).pop(), cur = rp.current;
+      const rp = trackRpFor(list) || trackState.res.rp, last = rp.points.filter((p) => p.ready).pop(), cur = rp.current;
       const sum = cur && cur.ready ? F.tracker.STATES[cur.state].icon + ' ' + F.tracker.STATES[cur.state].label + ' · indice ' + cur.index + (last ? ' · ' + F.tracker.LEVELS[last.level].icon + ' ' + F.tracker.LEVELS[last.level].label : '') + ' · ' + rp.alerts.length + ' alerte' + (rp.alerts.length > 1 ? 's' : '') : 'pas encore jugée';
       h += '<details class="trk-details" id="trkDetails"' + (trackOpen ? ' open' : '') + '><summary>Détails du suiveur : ' + sum + '</summary>' + trackResultHtml(trackState.res, T) + '</details>';
     }
@@ -5402,9 +5446,8 @@
       const months = tlData.months && tlData.key === T0.pair + '|' + T0.minYear + '|' + T0.maxYear && T0.pair === tg.e.pair ? tlData.months
         : F.tracker.regimes(c.timeframe === 'D1' ? c.bars : F.data.resample(c.bars, 'D1'));
       await new Promise((ok) => setTimeout(ok, 0));
-      const socleTo = trackState.socle ? Date.UTC(+trackState.socle, 0, 1) / 1000 - 1 : null;
-      const rp = F.tracker.replay({ bars: c.bars, trades: r.trades, dates: r.dates, equity: r.equity, strat: c.strat, months: months, windowMonths: trackState.win, socleTo: socleTo });
-      trackState.res = { rp: rp, ruined: !!r.ruined, name: tg.name, from: tg.from, to: tg.to, stats: st, nTrades: r.trades.length, socleTo: socleTo, win: trackState.win, data: dataLabel(c.loaded || {}, c.settings) };
+      trackState.res = { input: { bars: c.bars, trades: r.trades, dates: r.dates, equity: r.equity, strat: c.strat, months: months }, ruined: !!r.ruined, name: tg.name, from: tg.from, to: tg.to, stats: st, nTrades: r.trades.length, win: trackState.win, data: dataLabel(c.loaded || {}, c.settings) };
+      const rp = trackReplay(trackState.res);
       logEvent('track.run', 'Suiveur sur « ' + tg.name + ' » : indice ' + (rp.current && rp.current.index != null ? rp.current.index : '—'), {});
     } catch (err) {
       trackState.err = err.message || String(err);
@@ -5425,7 +5468,7 @@
     }
     const s = ST[cur.state];
     h += '<div class="trk-state ' + cur.state + '"><div class="trk-big">' + s.icon + ' <b>' + s.label + '</b><span class="trk-idx">indice ' + cur.index + ' / 100</span></div>' +
-      '<div class="hint">Au ' + frDate(new Date(cur.at * 1000).toISOString().slice(0, 10)) + ' · ' + cur.nWindow + ' trade' + (cur.nWindow > 1 ? 's' : '') + ' dans les ' + res.win + ' derniers mois, socle de ' + cur.nSocle + ' trades' + (res.socleTo ? ' (jusqu\'à fin ' + (new Date(res.socleTo * 1000).getUTCFullYear()) + ')' : '') + '</div></div>';
+      '<div class="hint">Au ' + frDate(new Date(cur.at * 1000).toISOString().slice(0, 10)) + ' · ' + cur.nWindow + ' trade' + (cur.nWindow > 1 ? 's' : '') + ' dans les ' + res.win + ' derniers mois, socle de ' + cur.nSocle + ' trades' + (rp.socleRanges ? ' (vos époques ★ socle)' : res.socleTo ? ' (jusqu\'à fin ' + (new Date(res.socleTo * 1000).getUTCFullYear()) + ')' : '') + '</div></div>';
     if (cur.nWindow < 3) h += '<p class="hint">Moins de 3 trades dans les ' + res.win + ' derniers mois : les résultats récents ne sont pas encore jugés, seulement la baisse et le marché.</p>';
     const bad = cur.checks.filter((c) => c.h < 0.7), good = cur.checks.filter((c) => c.h >= 0.7);
     h += '<ul class="trk-checks">' + (bad.length ? bad : []).map((c) => '<li class="' + (c.h < 0.3 ? 'ko' : 'warn') + '"><b>' + esc(c.label) + '</b> <span class="trk-h">' + Math.round(c.h * 100) + '/100</span><br><span>' + esc(c.detail) + '</span></li>').join('') +

@@ -1260,3 +1260,8 @@ table.eval.batch-table td.name { white-space: normal; max-width: 220px; min-widt
 .trk-info-box p { margin: 6px 0; }
 .trk-info-close { position: absolute; top: 6px; right: 6px; }
 .trk-parts td { white-space: normal; padding: 4px 8px; }
+/* socle du suiveur choisi sur les époques */
+.tl-svg .tl-era-socle { fill: #2b7bd6; opacity: .85; }
+.tl-svg .tl-era-label.socle { fill: #1d5fae; opacity: 1; }
+.era-socle-pick { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+.era-table tr.era-is-socle td:first-child b::before { content: '★ '; color: #2b7bd6; }
