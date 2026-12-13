@@ -1539,7 +1539,7 @@
       if (settings.sizing === 'risk' && !(strat.stopLossPips > 0 || strat.stopAtr > 0)) warnings.push({ info: true, html: 'Taille « % du capital risqué » sans stop-loss : ' + (loaded.broker ? 'lots fixes utilisés.' : 'taille « capital × exposition × levier » utilisée.') });
       if (result.ruined) warnings.push('<b>Compte liquidé</b> : le capital a été entièrement perdu. Réduisez le levier ou l\'exposition.');
       const config = currentConfig();
-      lastRunCtx = { bars, strat, settings, config, timeframe: loaded.timeframe || 'D1', lastTrades: result.trades, diag: result.diag, result };
+      lastRunCtx = { bars, strat, settings, config, loaded, timeframe: loaded.timeframe || 'D1', lastTrades: result.trades, diag: result.diag, result };
       // nouveaux mouvements exceptionnels dans les cours réels : ajoutés aux événements
       newEvents = [];
       if (sourceValue() !== 'synthetic') { try { newEvents = learnEvents(bars, settings.pair, loaded.timeframe || 'D1'); } catch (e) { console.warn('Détection des événements :', e); } }
@@ -5153,8 +5153,8 @@
   // ---------- Analyse temporelle (graphiques de l'évaluation) ----------
   const tDate = (d) => Date.parse(String(d).slice(0, 10) + 'T00:00:00Z');
   /** Frise : chaque simulation est un trait de sa date de début à sa date de fin, à la hauteur de son résultat. */
-  function timelineSvg(list, T, cap) {
-    const W = 800, H = 256, L = 46, R = 10, TOP = 40, B = 26;
+  function timelineSvg(list, T, cap, price) {
+    const W = 800, H = 256, L = 46, R = price ? 52 : 10, TOP = 40, B = 26;
     const x0 = Date.UTC(T.minYear, 0, 1), x1 = Date.UTC(T.maxYear + 1, 0, 1);
     const x = (t) => L + ((t - x0) / (x1 - x0)) * (W - L - R), y = (v) => TOP + ((cap - Math.max(-cap, Math.min(cap, v))) / (2 * cap)) * (H - TOP - B);
     let g = '';
@@ -5184,6 +5184,7 @@
       g += '<g class="tl-ev"><line x1="' + xe + '" x2="' + xe + '" y1="' + (cy + 8) + '" y2="' + (H - B) + '"/><circle cx="' + xe + '" cy="' + cy + '" r="8"/><text x="' + xe + '" y="' + (cy + 3.5) + '" text-anchor="middle">' + (k + 1) + '</text>' +
         '<title>' + frDate(ev.date) + ' · ' + esc(ev.title) + '</title></g>';
     });
+    if (price) g += priceOverlaySvg(price, x0, x1, x, TOP, H - B, W - R);
     const all = evalList();
     for (const e of list) {
       const xa = x(tDate(e.from)), xb = Math.max(xa + 3, x(tDate(e.to))), yy = y(e.returnPct).toFixed(1);
@@ -5207,6 +5208,204 @@
     for (const v of [cap, 0, -cap]) g += '<text class="tl-tick" x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end">' + (v > 0 ? '+' : v < 0 ? '−' : '') + Math.round(Math.abs(v)) + '%</text>';
     return '<svg class="tl-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Résultat médian par année">' + g + '</svg>';
   }
+
+  // ---------- Analyseur de tendance (cours de la paire, régimes) et suiveur (indice de survie) ----------
+  const tlOpt = (() => { try { return { price: localStorage.getItem('forexia.tlPrice') === '1', reg: localStorage.getItem('forexia.tlReg') === '1' }; } catch (e) { return { price: false, reg: false }; } })();
+  let tlData = { key: '', bars: null, months: null, src: '', loading: false, err: '' };
+  const tlKey = (T) => T.pair + '|' + T.minYear + '|' + T.maxYear;
+  const tlReady = (T) => tlData.key === tlKey(T) && !!tlData.bars;
+  /** Bougies journalières de la paire sur la frise : MT5 si la passerelle répond, sinon cours BCE. */
+  async function loadPairDaily(pair, y0, y1) {
+    const today = todayIso(), to = (y1 + '-12-31') < today ? y1 + '-12-31' : today;
+    if (bridgeTerms.length) {
+      try {
+        const sym = brokerFx && brokerFx.get(pair) ? brokerFx.get(pair).name : pair.replace('/', '');
+        const r = await bridgeCall('POST', '/bars', { terminalId: (bridgeTerms[0] || {}).id, symbol: sym, timeframe: 'D1', from: (y0 - 1) + '-01-01', to: to, intrabar: false });
+        if (r && r.ok && r.bars && r.bars.length > 50) return { bars: r.bars.map((x) => toBar(x, false)), src: 'MT5 (' + sym + ')' };
+      } catch (e) { /* repli BCE */ }
+    }
+    const from = Math.max(y0 - 1, 1999) + '-01-01';
+    const b = await F.data.fetchFrankfurter(pair, new Date(from + 'T00:00:00Z'), new Date(to + 'T00:00:00Z'));
+    return { bars: b, src: 'cours BCE' };
+  }
+  function tlEnsure(T) {
+    const key = tlKey(T);
+    if (tlData.key === key && (tlData.bars || tlData.loading || tlData.err)) return;
+    tlData = { key: key, bars: null, months: null, src: '', loading: true, err: '' };
+    loadPairDaily(T.pair, T.minYear, T.maxYear).then((r) => {
+      if (tlData.key !== key) return;
+      tlData.bars = r.bars; tlData.src = r.src; tlData.months = F.tracker.regimes(r.bars); tlData.loading = false;
+    }).catch((e) => { if (tlData.key === key) { tlData.loading = false; tlData.err = e.message || String(e); } })
+      .finally(() => { if (!$('evalModal').hidden && evalView === 'time') renderEvaluation(); });
+  }
+  function tlControlsHtml(T) {
+    if (tlOpt.price || tlOpt.reg) tlEnsure(T);
+    const st = tlData.key === tlKey(T) ? (tlData.loading ? ' <span class="hint">⏳ chargement des cours de ' + esc(T.pair) + '…</span>' : tlData.err ? ' <span class="val ko">Cours indisponibles : ' + esc(tlData.err) + '</span>' : tlData.bars ? ' <span class="hint">Cours : ' + esc(tlData.src) + '</span>' : '') : '';
+    return '<div class="tl-opts"><label><input type="checkbox" id="tlPrice"' + (tlOpt.price ? ' checked' : '') + '> Superposer le cours de ' + esc(T.pair) + '</label>' +
+      '<label><input type="checkbox" id="tlReg"' + (tlOpt.reg ? ' checked' : '') + '> Régimes de marché</label>' + (tlOpt.price || tlOpt.reg ? st : '') + '</div>';
+  }
+  /** Courbe du cours (échelle à droite) dans la zone de la frise. */
+  function priceOverlaySvg(bars, x0, x1, x, top, bottom, right) {
+    const P = bars.map((b) => ({ t: F.data.barTime(b) * 1000, c: b.close })).filter((p) => p.t >= x0 && p.t <= x1 && Number.isFinite(p.c));
+    if (P.length < 2) return '';
+    const step = Math.max(1, Math.floor(P.length / 900));
+    let lo = Infinity, hi = -Infinity;
+    P.forEach((p) => { lo = Math.min(lo, p.c); hi = Math.max(hi, p.c); });
+    const pad = (hi - lo) * 0.05 || hi * 0.01; lo -= pad; hi += pad;
+    const y = (v) => top + ((hi - v) / (hi - lo)) * (bottom - top);
+    const pts = [];
+    for (let i = 0; i < P.length; i += step) pts.push(x(P[i].t).toFixed(1) + ',' + y(P[i].c).toFixed(1));
+    const d = hi >= 50 ? 2 : 4;
+    let g = '<polyline class="tl-price" points="' + pts.join(' ') + '"><title>Cours de clôture journalier</title></polyline>';
+    for (const v of [hi - pad, (hi + lo) / 2, lo + pad]) g += '<text class="tl-tick tl-price-tick" x="' + (right + 4) + '" y="' + (y(v) + 4).toFixed(1) + '">' + v.toFixed(d) + '</text>';
+    return g;
+  }
+  const REG_LBL = () => F.tracker.REGIMES;
+  /** Bande des régimes, alignée sur la frise. */
+  function regimeStripSvg(T) {
+    if (!tlOpt.reg || !tlReady(T) || !tlData.months.length) return '';
+    const W = 800, H = 28, L = 46, R = tlOpt.price ? 52 : 10, x0 = Date.UTC(T.minYear, 0, 1), x1 = Date.UTC(T.maxYear + 1, 0, 1);
+    const x = (t) => L + ((Math.max(x0, Math.min(x1, t)) - x0) / (x1 - x0)) * (W - L - R);
+    let g = '';
+    for (const m of tlData.months) {
+      const [yy, mm] = m.ym.split('-').map(Number), a = x(Date.UTC(yy, mm - 1, 1)), b = x(Date.UTC(yy, mm, 1));
+      if (b - a <= 0) continue;
+      const rg = REG_LBL()[m.regime];
+      g += '<rect class="reg-cell" x="' + a.toFixed(1) + '" y="4" width="' + Math.max(0.6, b - a).toFixed(1) + '" height="' + (H - 8) + '" fill="' + rg.color + '"><title>' + m.ym + ' : ' + rg.label + ' (ADX ' + Math.round(m.adx || 0) + ', efficacité ' + num2.format(m.er || 0) + ', volatilité ×' + num2.format(m.vol || 0) + ')</title></rect>';
+    }
+    const used = F.tracker.ORDER.filter((k) => tlData.months.some((m) => m.regime === k));
+    return '<svg class="tl-svg reg-strip" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Régime du marché mois par mois"><text class="tl-tick" x="' + (L - 6) + '" y="' + (H / 2 + 4) + '" text-anchor="end">Régime</text>' + g + '</svg>' +
+      '<p class="reg-legend">' + used.map((k) => '<span><i style="background:' + REG_LBL()[k].color + '"></i>' + REG_LBL()[k].label + '</span>').join('') + '</p>';
+  }
+  function regimeTableHtml(list, T) {
+    if (!tlOpt.reg || !tlReady(T) || !tlData.months.length) return '';
+    const S = F.tracker.regimeStats(list.filter((e) => e.pair === T.pair), tlData.months);
+    if (!S.length) return '';
+    const v = F.tracker.regimeVerdict(S, tlData.months, 24);
+    return '<div class="reg-table"><h5>Où gagne votre stratégie</h5><p class="hint">Chaque simulation est classée selon le régime qui domine sa période. Pente de la moyenne longue, ADX, efficacité du mouvement, Choppiness et volatilité, mois par mois.</p>' +
+      '<div class="table-wrap"><table class="eval"><thead><tr><th class="l">Régime dominant</th><th>Simulations</th><th>Médiane</th><th>Gagnantes</th></tr></thead><tbody>' +
+      S.map((s) => '<tr><td class="l"><i class="reg-dot" style="background:' + REG_LBL()[s.regime].color + '"></i>' + s.label + '</td><td>' + s.n + '</td><td class="' + cls(s.median) + '">' + signed(s.median, num1) + ' %</td><td>' + Math.round(s.winRate) + ' %</td></tr>').join('') +
+      '</tbody></table></div>' + (v ? '<p class="modal-note">' + esc(v) + '</p>' : '') + '</div>';
+  }
+
+  let trackState = { key: '', status: '', res: null, err: '', win: 6, socle: '' };
+  /** Stratégie suivie : la plus fréquente des simulations affichées (sa simulation la plus récente sert de modèle). */
+  function trackTarget(list) {
+    const L = list.filter((e) => e.strategy && e.config && e.from && e.to);
+    if (!L.length) return null;
+    const c = {}; L.forEach((e) => { c[e.name] = (c[e.name] || 0) + 1; });
+    const name = Object.keys(c).sort((a, b) => c[b] - c[a])[0], M = L.filter((e) => e.name === name);
+    const e = M.slice().sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+    const from = M.map((x) => x.from).sort()[0], to = M.map((x) => x.to).sort().pop();
+    return { e, name, from, to, n: M.length, key: name + '|' + e.pair + '|' + from + '|' + to };
+  }
+  function trackerHtml(list, T) {
+    const tg = trackTarget(list);
+    let h = '<div class="track-sec" id="trackSec"><h5>🩺 Suiveur : la stratégie est-elle encore vivante ?</h5>' +
+      '<p class="hint">Le suiveur rejoue la stratégie en continu sur toute la période, puis, à chaque fin de mois, compare ses derniers trades à son <b>socle</b> (ce qu\'elle faisait avant). Il regarde les résultats, le comportement et le marché que voient <b>ses propres indicateurs</b>. Il en tire un indice de survie : 🟢 vivante (70 à 100), 🟠 fragile (40 à 70), 🔴 en train de mourir (moins de 40). Il n\'utilise que les données connues à chaque date.</p>';
+    if (!tg) return h + '<p class="eval-empty">Aucune simulation avec sa stratégie enregistrée.</p></div>';
+    const y0 = +tg.from.slice(0, 4), y1 = +tg.to.slice(0, 4), yrs = [];
+    for (let y = y0 + 2; y <= y1; y++) yrs.push(y);
+    h += '<div class="trk-opts">Stratégie <b>« ' + esc(tg.name) + ' »</b> du ' + frDate(tg.from) + ' au ' + frDate(tg.to) +
+      ' · fenêtre <select id="trkWin">' + [3, 6, 12].map((m) => '<option value="' + m + '"' + (trackState.win === m ? ' selected' : '') + '>' + m + ' mois</option>').join('') + '</select>' +
+      ' · socle <select id="trkSocle"><option value="">tout ce qui précède (glissant)</option>' + yrs.map((y) => '<option value="' + y + '"' + (String(trackState.socle) === String(y) ? ' selected' : '') + '>jusqu\'à fin ' + (y - 1) + '</option>').join('') + '</select>' +
+      ' <button type="button" class="primary small" id="trkRun"' + (trackState.status === 'run' ? ' disabled' : '') + '>🩺 ' + (trackState.res && trackState.key === tg.key ? 'Relancer' : 'Lancer') + ' le suiveur</button></div>';
+    if (trackState.status === 'run') return h + '<div class="modal-loading"><span class="spinner"></span>Simulation continue de « ' + esc(tg.name) + ' » puis rejeu du suiveur mois par mois…</div></div>';
+    if (trackState.err && trackState.key === tg.key) h += '<p class="val ko">Suiveur impossible : ' + esc(trackState.err) + '</p>';
+    if (trackState.res && trackState.key === tg.key) h += trackResultHtml(trackState.res, T);
+    return h + '</div>';
+  }
+  async function runTracker() {
+    const list = evalFiltered(evalList()).map((x) => x.e), tg = trackTarget(list);
+    if (!tg) return;
+    if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours.', false);
+    const saved = captureForm();
+    trackState = Object.assign(trackState, { key: tg.key, status: 'run', res: null, err: '' });
+    checkRunning = 'track'; setRunLabel('Suiveur'); lightRun = true;
+    renderEvaluation();
+    try {
+      evalNoRecord = true;
+      // perte maximale et retraits coupés : on observe la stratégie elle-même, pas l'arrêt du compte
+      const st = await rerunEntry(tg.e, dateOf(tg.from), dateOf(tg.to), '', false, { maxLossPct: 0, withdraw: { on: false } });
+      evalNoRecord = false;
+      if (!st || !lastRunCtx) throw new Error($('formError').textContent || 'simulation impossible');
+      const c = lastRunCtx, r = c.result, T0 = F.advisor.timeline(list, activeEras());
+      const months = tlData.months && tlData.key === T0.pair + '|' + T0.minYear + '|' + T0.maxYear && T0.pair === tg.e.pair ? tlData.months
+        : F.tracker.regimes(c.timeframe === 'D1' ? c.bars : F.data.resample(c.bars, 'D1'));
+      await new Promise((ok) => setTimeout(ok, 0));
+      const socleTo = trackState.socle ? Date.UTC(+trackState.socle, 0, 1) / 1000 - 1 : null;
+      const rp = F.tracker.replay({ bars: c.bars, trades: r.trades, dates: r.dates, equity: r.equity, strat: c.strat, months: months, windowMonths: trackState.win, socleTo: socleTo });
+      trackState.res = { rp: rp, ruined: !!r.ruined, name: tg.name, from: tg.from, to: tg.to, stats: st, nTrades: r.trades.length, socleTo: socleTo, win: trackState.win, data: dataLabel(c.loaded || {}, c.settings) };
+      logEvent('track.run', 'Suiveur sur « ' + tg.name + ' » : indice ' + (rp.current && rp.current.index != null ? rp.current.index : '—'), {});
+    } catch (err) {
+      trackState.err = err.message || String(err);
+    } finally {
+      evalNoRecord = false; checkRunning = ''; setRunLabel(''); lightRun = false; pendingRender = null; trackState.status = '';
+      restoring = true;
+      try { loadStrategy(saved.strat); applyConfig(saved.config); $('style').value = saved.style; $('preset').value = [...$('preset').options].some((o) => o.value === saved.preset) ? saved.preset : 'mine'; $('presetDesc').textContent = saved.desc; updateWithdrawUI(); syncFormState(); }
+      finally { restoring = false; }
+    }
+    renderEvaluation();
+  }
+  const monthFr = (t) => { const d = new Date(t * 1000); return ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'][d.getUTCMonth()] + ' ' + d.getUTCFullYear(); };
+  function trackResultHtml(res, T) {
+    const rp = res.rp, cur = rp.current, ST = F.tracker.STATES;
+    let h = '';
+    if (!cur || !cur.ready) {
+      return '<p class="modal-note">' + esc((cur && cur.reason) || 'Pas assez de trades pour juger.') + ' La simulation continue a fait ' + res.nTrades + ' trade' + (res.nTrades > 1 ? 's' : '') + ' : allongez la période ou choisissez un socle plus court.</p>';
+    }
+    const s = ST[cur.state];
+    h += '<div class="trk-state ' + cur.state + '"><div class="trk-big">' + s.icon + ' <b>' + s.label + '</b><span class="trk-idx">indice ' + cur.index + ' / 100</span></div>' +
+      '<div class="hint">Au ' + frDate(new Date(cur.at * 1000).toISOString().slice(0, 10)) + ' · ' + cur.nWindow + ' trade' + (cur.nWindow > 1 ? 's' : '') + ' dans les ' + res.win + ' derniers mois, socle de ' + cur.nSocle + ' trades' + (res.socleTo ? ' (jusqu\'à fin ' + (new Date(res.socleTo * 1000).getUTCFullYear()) + ')' : '') + '</div></div>';
+    if (cur.nWindow < 3) h += '<p class="hint">Moins de 3 trades dans les ' + res.win + ' derniers mois : les résultats récents ne sont pas encore jugés, seulement la baisse et le marché.</p>';
+    const bad = cur.checks.filter((c) => c.h < 0.7), good = cur.checks.filter((c) => c.h >= 0.7);
+    h += '<ul class="trk-checks">' + (bad.length ? bad : []).map((c) => '<li class="' + (c.h < 0.3 ? 'ko' : 'warn') + '"><b>' + esc(c.label) + '</b> <span class="trk-h">' + Math.round(c.h * 100) + '/100</span><br><span>' + esc(c.detail) + '</span></li>').join('') +
+      (good.length ? '<li class="ok"><b>Normal</b> : ' + good.map((c) => esc(c.label.toLowerCase())).join(', ') + '.</li>' : '') + '</ul>';
+    h += '<h5>Indice de survie, mois par mois</h5><p class="hint">Rejoué avec les seules données connues à chaque date. Les traits rouges marquent les alertes (passage sous 40).</p>' + trackCurveSvg(rp, T, res);
+    const A = rp.alerts;
+    if (!A.length) h += '<p class="modal-note">Aucune alerte sur toute la période : le suiveur n\'aurait jamais demandé l\'arrêt.</p>';
+    else {
+      const a = A[0], pct = (v) => '<span class="' + cls(v) + '">' + signed(v, num1) + ' %</span>';
+      h += '<p class="modal-note"><b>Première alerte : ' + monthFr(a.t) + '</b> (indice ' + a.index + '). ' + esc(a.reason || '') + '<br>' +
+        (Number.isFinite(a.toEnd) ? (a.toEnd < 0 ? 'Arrêter la stratégie à ce moment-là aurait <b>évité une perte de ' + num1.format(-a.toEnd) + ' %</b> du compte jusqu\'au ' + frDate(res.to) + '.' : 'Arrêter la stratégie à ce moment-là aurait <b>fait manquer un gain de ' + num1.format(a.toEnd) + ' %</b> jusqu\'au ' + frDate(res.to) + '.') : '') + '</p>';
+      const fa = A.filter((x) => x.complete && x.falseAlarm).length, ok = A.filter((x) => x.complete && !x.falseAlarm).length, open = A.length - fa - ok;
+      h += '<div class="table-wrap"><table class="eval trk-alerts"><thead><tr><th class="l">Alerte</th><th>Indice</th><th class="l">Raison principale</th><th>12 mois après</th><th>Jusqu\'à la fin</th><th>Verdict</th></tr></thead><tbody>' +
+        A.map((x) => '<tr><td class="l">' + monthFr(x.t) + '</td><td>' + x.index + '</td><td class="l">' + esc(x.reason || '') + '</td><td>' + (Number.isFinite(x.next12) ? pct(x.next12) : '—') + '</td><td>' + (Number.isFinite(x.toEnd) ? pct(x.toEnd) : '—') + '</td><td>' +
+          (!x.complete ? '<span class="hint">trop récente</span>' : x.falseAlarm ? '<span class="val warn">fausse alerte</span>' : '<span class="val ko">justifiée</span>') + '</td></tr>').join('') +
+        '</tbody></table></div><p class="hint">' + A.length + ' alerte' + (A.length > 1 ? 's' : '') + ' : ' + ok + ' justifiée' + (ok > 1 ? 's' : '') + ' (la stratégie a encore perdu dans les 12 mois), ' + fa + ' fausse' + (fa > 1 ? 's' : '') + ' alerte' + (fa > 1 ? 's' : '') + ' (elle s\'est rétablie)' + (open ? ', ' + open + ' trop récente' + (open > 1 ? 's' : '') + ' pour juger' : '') + '.</p>';
+    }
+    h += '<p class="hint">Simulation continue du ' + frDate(res.from) + ' au ' + frDate(res.to) + ' (' + esc(res.data || '') + ', ' + res.nTrades + ' trades, résultat ' + signed(res.stats.returnPct, num1) + ' %), non enregistrée dans l\'Évaluation, sans perte maximale ni retraits pour observer la stratégie elle-même.' + (res.ruined ? ' <b>Le compte a été liquidé en cours de route</b> : les mois suivants ne sont plus jugés.' : '') + ' Indicateurs suivis : ' + (rp.features.length ? rp.features.map((f) => esc(f.name)).join(', ') : 'aucun (règles sans indicateur)') + '.</p>';
+    return h;
+  }
+  function trackCurveSvg(rp, T, res) {
+    const W = 800, H = 130, L = 46, R = tlOpt.price && tlReady(T) ? 52 : 10, TOP = 8, B = 22;
+    const t0 = Date.UTC(T.minYear, 0, 1), t1 = Date.UTC(T.maxYear + 1, 0, 1), inSpan = (p) => p.t * 1000 >= t0 && p.t * 1000 <= t1;
+    const x = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R), y = (v) => TOP + ((100 - v) / 100) * (H - TOP - B);
+    let g = '<rect class="trk-zone alive" x="' + L + '" y="' + y(100) + '" width="' + (W - L - R) + '" height="' + (y(70) - y(100)) + '"/>' +
+      '<rect class="trk-zone fragile" x="' + L + '" y="' + y(70) + '" width="' + (W - L - R) + '" height="' + (y(40) - y(70)) + '"/>' +
+      '<rect class="trk-zone dying" x="' + L + '" y="' + y(40) + '" width="' + (W - L - R) + '" height="' + (y(0) - y(40)) + '"/>';
+    for (const v of [100, 70, 40, 0]) g += '<text class="tl-tick" x="' + (L - 6) + '" y="' + (y(v) + 4).toFixed(1) + '" text-anchor="end">' + v + '</text>';
+    const y0 = T.minYear, y1 = T.maxYear, step = Math.max(1, Math.ceil((y1 - y0 + 1) / 12));
+    for (let yv = y0; yv <= y1; yv += step) g += '<text class="tl-tick" x="' + x(Date.UTC(yv, 6, 1)).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + yv + '</text>';
+    if (res.socleTo) { const xs = x(res.socleTo * 1000).toFixed(1); g += '<line class="trk-socle" x1="' + xs + '" x2="' + xs + '" y1="' + TOP + '" y2="' + (H - B) + '"><title>Fin du socle</title></line>'; }
+    const segs = []; let cur = [];
+    rp.points.forEach((p) => { if (p.index == null || !inSpan(p)) { if (cur.length) segs.push(cur); cur = []; } else cur.push(p); });
+    if (cur.length) segs.push(cur);
+    segs.forEach((S) => { g += '<polyline class="trk-line" points="' + S.map((p) => x(p.t * 1000).toFixed(1) + ',' + y(p.index).toFixed(1)).join(' ') + '"/>'; });
+    rp.points.forEach((p) => { if (p.index != null && inSpan(p)) g += '<circle class="trk-pt ' + p.state + '" cx="' + x(p.t * 1000).toFixed(1) + '" cy="' + y(p.index).toFixed(1) + '" r="2.4"><title>' + monthFr(p.t) + ' : indice ' + p.index + (p.top ? ' · ' + esc(p.top) : '') + '</title></circle>'; });
+    rp.alerts.filter(inSpan).forEach((a) => { const xa = x(a.t * 1000).toFixed(1); g += '<line class="trk-alert" x1="' + xa + '" x2="' + xa + '" y1="' + TOP + '" y2="' + (H - B) + '"><title>Alerte ' + monthFr(a.t) + ' : ' + esc(a.reason || '') + '</title></line>'; });
+    return '<svg class="tl-svg trk-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Indice de survie mois par mois">' + g + '</svg>';
+  }
+  $('evalBody').addEventListener('change', (ev) => {
+    const id = ev.target.id;
+    if (id === 'tlPrice' || id === 'tlReg') {
+      tlOpt[id === 'tlPrice' ? 'price' : 'reg'] = ev.target.checked;
+      try { localStorage.setItem(id === 'tlPrice' ? 'forexia.tlPrice' : 'forexia.tlReg', ev.target.checked ? '1' : '0'); } catch (e) { /* stockage indisponible */ }
+      renderEvaluation();
+    }
+    if (id === 'trkWin') trackState.win = +ev.target.value;
+    if (id === 'trkSocle') trackState.socle = ev.target.value;
+  });
   let timeLotOpt = null; // {n, from, to} proposé dans la section
   function timeSectionHtml(list) {
     const T = F.advisor.timeline(list, activeEras());
@@ -5231,7 +5430,7 @@
       '<p class="hint">La stratégie marche-t-elle mieux à certaines époques ? Chaque simulation est placée selon ses dates.</p>' +
       '<div class="modal-note">' + T.verdict.map((v) => '<p>' + v + '</p>').join('') + '</div>' +
       (warn.length ? '<div class="banner warn">' + warn.map((w) => '<p>' + w + '</p>').join('') + '</div>' : '') +
-      '<h5>Résultat de chaque simulation selon sa période</h5><p class="hint">Un trait = une simulation (du début à la fin de sa période), en hauteur son résultat.' + (T.eras.some((er) => er.custom) ? ' Bandes colorées : vos époques.' : T.weak ? ' Fond rouge : époque faible ; vert : époque forte.' : '') + ' Numéros violets : grands événements de marché (' + esc(mainPair) + '). <b>Glissez la souris sur la frise pour définir une époque.</b></p>' + timelineSvg(list, T, cap) +
+      '<h5>Résultat de chaque simulation selon sa période</h5><p class="hint">Un trait = une simulation (du début à la fin de sa période), en hauteur son résultat.' + (T.eras.some((er) => er.custom) ? ' Bandes colorées : vos époques.' : T.weak ? ' Fond rouge : époque faible ; vert : époque forte.' : '') + ' Numéros violets : grands événements de marché (' + esc(mainPair) + '). <b>Glissez la souris sur la frise pour définir une époque.</b></p>' + tlControlsHtml(T) + timelineSvg(list, T, cap, tlOpt.price && tlReady(T) ? tlData.bars : null) + regimeStripSvg(T) + regimeTableHtml(list, T) +
       (T.events.length ? '<details class="ev-legend"><summary>Événements numérotés sur la frise (' + T.events.length + ')</summary><ul class="ev-list">' + T.events.map((e, k) => evLine(e, k + 1)).join('') + '</ul></details>' : '') +
       '<div class="row buttons"><button type="button" class="secondary small" data-ev-open="' + esc(mainPair) + '">📰 Tous les événements de ' + esc(mainPair) + '</button></div>' +
       '<h5>Par année</h5><p class="hint">Résultat médian des simulations dont la période est centrée sur l\'année ; au-dessus, la part de gagnantes.</p>' + yearBarsSvg(T, cap) +
@@ -5244,7 +5443,7 @@
       (T.weak && !T.eras.some((er) => er.custom) ? lotBtn(T.weak, '10 tests ' + T.weak.label + ' (' + T.weak.from + '–' + T.weak.to + ')') + lotBtn(T.strong, '10 tests ' + T.strong.label + ' (' + T.strong.from + '–' + T.strong.to + ')') : '') +
       (worst ? '<button type="button" class="secondary small" data-time-ana="' + esc(worst.key) + '">🔍 Analyser la pire simulation ' + esc(T.weak.label) + ' (#' + (evalList().findIndex((z) => z.key === worst.key) + 1) + ')</button>' : '') + '</div>' +
       '<div class="row buttons time-lot">Lot de <input id="tlN" type="number" min="1" max="100" value="' + timeLotOpt.n + '"> tests entre <input id="tlFrom" type="number" min="1970" max="2100" value="' + timeLotOpt.from + '"> et <input id="tlTo" type="number" min="1970" max="2100" value="' + timeLotOpt.to + '">' +
-      '<button type="button" class="primary small" id="tlRun">🎲 Lancer</button></div></div></section>';
+      '<button type="button" class="primary small" id="tlRun">🎲 Lancer</button></div></div>' + trackerHtml(list, T) + '</section>';
   }
   function launchTimeLot(from, to, n) {
     if (batchRunning || checkRunning) return;
@@ -5257,8 +5456,9 @@
     $('batchRun').click();
   }
   $('evalBody').addEventListener('click', (ev) => {
-    const b = ev.target.closest('[data-time-lot],[data-time-ana],#tlRun');
+    const b = ev.target.closest('[data-time-lot],[data-time-ana],#tlRun,#trkRun');
     if (!b) return;
+    if (b.id === 'trkRun') return runTracker();
     if (b.dataset.timeLot) { const [f, t] = b.dataset.timeLot.split('-').map(Number); return launchTimeLot(f, t, 10); }
     if (b.dataset.timeAna) return analyzeBar(b.dataset.timeAna);
     if (b.id === 'tlRun') launchTimeLot(+$('tlFrom').value, +$('tlTo').value, +$('tlN').value);

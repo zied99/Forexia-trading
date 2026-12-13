@@ -1,7 +1,7 @@
 /* Tests du moteur : node tests/run-tests.js */
 'use strict';
 const path = require('path');
-for (const f of ['indicators', 'expr', 'trade', 'backtest', 'data', 'presets', 'french', 'enhancer', 'mql5', 'broker', 'advisor', 'analyzer', 'events', 'confidence']) require(path.join(__dirname, '..', 'js', f + '.js'));
+for (const f of ['indicators', 'expr', 'trade', 'backtest', 'data', 'presets', 'french', 'enhancer', 'mql5', 'broker', 'advisor', 'analyzer', 'events', 'confidence', 'tracker']) require(path.join(__dirname, '..', 'js', f + '.js'));
 const { indicators: I, rules: R, backtest: B, data: D, presets: P, french: FR, enhancer: E, mql5: MQ, broker: BK } = globalThis.Forexia;
 
 let failed = 0, passed = 0;
@@ -917,6 +917,62 @@ test('Pas de requête avant 1999 (début des cours BCE)', async () => {
     const bars = await D.fetchFrankfurter('EUR/USD', new Date('1990-01-01'), new Date('1999-06-30'));
     eq(bars[0].date >= '1999-01-04', true); if (!calls.every((u) => !/199[0-8]-/.test(u))) throw new Error('requête avant 1999');
   });
+  console.log('\nAnalyseur de tendance et suiveur');
+  {
+    const TR = globalThis.Forexia.tracker;
+    const mk = (n, f) => { const out = []; let t = Date.UTC(2015, 0, 5), seed = 3; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+      let p = 1.2; for (let i = 0; i < n; i++) { const o = p; p = f(i, p, rnd); out.push({ date: new Date(t).toISOString().slice(0, 10), open: o, high: Math.max(o, p) * (1 + rnd() * 0.002), low: Math.min(o, p) * (1 - rnd() * 0.002), close: p }); t += 86400000; } return out; };
+    test('Régimes : hausse régulière classée en hausse franche', () => {
+      const m = TR.regimes(mk(500, (i, p, r) => p * (1 + 0.003 + (r() - 0.5) * 0.004)));
+      const late = m.slice(-8), up = late.filter((x) => x.regime === 'up').length;
+      if (up < 6) throw new Error('mois en hausse franche : ' + up + ' / 8 (' + late.map((x) => x.regime).join(',') + ')');
+    });
+    test('Régimes : marché plat sans tendance classé en range', () => {
+      const m = TR.regimes(mk(500, (i, p, r) => 1.2 + (r() - 0.5) * 0.01));
+      const late = m.slice(-8), rg = late.filter((x) => x.regime === 'calm' || x.regime === 'wild').length;
+      if (rg < 6) throw new Error('mois en range : ' + rg + ' / 8 (' + late.map((x) => x.regime).join(',') + ')');
+    });
+    test('Régimes : bouffée de volatilité classée en choc', () => {
+      const m = TR.regimes(mk(520, (i, p, r) => 1.2 + (r() - 0.5) * (i > 480 ? 0.08 : 0.01)));
+      eq(m[m.length - 1].regime, 'shock');
+    });
+    // trades réguliers puis cassés
+    const trades = (broken) => { const L = []; for (let k = 0; k < 60; k++) { const d0 = Date.UTC(2016, 0, 1) + k * 30 * 86400000, late = k >= 48;
+      const r = late && broken ? -2 : (k % 3 === 2 ? -1 : 1.5); L.push({ entryDate: new Date(d0).toISOString().slice(0, 10), exitDate: new Date(d0 + 10 * 86400000).toISOString().slice(0, 10), returnPct: r, pnl: r * 100, bars: 10, entryIndex: k * 20 + 5, reason: r < 0 ? 'Stop-loss' : 'Signal' }); } return L; };
+    test('Suiveur : stratégie stable jugée vivante', () => {
+      const P = TR.prepTrades(trades(false)), at = P[P.length - 1].tx;
+      const s = TR.survival({ at, trades: P });
+      eq(s.state, 'alive'); if (s.index < 70) throw new Error('indice ' + s.index);
+    });
+    test('Suiveur : stratégie qui ne gagne plus jugée en train de mourir, avec la baisse comme raison', () => {
+      const P = TR.prepTrades(trades(true)), at = P[P.length - 1].tx;
+      const s = TR.survival({ at, trades: P });
+      eq(s.state, 'dying');
+      if (!s.checks.slice(0, 3).some((c) => c.key === 'dd' || c.key === 'exp')) throw new Error('raisons : ' + s.checks.map((c) => c.key).join(','));
+    });
+    test('Suiveur : socle trop court → pas encore jugée', () => {
+      const P = TR.prepTrades(trades(false).slice(0, 10));
+      eq(TR.survival({ at: P[P.length - 1].tx, trades: P }).ready, false);
+    });
+    test('Suiveur rejoué : alerte après la cassure, jamais avant', () => {
+      const bars = mk(60 * 30 + 40, (i, p, r) => p * (1 + (r() - 0.5) * 0.006)).map((b, i) => Object.assign(b, { date: new Date(Date.UTC(2016, 0, 1) + (i - 5) * 86400000).toISOString().slice(0, 10) }));
+      const T = trades(true), dates = [], equity = []; let v = 10000;
+      for (const b of bars) { const d = b.date; T.forEach((t) => { if (t.exitDate === d) v *= 1 + t.returnPct / 100; }); dates.push(d); equity.push(v); }
+      const rp = TR.replay({ bars, trades: T, dates, equity, strat: { longEntry: 'RSI(14) < 30 AND CLOSE > SMA(50)' } });
+      if (!rp.alerts.length) throw new Error('aucune alerte');
+      const breakT = Date.parse(T[48].exitDate) / 1000;
+      if (rp.alerts[0].t < breakT) throw new Error('alerte avant la cassure : ' + rp.alerts[0].ym);
+      if (!(rp.alerts[0].toEnd < 0)) throw new Error('l\'arrêt aurait dû éviter une perte : ' + rp.alerts[0].toEnd);
+      const names = rp.features.map((f) => f.name).join(' | ');
+      if (!/RSI\(14\)/.test(names) || !/écart du prix à SMA\(50\)/.test(names)) throw new Error('indicateurs suivis : ' + names);
+    });
+    test('Où gagne la stratégie : simulations regroupées par régime dominant', () => {
+      const months = [{ ym: '2020-01', t0: Date.UTC(2020, 0, 1) / 1000, t1: Date.UTC(2020, 0, 31) / 1000, regime: 'up' }, { ym: '2020-02', t0: Date.UTC(2020, 1, 1) / 1000, t1: Date.UTC(2020, 1, 28) / 1000, regime: 'calm' }];
+      const S = TR.regimeStats([{ from: '2020-01-02', to: '2020-01-30', returnPct: 5 }, { from: '2020-01-05', to: '2020-01-25', returnPct: 3 }, { from: '2020-02-02', to: '2020-02-25', returnPct: -4 }], months);
+      eq(S.length, 2); eq(S[0].regime, 'up'); eq(S[0].median, 4); eq(S[1].winRate, 0);
+      if (!/Range calme/.test(TR.regimeVerdict(S.map((x) => Object.assign({}, x, { n: 2 })), months, 24))) throw new Error('verdict');
+    });
+  }
   console.log('\n' + passed + ' réussis, ' + failed + ' échoués');
 process.exit(failed ? 1 : 0);
 })();
