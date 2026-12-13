@@ -1,0 +1,117 @@
+@echo off
+rem =====================================================================================
+rem  Forexia : (re)lance l'agent Claude Code du PC de simulation, joignable depuis :
+rem    - le telephone (application Claude, onglet Code : "Remote Control") ;
+rem    - Telegram (votre bot, via le canal Telegram de Claude Code).
+rem  Fait la configuration si elle manque : Claude Code, Bun, serveur MCP forexia,
+rem  extension Telegram, jeton du bot. Rien n'est refait si c'est deja en place.
+rem
+rem  A placer dans C:\Forexia-trading (le depot) et lancer par double-clic.
+rem  Laisser la fenetre ouverte : fermer la fenetre = l'agent n'est plus joignable.
+rem =====================================================================================
+setlocal EnableExtensions
+title Agent Forexia (telephone + Telegram)
+cd /d "%~dp0"
+set "REPO=%CD%"
+set "PLUGIN=telegram@claude-plugins-official"
+set "TGDIR=%USERPROFILE%\.claude\channels\telegram"
+set "PATH=%USERPROFILE%\.bun\bin;%APPDATA%\npm;%PATH%"
+
+echo.
+echo === Agent Forexia : verification de la configuration ===
+echo Dossier : %REPO%
+echo.
+
+rem ---- 1. depot a jour (sans risque : abandonne s'il y a des modifications locales) ----
+where git >nul 2>&1 && (
+  echo [1/6] Mise a jour du depot...
+  git pull --ff-only >nul 2>&1 && echo       depot a jour. || echo       depot non mis a jour ^(modifications locales ?^) : on continue.
+)
+
+rem ---- 2. Claude Code ----
+where claude >nul 2>&1
+if errorlevel 1 (
+  echo [2/6] Claude Code absent : installation...
+  where npm >nul 2>&1 || (echo   ERREUR : Node.js n'est pas installe. Installez-le depuis https://nodejs.org puis relancez. & goto :fin)
+  call npm install -g @anthropic-ai/claude-code
+  where claude >nul 2>&1 || (echo   ERREUR : installation de Claude Code impossible. & goto :fin)
+) else (
+  echo [2/6] Claude Code : present.
+)
+
+rem ---- 3. Bun (necessaire a l'extension Telegram) ----
+where bun >nul 2>&1
+if errorlevel 1 (
+  echo [3/6] Bun absent : installation...
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "irm bun.sh/install.ps1 | iex"
+  where bun >nul 2>&1 || (echo   ERREUR : Bun introuvable apres installation. Fermez cette fenetre et relancez le fichier. & goto :fin)
+) else (
+  echo [3/6] Bun : present.
+)
+
+rem ---- 4. serveur MCP forexia (outils de l'agent) ----
+call claude mcp get forexia >nul 2>&1
+if errorlevel 1 (
+  echo [4/6] Serveur MCP forexia absent : ajout...
+  call claude mcp add --scope user forexia -- node "%REPO%\mcp\forexia-mcp.js"
+) else (
+  echo [4/6] Serveur MCP forexia : present.
+)
+
+rem ---- 5. extension Telegram + jeton du bot ----
+call :hasplugin
+if "%HASTG%"=="0" (
+  echo [5/6] Extension Telegram absente : installation...
+  call claude plugin marketplace add anthropics/claude-plugins-official >nul 2>&1
+  call claude plugin install %PLUGIN%
+  call :hasplugin
+)
+if "%HASTG%"=="0" (
+  echo   L'installation automatique n'a pas marche. A faire une fois a la main :
+  echo     tapez  claude  puis dans Claude :  /plugin install %PLUGIN%
+  echo     puis   /exit   et relancez ce fichier.
+  goto :fin
+) else (
+  echo [5/6] Extension Telegram : presente.
+)
+if not exist "%TGDIR%\.env" (
+  echo.
+  echo   Jeton du bot Telegram introuvable.
+  echo   Dans Telegram : @BotFather, commande /mybots, votre bot, "API Token" ^(ou /newbot pour en creer un^).
+  set /p "TGTOKEN=  Collez le jeton du bot puis Entree : "
+  call :savetoken
+) else (
+  echo       Jeton du bot : present.
+)
+
+rem ---- 6. lancement ----
+echo.
+echo [6/6] Lancement de l'agent...
+echo   - Telephone : application Claude, onglet Code, session "Forexia simulation".
+echo   - Telegram  : ecrivez a votre bot. S'il repond par un code d'appairage, tapez dans
+echo                 cette fenetre :  /telegram:access pair CODE   puis  /telegram:access policy allowlist
+echo   - Si le telephone ne voit pas la session : tapez  /remote-control Forexia simulation
+echo   Laissez cette fenetre ouverte.
+echo.
+call claude --channels plugin:%PLUGIN% --remote-control "Forexia simulation"
+echo.
+echo L'agent s'est arrete.
+goto :fin
+
+:hasplugin
+set "HASTG=0"
+call claude plugin list 2>nul | findstr /i "telegram" >nul && set "HASTG=1"
+if "%HASTG%"=="0" dir /s /b /ad "%USERPROFILE%\.claude\plugins" 2>nul | findstr /i "telegram" >nul && set "HASTG=1"
+exit /b
+
+:savetoken
+if "%TGTOKEN%"=="" (echo   Aucun jeton saisi : Telegram ne marchera pas tant qu'il manque. & exit /b)
+if not exist "%TGDIR%" mkdir "%TGDIR%"
+> "%TGDIR%\.env" echo TELEGRAM_BOT_TOKEN=%TGTOKEN%
+echo   Jeton enregistre dans %TGDIR%\.env
+exit /b
+
+:fin
+echo.
+pause
+endlocal
