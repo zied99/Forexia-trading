@@ -65,6 +65,17 @@ Instantané au 12/12/2026. Deux chantiers mis de côté à la demande de Zied, p
 
 ---
 
+## 3. Suiveur dans l'admin (mécanisme de contrôle sur les vrais trades)
+
+Fait dans le simulateur (Évaluation → Analyse temporelle → 🩺 Suiveur, moteur `js/tracker.js`) :
+- indice de survie 0-100 ; règles R1 à R5 (`F.tracker.RULES`) ; niveaux Normal → Surveillance → Alerte → Arrêt conseillé
+  (`F.tracker.LEVELS`, seuils dans `F.tracker.CONTROL`) ;
+- pas d'alerte tant que la fenêtre gagne de l'argent ; arrêt conseillé = alerte 3 mois de suite et 12 derniers mois négatifs.
+
+Reste à faire (à la demande de l'utilisateur) : appliquer le même calcul aux trades réels des plans (Supabase), afficher
+niveau et règles par plan dans l'admin, alerte (e-mail) au passage en « Alerte », et pause du plan par l'agent à
+« Arrêt conseillé » si l'utilisateur l'autorise. Le socle d'un plan réel = ses simulations / sa deep éval + ses premiers mois.
+
 ## Annexe : plan de test avant le passage au réel (gardé à côté)
 Phase A (mécanismes, démo) : remontée des ordres ; cycle de vie d'un plan (attribution, pause avant/après 1er trade, arrêt,
 fermer les positions, demande d'arrêt, perte maximale, arrêt d'urgence) ; plusieurs plans sur un compte ; résistance

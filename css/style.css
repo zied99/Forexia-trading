@@ -1213,3 +1213,13 @@ table.eval.batch-table td.name { white-space: normal; max-width: 220px; min-widt
 .trk-svg .trk-alert { stroke: var(--down); stroke-width: 2; stroke-dasharray: 3 2; }
 .trk-svg .trk-socle { stroke: #7b4bd1; stroke-width: 1.5; stroke-dasharray: 5 3; }
 .trk-opts button { width: auto; margin-left: 6px; }
+.trk-svg .trk-stop { stroke: #111827; stroke-width: 3; }
+.trk-ctl { margin: 10px 0 14px; }
+.trk-level { border-radius: 8px; padding: 8px 12px; margin: 6px 0 8px; font-size: 14px; border: 1px solid var(--border); }
+.trk-level.ok { background: var(--up-soft); } .trk-level.watch { background: rgba(240, 180, 41, .15); }
+.trk-level.alert, .trk-level.stop { background: var(--down-soft); border-color: var(--down); }
+.trk-rules td { vertical-align: top; }
+.trk-levels ul { margin: 6px 0; padding-left: 18px; font-size: 13px; }
+.trk-rules td, .trk-rules th, .trk-alerts td { white-space: normal; }
+.trk-rules td.l small, .trk-alerts td.l { display: inline-block; min-width: 180px; max-width: 420px; }
+.track-sec, .trk-ctl { max-width: 100%; overflow-x: hidden; }

@@ -5361,21 +5361,39 @@
     const bad = cur.checks.filter((c) => c.h < 0.7), good = cur.checks.filter((c) => c.h >= 0.7);
     h += '<ul class="trk-checks">' + (bad.length ? bad : []).map((c) => '<li class="' + (c.h < 0.3 ? 'ko' : 'warn') + '"><b>' + esc(c.label) + '</b> <span class="trk-h">' + Math.round(c.h * 100) + '/100</span><br><span>' + esc(c.detail) + '</span></li>').join('') +
       (good.length ? '<li class="ok"><b>Normal</b> : ' + good.map((c) => esc(c.label.toLowerCase())).join(', ') + '.</li>' : '') + '</ul>';
-    h += '<h5>Indice de survie, mois par mois</h5><p class="hint">Rejoué avec les seules données connues à chaque date. Les traits rouges marquent les alertes (passage sous 40).</p>' + trackCurveSvg(rp, T, res);
-    const A = rp.alerts;
-    if (!A.length) h += '<p class="modal-note">Aucune alerte sur toute la période : le suiveur n\'aurait jamais demandé l\'arrêt.</p>';
+    h += trackControlHtml(rp, cur);
+    h += '<h5>Indice de survie, mois par mois</h5><p class="hint">Rejoué avec les seules données connues à chaque date. Traits rouges pointillés : alertes ; trait noir épais : arrêt conseillé.</p>' + trackCurveSvg(rp, T, res);
+    const A = rp.alerts, pct = (v) => '<span class="' + cls(v) + '">' + signed(v, num1) + ' %</span>';
+    if (!A.length) h += '<p class="modal-note">Aucune alerte sur toute la période : le contrôle n\'aurait jamais demandé l\'arrêt.</p>';
     else {
-      const a = A[0], pct = (v) => '<span class="' + cls(v) + '">' + signed(v, num1) + ' %</span>';
-      h += '<p class="modal-note"><b>Première alerte : ' + monthFr(a.t) + '</b> (indice ' + a.index + '). ' + esc(a.reason || '') + '<br>' +
-        (Number.isFinite(a.toEnd) ? (a.toEnd < 0 ? 'Arrêter la stratégie à ce moment-là aurait <b>évité une perte de ' + num1.format(-a.toEnd) + ' %</b> du compte jusqu\'au ' + frDate(res.to) + '.' : 'Arrêter la stratégie à ce moment-là aurait <b>fait manquer un gain de ' + num1.format(a.toEnd) + ' %</b> jusqu\'au ' + frDate(res.to) + '.') : '') + '</p>';
-      const fa = A.filter((x) => x.complete && x.falseAlarm).length, ok = A.filter((x) => x.complete && !x.falseAlarm).length, open = A.length - fa - ok;
-      h += '<div class="table-wrap"><table class="eval trk-alerts"><thead><tr><th class="l">Alerte</th><th>Indice</th><th class="l">Raison principale</th><th>12 mois après</th><th>Jusqu\'à la fin</th><th>Verdict</th></tr></thead><tbody>' +
-        A.map((x) => '<tr><td class="l">' + monthFr(x.t) + '</td><td>' + x.index + '</td><td class="l">' + esc(x.reason || '') + '</td><td>' + (Number.isFinite(x.next12) ? pct(x.next12) : '—') + '</td><td>' + (Number.isFinite(x.toEnd) ? pct(x.toEnd) : '—') + '</td><td>' +
-          (!x.complete ? '<span class="hint">trop récente</span>' : x.falseAlarm ? '<span class="val warn">fausse alerte</span>' : '<span class="val ko">justifiée</span>') + '</td></tr>').join('') +
-        '</tbody></table></div><p class="hint">' + A.length + ' alerte' + (A.length > 1 ? 's' : '') + ' : ' + ok + ' justifiée' + (ok > 1 ? 's' : '') + ' (la stratégie a encore perdu dans les 12 mois), ' + fa + ' fausse' + (fa > 1 ? 's' : '') + ' alerte' + (fa > 1 ? 's' : '') + ' (elle s\'est rétablie)' + (open ? ', ' + open + ' trop récente' + (open > 1 ? 's' : '') + ' pour juger' : '') + '.</p>';
+      const a = A[0], st = A.find((x) => x.stop);
+      h += '<p class="modal-note"><b>Première alerte : ' + monthFr(a.t) + '</b> (indice ' + a.index + ', règles ' + (a.rules.join(', ') || '—') + '). ' + esc(a.reason || '') + '<br>' +
+        (st ? '<b>Premier arrêt conseillé : ' + monthFr(st.stop.t) + '.</b> ' + (Number.isFinite(st.stop.toEnd) ? (st.stop.toEnd < 0 ? 'Mettre le plan en pause à ce moment-là aurait <b>évité une perte de ' + num1.format(-st.stop.toEnd) + ' %</b> du compte jusqu\'au ' + frDate(res.to) + '.' : 'Mettre le plan en pause à ce moment-là aurait <b>fait manquer un gain de ' + num1.format(st.stop.toEnd) + ' %</b> jusqu\'au ' + frDate(res.to) + '.') : '')
+          : 'Aucune alerte n\'a duré assez longtemps (ni assez perdu sur 12 mois) pour conseiller l\'arrêt.') + '</p>';
+      const verdict = (x) => {
+        const j = x.stop || x;
+        if (!j.complete) return '<span class="hint">trop récente</span>';
+        if (x.stop) return j.next12 > 0 ? '<span class="val warn">arrêt à tort</span>' : '<span class="val ko">arrêt justifié</span>';
+        return x.falseAlarm ? '<span class="hint">alerte passagère</span>' : '<span class="val ko">alerte justifiée</span>';
+      };
+      h += '<div class="table-wrap"><table class="eval trk-alerts"><thead><tr><th class="l">Alerte</th><th>Indice</th><th>Règles</th><th class="l">Raison principale</th><th>Arrêt conseillé</th><th>12 mois après</th><th>Jusqu\'à la fin</th><th>Verdict</th></tr></thead><tbody>' +
+        A.map((x) => { const j = x.stop || x; return '<tr><td class="l">' + monthFr(x.t) + '</td><td>' + x.index + '</td><td>' + esc(x.rules.join(', ') || '—') + '</td><td class="l">' + esc(x.reason || '') + '</td><td>' + (x.stop ? '⏹ ' + monthFr(x.stop.t) : '—') + '</td><td>' + (Number.isFinite(j.next12) ? pct(j.next12) : '—') + '</td><td>' + (Number.isFinite(j.toEnd) ? pct(j.toEnd) : '—') + '</td><td>' + verdict(x) + '</td></tr>'; }).join('') +
+        '</tbody></table></div><p class="hint">« 12 mois après » et « jusqu\'à la fin » sont comptés depuis l\'arrêt conseillé quand il y en a un, sinon depuis l\'alerte. Arrêt justifié : la stratégie a encore perdu dans les 12 mois suivants. Alerte passagère : elle s\'est rétablie sans qu\'un arrêt soit conseillé.</p>';
     }
     h += '<p class="hint">Simulation continue du ' + frDate(res.from) + ' au ' + frDate(res.to) + ' (' + esc(res.data || '') + ', ' + res.nTrades + ' trades, résultat ' + signed(res.stats.returnPct, num1) + ' %), non enregistrée dans l\'Évaluation, sans perte maximale ni retraits pour observer la stratégie elle-même.' + (res.ruined ? ' <b>Le compte a été liquidé en cours de route</b> : les mois suivants ne sont plus jugés.' : '') + ' Indicateurs suivis : ' + (rp.features.length ? rp.features.map((f) => esc(f.name)).join(', ') : 'aucun (règles sans indicateur)') + '.</p>';
     return h;
+  }
+  /** Mécanisme de contrôle : niveau actuel, règles R1 à R5, niveaux d'action. */
+  function trackControlHtml(rp, cur) {
+    const TR = F.tracker, last = rp.points.filter((p) => p.ready).pop(), lv = TR.LEVELS[(last && last.level) || 'ok'], rules = (cur.control && cur.control.rules) || [];
+    return '<div class="trk-ctl"><h5>🛡 Mécanisme de contrôle</h5>' +
+      '<div class="trk-level ' + ((last && last.level) || 'ok') + '">' + lv.icon + ' <b>' + lv.label + '</b> — ' + esc(lv.action) + '</div>' +
+      '<div class="table-wrap"><table class="eval trk-rules"><thead><tr><th>Règle</th><th class="l">Contrôle</th><th>État</th><th class="l">Mesure actuelle</th></tr></thead><tbody>' +
+      rules.map((r) => '<tr><td><b>' + r.id + '</b>' + (r.major ? '<br><small class="hint">majeure</small>' : '') + '</td><td class="l"><b>' + esc(r.label) + '</b><br><small class="hint">' + esc(r.text) + '</small></td><td>' +
+        (!r.checked ? '<span class="hint">non évaluée</span>' : r.on ? '<span class="val ko">déclenchée</span>' : '<span class="val ok">normale</span>') + '</td><td class="l"><small>' + esc(r.detail || '') + '</small></td></tr>').join('') +
+      '</tbody></table></div>' +
+      '<details class="trk-levels"><summary>Niveaux d\'action</summary><ul>' + ['ok', 'watch', 'alert', 'stop'].map((k) => '<li>' + TR.LEVELS[k].icon + ' <b>' + TR.LEVELS[k].label + '</b> : ' + esc(TR.LEVELS[k].action) + '</li>').join('') +
+      '<li class="hint">Une règle est déclenchée quand son contrôle tombe sous ' + Math.round(TR.CONTROL.ruleBelow * 100) + '/100. Ce mécanisme sera repris dans l\'admin pour suivre les vrais trades des plans.</li></ul></details></div>';
   }
   function trackCurveSvg(rp, T, res) {
     const W = 800, H = 130, L = 46, R = tlOpt.price && tlReady(T) ? 52 : 10, TOP = 8, B = 22;
@@ -5393,6 +5411,7 @@
     if (cur.length) segs.push(cur);
     segs.forEach((S) => { g += '<polyline class="trk-line" points="' + S.map((p) => x(p.t * 1000).toFixed(1) + ',' + y(p.index).toFixed(1)).join(' ') + '"/>'; });
     rp.points.forEach((p) => { if (p.index != null && inSpan(p)) g += '<circle class="trk-pt ' + p.state + '" cx="' + x(p.t * 1000).toFixed(1) + '" cy="' + y(p.index).toFixed(1) + '" r="2.4"><title>' + monthFr(p.t) + ' : indice ' + p.index + (p.top ? ' · ' + esc(p.top) : '') + '</title></circle>'; });
+    rp.alerts.filter((a) => a.stop && inSpan(a.stop)).forEach((a) => { const xs = x(a.stop.t * 1000).toFixed(1); g += '<line class="trk-stop" x1="' + xs + '" x2="' + xs + '" y1="' + TOP + '" y2="' + (H - B) + '"><title>Arrêt conseillé ' + monthFr(a.stop.t) + '</title></line>'; });
     rp.alerts.filter(inSpan).forEach((a) => { const xa = x(a.t * 1000).toFixed(1); g += '<line class="trk-alert" x1="' + xa + '" x2="' + xa + '" y1="' + TOP + '" y2="' + (H - B) + '"><title>Alerte ' + monthFr(a.t) + ' : ' + esc(a.reason || '') + '</title></line>'; });
     return '<svg class="tl-svg trk-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Indice de survie mois par mois">' + g + '</svg>';
   }

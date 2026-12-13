@@ -212,23 +212,42 @@
     const socle = opt.trades.filter((t) => t.tx <= sTo && t.tx >= sFrom), win = opt.trades.filter((t) => t.tx > wFrom && t.tx <= at);
     const sMonths = socle.length ? Math.max(1, (sTo - Math.max(sFrom, socle[0].te || socle[0].tx)) / (30.44 * DAY)) : 0;
     const checks = [];
-    const add = (fam, key, label, h, weight, detail) => checks.push({ fam, key, label, h: clamp01(h), weight, detail });
-    if (socle.length < 15) return { at, ready: false, index: null, state: 'unknown', checks: [], nSocle: socle.length, nWindow: win.length, reason: 'Socle trop court : ' + socle.length + ' trades (il en faut au moins 15).' };
+    const add = (fam, key, label, h, weight, detail, v) => checks.push({ fam, key, label, h: clamp01(h), weight, detail, v });
+    const MON = 30.44 * DAY, eq = opt.eq, eqStart = eq && eq.T && eq.T.length ? eq.T[0] : null;
+    const sMonthsEq = eqStart != null ? (sTo - Math.max(sFrom, eqStart)) / MON : 0, wMo = W / MON;
+    // le socle doit couvrir au moins un an d'historique (au-delà de la fenêtre) ou 15 trades
+    if (socle.length < 15 && sMonthsEq < 12 + wMo) return { at, ready: false, index: null, state: 'unknown', checks: [], nSocle: socle.length, nWindow: win.length, reason: 'Socle trop court : ' + socle.length + ' trades sur ' + Math.max(0, Math.round(sMonthsEq)) + ' mois (il faut au moins 15 trades ou ' + Math.round(12 + wMo) + ' mois d\'historique).' };
+    const tradesOk = socle.length >= 10;
     const sR = socle.map((t) => t.r), wR = win.map((t) => t.r), ms = mean(sR), ss = sd(sR) || 1e-9;
     const pc = (v) => (v > 0 ? '+' : '') + fr(v, 2) + ' %';
     // --- résultats ---
-    if (win.length >= 3) {
+    // résultat glissant : ce qu'aurait donné une simulation lancée au début de la fenêtre, comparé à toutes les périodes de même durée du socle
+    if (eqStart != null && at - W >= eqStart) {
+      const rr = (t) => { const a = eq.at(t - W), b = eq.at(t); return a > 0 ? (b / a - 1) * 100 : NaN; };
+      const samples = [];
+      for (let u = Math.max(sFrom, eqStart) + W; u <= sTo; u += MON / 2) { const v = rr(u); if (Number.isFinite(v)) samples.push(v); }
+      const cur = rr(at);
+      if (samples.length >= 12 && Number.isFinite(cur)) {
+        const pW = samples.filter((v) => v <= cur).length / samples.length, neg = samples.filter((v) => v < 0).length / samples.length;
+        // une période perdante n'est grave que si le socle n'en faisait presque jamais d'aussi mauvaise
+        const h = cur >= 0 ? 1 : Math.min(1, 0.05 + pW * 3);
+        add('res', 'roll', 'Résultat glissant', h, 0.3,
+          'Résultat des ' + Math.round(wMo) + ' derniers mois : ' + pc(cur) + '. Dans le socle, ' + Math.round(pW * 100) + ' % des périodes de ' + Math.round(wMo) + ' mois faisaient aussi mal ou pire (' + Math.round(neg * 100) + ' % étaient perdantes, médiane ' + pc(median(samples)) + ').', cur);
+      }
+    }
+    if (tradesOk && win.length >= 3) {
       const mw = mean(wR), z = (mw - ms) / (ss / Math.sqrt(win.length));
-      add('res', 'exp', 'Gain moyen par trade', z >= 0 ? 1 : 2 * normCdf(z), 0.25,
+      // gagner moins qu'au meilleur moment n'est pas mourir : tant que le gain moyen reste positif, ce contrôle ne descend pas sous 0,5
+      add('res', 'exp', 'Gain moyen par trade', z >= 0 ? 1 : mw > 0 ? Math.max(0.5, 2 * normCdf(z)) : 2 * normCdf(z), 0.25,
         'Gain moyen par trade : ' + pc(mw) + ' sur les ' + win.length + ' derniers trades, contre ' + pc(ms) + ' dans le socle (' + socle.length + ' trades).');
       const ps = socle.filter((t) => t.r > 0).length / socle.length, pw = win.filter((t) => t.r > 0).length / win.length;
       const zw = (pw - ps) / Math.sqrt(Math.max(1e-9, ps * (1 - ps) / win.length));
-      add('res', 'win', 'Part de trades gagnants', zw >= 0 ? 1 : 2 * normCdf(zw), 0.1,
+      add('res', 'win', 'Part de trades gagnants', zw >= 0 ? 1 : mw > 0 ? Math.max(0.5, 2 * normCdf(zw)) : 2 * normCdf(zw), 0.1,
         'Trades gagnants : ' + Math.round(pw * 100) + ' % récemment, contre ' + Math.round(ps * 100) + ' % dans le socle.');
     }
     // baisse en cours, comparée aux baisses produites par des suites de trades du socle de même longueur
     const recent = opt.trades.filter((t) => t.tx <= at).slice(-Math.max(win.length, 5));
-    if (recent.length >= 3) {
+    if (tradesOk && recent.length >= 3) {
       const obs = maxDD(recent.map((t) => t.r)), rand = rng(1234 + socle.length), N = 400;
       let worse = 0;
       for (let k = 0; k < N; k++) { const seq = []; for (let j = 0; j < recent.length; j++) seq.push(sR[Math.floor(rand() * sR.length)]); if (maxDD(seq) >= obs) worse++; }
@@ -237,13 +256,13 @@
         'Baisse sur les ' + recent.length + ' derniers trades : −' + fr(obs, 1) + ' %. ' + (p < 0.5 ? 'Le socle ne fait pire que dans ' + Math.round(p * 100) + ' % des tirages au hasard.' : 'Une baisse banale pour cette stratégie.'));
     }
     // --- comportement ---
-    const wMonths = W / (30.44 * DAY), lamS = socle.length / sMonths, expN = lamS * wMonths;
-    if (expN >= 2) {
+    const wMonths = W / (30.44 * DAY), lamS = socle.length / (sMonths || 1), expN = lamS * wMonths;
+    if (tradesOk && expN >= 2) {
       const zf = (win.length - expN) / Math.sqrt(expN);
       add('beh', 'freq', 'Nombre de trades', Math.abs(zf) < 1.5 ? 1 : 2 * normCdf(-Math.abs(zf)) * 4, 0.07,
         'Trades par mois : ' + fr(win.length / wMonths, 1) + ' récemment, contre ' + fr(lamS, 1) + ' dans le socle.');
     }
-    if (win.length >= 3) {
+    if (tradesOk && win.length >= 3) {
       const ds = sd(socle.map((t) => t.bars)) || 1, dw = mean(win.map((t) => t.bars)), dm = mean(socle.map((t) => t.bars));
       const z = (dw - dm) / (ds / Math.sqrt(win.length));
       add('beh', 'dur', 'Durée des trades', Math.abs(z) < 2 ? 1 : 2 * normCdf(-Math.abs(z)) * 6, 0.03,
@@ -254,7 +273,7 @@
         'Sorties sur stop : ' + Math.round(qw * 100) + ' % des trades récents, contre ' + Math.round(qs * 100) + ' % dans le socle.');
     }
     // --- marché vu par la stratégie ---
-    if (opt.features && opt.features.length && win.length >= 4) {
+    if (tradesOk && opt.features && opt.features.length && win.length >= 4) {
       let worst = null;
       for (const f of opt.features) {
         const val = (t) => { const i = (t.entryIndex || 0) - 1; return i >= 0 ? f.series[i] : NaN; };
@@ -276,7 +295,7 @@
       const byR = {};
       socle.forEach((t) => { const g = regAt(t.te || t.tx); if (g) (byR[g] = byR[g] || []).push(t.r); });
       const recentM = opt.months.filter((m) => m.t1 > wFrom && m.t0 <= at);
-      if (recentM.length) {
+      if (tradesOk && recentM.length) {
         let exp = 0, known = 0;
         const mix = {};
         recentM.forEach((m) => { mix[m.regime] = (mix[m.regime] || 0) + 1; const L = byR[m.regime]; if (L && L.length >= 3) { exp += mean(L); known++; } });
@@ -298,7 +317,44 @@
     if (resMin < 0.03) idx = Math.min(idx, 30);
     idx = Math.round(idx);
     const state = idx >= 70 ? 'alive' : idx >= 40 ? 'fragile' : 'dying';
-    return { at, ready: true, index: idx, state, checks: checks.slice().sort((a, b) => a.h - b.h), nSocle: socle.length, nWindow: win.length };
+    const out = { at, ready: true, index: idx, state, checks: checks.slice().sort((a, b) => a.h - b.h), nSocle: socle.length, nWindow: win.length };
+    if (eqStart != null && at - 12 * MON >= eqStart) { const a = eq.at(at - 12 * MON), b = eq.at(at); if (a > 0) out.roll12 = (b / a - 1) * 100; }
+    out.control = control(out);
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // 4. Mécanisme de contrôle : règles explicites et niveaux d'action (repris plus tard dans l'admin, sur les vrais trades)
+  // ---------------------------------------------------------------------------------------------------------------
+  const CONTROL = { watchBelow: 70, alertBelow: 40, ruleBelow: 0.25, confirmMonths: 3 };
+  const RULES = [
+    { id: 'R1', keys: ['roll'], major: true, label: 'Résultat glissant anormal', text: 'Le résultat de la fenêtre est négatif et presque aucune période du socle ne faisait aussi mal.' },
+    { id: 'R2', keys: ['dd'], major: true, label: 'Baisse anormale', text: 'La baisse des derniers trades est plus forte que presque toutes celles que le socle produit au hasard.' },
+    { id: 'R3', keys: ['exp', 'win'], major: true, label: 'Avantage perdu', text: 'Le gain moyen par trade ou la part de gagnants est nettement sous le socle.' },
+    { id: 'R4', keys: ['ind', 'reg'], major: false, label: 'Marché changé', text: 'Les indicateurs de la stratégie à l\'entrée, ou le régime du marché, ne ressemblent plus au socle.' },
+    { id: 'R5', keys: ['freq', 'dur', 'stop'], major: false, label: 'Comportement changé', text: 'Nombre de trades, durée ou sorties sur stop inhabituels.' },
+  ];
+  const LEVELS = {
+    ok: { label: 'Normal', icon: '✅', action: 'Rien à faire.' },
+    watch: { label: 'Surveillance', icon: '👀', action: 'Surveiller : une règle est déclenchée ou l\'indice est sous ' + CONTROL.watchBelow + '.' },
+    alert: { label: 'Alerte', icon: '🚨', action: 'Alerte : la fenêtre perd de l\'argent, et une règle de résultat (R1 à R3) est confirmée par une autre règle ou par un indice sous 55 (ou l\'indice est sous ' + CONTROL.alertBelow + '). Avertir l\'administrateur.' },
+    stop: { label: 'Arrêt conseillé', icon: '⏹', action: 'Alerte maintenue ' + CONTROL.confirmMonths + ' mois de suite et résultat des 12 derniers mois négatif : mettre le plan en pause.' },
+  };
+  /** Règles déclenchées et niveau (sans la confirmation dans le temps, gérée par le rejeu). */
+  function control(s) {
+    if (!s || !s.ready) return { level: 'ok', rules: [] };
+    const by = {}; s.checks.forEach((c) => { by[c.key] = c; });
+    const rules = RULES.map((r) => {
+      const hit = r.keys.map((k) => by[k]).filter(Boolean).sort((a, b) => a.h - b.h)[0];
+      return { id: r.id, label: r.label, text: r.text, major: r.major, on: !!hit && hit.h < CONTROL.ruleBelow, checked: !!hit, detail: hit ? hit.detail : '' };
+    });
+    const on = rules.filter((r) => r.on), major = on.filter((r) => r.major);
+    // alerte : une règle majeure (résultats) confirmée par une autre règle ou par un indice bas ; ou indice très bas
+    // pas d'alerte tant que la fenêtre gagne de l'argent (résultat glissant positif) : seulement « Surveillance »
+    const losing = by.roll ? by.roll.v < 0 : true;
+    let level = s.index < CONTROL.alertBelow || major.length >= 1 && (on.length >= 2 || s.index < 55) ? 'alert' : on.length >= 1 || s.index < CONTROL.watchBelow ? 'watch' : 'ok';
+    if (level === 'alert' && !losing) level = 'watch';
+    return { level, rules, losing };
   }
   const STATES = {
     alive: { label: 'Vivante', icon: '🟢' }, fragile: { label: 'Fragile', icon: '🟠' }, dying: { label: 'En train de mourir', icon: '🔴' }, unknown: { label: 'Pas encore jugée', icon: '⚪' },
@@ -321,24 +377,35 @@
     if (ends[ends.length - 1] !== last) ends.push(last);
     for (const at of ends) {
       const s = survival({ at, trades, months: months.filter((m) => m.t0 <= at), features, windowMonths: opt.windowMonths, socleTo: opt.socleTo, eq });
-      points.push({ t: at, ym: ymOf(at), index: s.index, state: s.state, ready: s.ready, top: s.checks && s.checks[0] ? s.checks[0].detail : (s.reason || ''), eq: eq.at(at) });
+      points.push({ t: at, ym: ymOf(at), roll12: s.roll12, index: s.index, state: s.state, ready: s.ready, level: s.control ? s.control.level : 'ok', rules: s.control ? s.control.rules.filter((r) => r.on).map((r) => r.id) : [], top: s.checks && s.checks[0] ? s.checks[0].detail : (s.reason || ''), eq: eq.at(at) });
     }
+    // confirmation dans le temps : alerte maintenue → arrêt conseillé
+    let run = 0;
+    // arrêt conseillé : alerte maintenue plusieurs mois ET résultat des 12 derniers mois négatif
+    for (const p of points) { if (p.ready && p.level === 'alert') { run++; if (run >= CONTROL.confirmMonths && !(p.roll12 >= 0)) p.level = 'stop'; } else run = 0; }
     // épisodes d'alerte : passage sous le seuil ; ce qui suit l'alerte dit si elle était justifiée
-    const alerts = [];
-    let inAlert = false;
+    const alerts = [], vEnd = points[points.length - 1].eq;
+    const after = (p) => {
+      const v0 = p.eq, A = points.filter((q) => q.t > p.t && q.t <= p.t + H), v1 = A.length ? A[A.length - 1].eq : NaN;
+      return { next12: Number.isFinite(v0) && v0 > 0 && Number.isFinite(v1) ? (v1 / v0 - 1) * 100 : NaN, toEnd: Number.isFinite(v0) && v0 > 0 ? (vEnd / v0 - 1) * 100 : NaN, complete: !!A.length && A[A.length - 1].t >= p.t + H - 31 * DAY };
+    };
+    // épisode : de la première alerte au retour à « Normal » ; on note l'arrêt conseillé s'il arrive
+    let ep = null, calm = 0;
     for (const p of points) {
       if (!p.ready) continue;
-      if (!inAlert && p.index < alertBelow) {
-        inAlert = true;
-        const v0 = p.eq, after = points.filter((q) => q.t > p.t && q.t <= p.t + H), v1 = after.length ? after[after.length - 1].eq : NaN, vEnd = points[points.length - 1].eq;
-        const next = Number.isFinite(v0) && v0 > 0 && Number.isFinite(v1) ? (v1 / v0 - 1) * 100 : NaN, toEnd = Number.isFinite(v0) && v0 > 0 ? (vEnd / v0 - 1) * 100 : NaN;
-        alerts.push({ t: p.t, ym: p.ym, index: p.index, reason: p.top, next12: next, toEnd: toEnd, complete: after.length && after[after.length - 1].t >= p.t + H - 31 * DAY, falseAlarm: Number.isFinite(next) && next > 0 });
-      } else if (inAlert && p.index >= alertBelow + 15) inAlert = false;
+      const hot = p.level === 'alert' || p.level === 'stop';
+      if (!ep && hot) {
+        const a = after(p);
+        ep = { t: p.t, ym: p.ym, index: p.index, reason: p.top, rules: p.rules, next12: a.next12, toEnd: a.toEnd, complete: a.complete, falseAlarm: Number.isFinite(a.next12) && a.next12 > 0, stop: null };
+        alerts.push(ep); calm = 0;
+      }
+      if (ep && !ep.stop && p.level === 'stop') { const a = after(p); ep.stop = { t: p.t, ym: p.ym, index: p.index, toEnd: a.toEnd, next12: a.next12, complete: a.complete }; }
+      if (ep) { calm = p.level === 'ok' ? calm + 1 : 0; if (calm >= 2) ep = null; }
     }
     const lastAt = points.length ? points[points.length - 1].t : null;
     const current = lastAt != null ? survival({ at: lastAt, trades, months, features, windowMonths: opt.windowMonths, socleTo: opt.socleTo, eq }) : null;
     return { months, points, trades, features, alerts, current };
   }
 
-  F.tracker = { REGIMES, ORDER, STATES, regimes, regimeMix, regimeStats, regimeVerdict, strategyFeatures, survival, replay, prepTrades, equityCurve, maxDD, classify };
+  F.tracker = { REGIMES, ORDER, STATES, CONTROL, RULES, LEVELS, control, regimes, regimeMix, regimeStats, regimeVerdict, strategyFeatures, survival, replay, prepTrades, equityCurve, maxDD, classify };
 })(typeof window !== 'undefined' ? window : globalThis);
