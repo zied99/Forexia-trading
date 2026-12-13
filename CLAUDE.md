@@ -24,6 +24,10 @@ d'investissement), même sans taper `/fx` :
    - **risque** : compte aussi les baisses en cours de route ; **confiance** : si l'utilisateur a choisi une seule
      époque (ex. depuis 2020), la régularité se mesure année par année dans cette période — respecter ce choix ;
    - FX depuis un batch avec les mêmes filtres que la page (`era`, `yearFrom`, `yearTo`, `indexes`…).
+   - **notes** : lire les notes de l'utilisateur sur la stratégie (`strategy_notes`) avant de la travailler ; y laisser
+     les conclusions utiles (`strategy_note_add`) ;
+   - **suiveur** : vérifier avec `strategy_tracker` qu'une stratégie retenue reste vivante sur les époques récentes ; son
+     socle = les époques que l'utilisateur a cochées « Socle du suiveur » (`get_eras`).
 
 Pour une question ponctuelle (un backtest, une explication, une liste), réponds directement.
 

@@ -23,7 +23,7 @@ const http = require('http');
 
 // ---------------------------------------------------------------- moteur Forexia (mêmes fichiers que le site)
 const ROOT = path.join(__dirname, '..');
-for (const f of ['indicators', 'expr', 'trade', 'backtest', 'data', 'presets', 'french', 'enhancer', 'mql5', 'broker', 'advisor', 'analyzer', 'events', 'confidence', 'fxcore']) {
+for (const f of ['indicators', 'expr', 'trade', 'backtest', 'data', 'presets', 'french', 'enhancer', 'mql5', 'broker', 'advisor', 'analyzer', 'events', 'confidence', 'fxcore', 'tracker']) {
   require(path.join(ROOT, 'js', f + '.js'));
 }
 const F = globalThis.Forexia;
@@ -393,6 +393,60 @@ const TOOLS = [
     name: 'run_backtest', description: 'Backtest d\'une stratégie sur une paire et une période. Renvoie les statistiques, la rentabilité mois par mois, les motifs de sortie (et les trades si includeTrades). Enregistré dans l\'historique (record=false pour ne pas l\'enregistrer).',
     inputSchema: obj({ strategy: strategySchema, market: marketSchema, includeTrades: { type: 'boolean' }, maxTrades: { type: 'number' }, record: { type: 'boolean' } }, ['strategy']),
     handler: async (a) => backtestView(await backtest(a.strategy, a.market || {}, { record: a.record }), a),
+  },
+  {
+    name: 'strategy_tracker',
+    description: 'Suiveur de la stratégie (comme « Indices du suiveur » dans l\'Analyse temporelle de la page) : simule la stratégie en continu (de dateFrom à aujourd\'hui par défaut), puis juge chaque mois si elle dévie de son « socle » (période de référence) : ' +
+      'résultat glissant, gain par trade, baisse anormale, indicateurs de la stratégie à l\'entrée, régime du marché, comportement. Renvoie le niveau mois par mois (✅ Normal = 1, 👀 Surveillance = 0,75, 🚨 Alerte = 0,25, ⏹ Arrêt conseillé = 0), ' +
+      'l\'indice de survie (0-100), les alertes et arrêts conseillés avec ce qui s\'est passé ensuite, et l\'état actuel. Socle : les époques de l\'utilisateur cochées « Socle du suiveur » (get_eras, socle: true) s\'il y en a, sinon automatique ' +
+      '(tout ce qui précède, figé à la première alerte). Sert à repérer QUAND une stratégie cesse de marcher, et à vérifier qu\'une amélioration la garde « vivante » sur les époques récentes.',
+    inputSchema: obj({ strategy: strategySchema, market: marketSchema,
+      dateFrom: { type: 'string', description: 'début de la simulation continue (AAAA-MM-JJ), défaut : market.dateFrom, sinon 2015-01-01' },
+      dateTo: { type: 'string', description: 'fin (défaut : aujourd\'hui)' },
+      windowMonths: { type: 'number', description: 'fenêtre jugée : 3, 6 (défaut) ou 12 mois' },
+      socle: { description: '"eras" (défaut : époques de l\'utilisateur cochées socle, sinon automatique), "auto", ou [{from:"AAAA-MM-JJ", to:"AAAA-MM-JJ"}, …] (plusieurs périodes possibles)' },
+      socleToYear: { type: 'number', description: 'socle automatique limité à ce qui précède cette année (ex. 2020)' } }, ['strategy']),
+    handler: async (a) => {
+      const TR = F.tracker, m0 = a.market || {};
+      const from = a.dateFrom || m0.dateFrom || '2015-01-01', to = a.dateTo || iso(today());
+      const m = Object.assign({}, m0, { dateFrom: from, dateTo: to, period: undefined, maxLossPct: 0, withdraw: undefined });
+      const b = await backtest(a.strategy, m, { record: false }), md = b.md, r = b.res;
+      if (!r.trades.length) fail('Aucun trade sur la période : rien à suivre.');
+      // socle
+      const eras = readJson('eras.json', []).filter((e) => e && e.socle);
+      const toSec = (d, end) => (d ? Date.parse(d + (end ? 'T23:59:59Z' : 'T00:00:00Z')) / 1000 : end ? 1e12 : -1e12);
+      let SR = null, socleTxt = 'automatique (tout ce qui précède la fenêtre, figé à la première alerte)';
+      if (Array.isArray(a.socle) && a.socle.length) { SR = a.socle.map((x) => [toSec(x.from, false), toSec(x.to, true)]); socleTxt = 'périodes données : ' + a.socle.map((x) => (x.from || 'début') + ' → ' + (x.to || 'aujourd\'hui')).join(', '); }
+      else if (a.socle !== 'auto' && eras.length) { SR = eras.map((e) => [toSec(e.from, false), toSec(e.to, true)]); socleTxt = 'époques de l\'utilisateur ★ : ' + eras.map((e) => e.name + ' (' + (e.from || 'début') + ' → ' + (e.to || 'aujourd\'hui') + ')').join(', '); }
+      const socleTo = !SR && a.socleToYear ? Date.UTC(+a.socleToYear, 0, 1) / 1000 - 1 : null;
+      if (socleTo) socleTxt = 'automatique, jusqu\'à fin ' + (a.socleToYear - 1);
+      const d1 = md.timeframe && md.timeframe !== 'D1' ? D.resample(md.bars, 'D1') : md.bars;
+      const win = [3, 6, 12].includes(+a.windowMonths) ? +a.windowMonths : 6;
+      const rp = TR.replay({ bars: md.bars, trades: r.trades, dates: r.dates, equity: r.equity, strat: b.strat, months: TR.regimes(d1), windowMonths: win, socleTo: socleTo, socleRanges: SR });
+      const LV = TR.LEVELS, VAL = { ok: 1, watch: 0.75, alert: 0.25, stop: 0 };
+      // mois regroupés en périodes de même niveau
+      const runs = [];
+      for (const p of rp.points) {
+        const lv = p.socle ? 'socle' : p.ready ? p.level : 'pending', last = runs[runs.length - 1];
+        if (last && last.level === lv) { last.to = p.ym; last.months++; } else runs.push({ level: lv, from: p.ym, to: p.ym, months: 1 });
+      }
+      const name = (lv) => (lv === 'socle' ? '★ socle (référence, non jugé)' : lv === 'pending' ? 'pas encore jugé (socle trop court)' : LV[lv].icon + ' ' + LV[lv].label + ' (' + String(VAL[lv]).replace('.', ',') + ')');
+      const count = {}; rp.points.forEach((p) => { if (p.ready && !p.socle) count[LV[p.level].label] = (count[LV[p.level].label] || 0) + 1; });
+      const cur = rp.current, last = rp.points.filter((p) => p.ready).pop();
+      const verdict = (x) => (!x.stop ? (x.complete ? (x.falseAlarm ? 'alerte passagère (la stratégie a regagné ensuite)' : 'alerte justifiée') : 'trop récente pour juger')
+        : !x.stop.complete ? 'arrêt trop récent pour juger' : x.stop.next12 < 0 ? 'arrêt justifié (perte évitée)' : 'arrêt à tort (la stratégie a regagné ensuite)');
+      return {
+        strategy: b.strat.name, pair: md.pair, data: md.label, period: { from: from, to: to }, trades: r.trades.length, windowMonths: win, socle: socleTxt,
+        current: cur && last ? { month: last.ym, level: LV[last.level].icon + ' ' + LV[last.level].label, levelValue: VAL[last.level], action: LV[last.level].action, survivalIndex: cur.index, state: cur.state,
+          rulesOn: cur.control ? cur.control.rules.filter((x) => x.on).map((x) => x.id + ' ' + x.label) : [], reasons: (cur.checks || []).slice(0, 4).map((c) => c.detail) } : null,
+        monthsByLevel: count,
+        timeline: runs.map((x) => ({ from: x.from, to: x.to, months: x.months, level: name(x.level) })),
+        alerts: rp.alerts.map((x) => ({ start: x.ym, reason: x.reason, rules: x.rules, stopAdvised: x.stop ? x.stop.ym : null,
+          afterStop12mPct: x.stop && Number.isFinite(x.stop.next12) ? r2(x.stop.next12) : null, afterAlert12mPct: Number.isFinite(x.next12) ? r2(x.next12) : null, verdict: verdict(x) })),
+        note: 'Niveaux : 1 normal, 0,75 surveillance, 0,25 alerte (fenêtre perdante et règle majeure confirmée), 0 arrêt conseillé (alerte 3 mois de suite et 12 derniers mois perdants ; levé après 3 mois de 12 mois positifs et fenêtre gagnante). ' +
+          'Une stratégie qui reste en Normal/Surveillance sur les dernières années est « vivante » ; des arrêts justifiés récents = elle meurt sur ce marché.',
+      };
+    },
   },
   {
     name: 'random_batch', description: 'Lot de N backtests sur des périodes tirées au hasard (durée réglable), pour juger la robustesse. Renvoie chaque résultat et la synthèse (médiane, part gagnante, pire / meilleur). Enregistrés dans l\'historique.',

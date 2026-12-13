@@ -379,7 +379,8 @@
     const points = [];
     if (!trades.length || !bars.length) return { months, points, trades, features, alerts: [], current: null };
     const ends = [];
-    const first = new Date(timeOf(bars[0]) * 1000), last = timeOf(bars[bars.length - 1]);
+    // les mois commencent au début de la simulation (pas aux bougies de préchauffage des indicateurs)
+    const first = new Date(Math.max(timeOf(bars[0]), eq.T && eq.T.length ? eq.T[0] : -Infinity) * 1000), last = timeOf(bars[bars.length - 1]);
     for (let d = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 1)); d.getTime() / 1000 <= last + DAY; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) ends.push(Math.min(last, d.getTime() / 1000 - 1));
     if (ends[ends.length - 1] !== last) ends.push(last);
     // Rejeu séquentiel, comme en réel :

@@ -5110,7 +5110,7 @@
     $('noteTitle').textContent = 'Notes de « ' + noteStrat + ' »';
     $('noteBody').innerHTML = '<div class="note-new"><textarea id="noteText" rows="4" placeholder="Ex. : perd depuis 2024 ; à tester avec un filtre ADX > 20…"></textarea>' +
       '<div class="row buttons"><button type="button" class="primary small" id="noteAdd">＋ Ajouter la note</button><span class="hint">Ctrl + Entrée pour ajouter.</span></div></div>' +
-      (L.length ? '<ul class="note-list">' + L.map((n) => '<li class="note-item"><div class="note-meta">' + when(n.at) + (n.edited ? ' · modifiée le ' + when(n.edited) : '') +
+      (L.length ? '<ul class="note-list">' + L.map((n) => '<li class="note-item' + (n.by === 'agent' ? ' by-agent' : '') + '"><div class="note-meta">' + when(n.at) + (n.by === 'agent' ? ' · 🤖 agent' : '') + (n.edited ? ' · modifiée le ' + when(n.edited) : '') +
         '<span class="note-acts"><button type="button" class="ghost small" data-note-edit="' + esc(n.id) + '" title="Modifier">✏️</button><button type="button" class="ghost small" data-note-del="' + esc(n.id) + '" title="Supprimer">🗑</button></span></div>' +
         (noteEdit === n.id ? '<textarea class="note-edit" id="noteEditText" rows="4">' + esc(n.text) + '</textarea><div class="row buttons"><button type="button" class="primary small" id="noteEditSave">Enregistrer</button><button type="button" class="secondary small" id="noteEditCancel">Annuler</button></div>'
           : '<div class="note-text">' + esc(n.text).replace(/\n/g, '<br>') + '</div>') + '</li>').join('') + '</ul>'

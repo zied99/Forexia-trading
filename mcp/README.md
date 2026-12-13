@@ -131,6 +131,8 @@ comprendre les pertes, choisir la manière de retirer, le capital et la durée. 
 | `list_fx` / `get_fx` / `save_fx` / `rename_fx` / `delete_fx` | FX enregistrés ; `save_fx` garde un candidat de `mine_fx` (et sa stratégie créée). |
 | `mine_fx` | Le chercheur de FX : budget, risque, confiance, durée en mois, revenu, levier jusqu'à 1:500, paire ou toutes, manières de retirer ; crée aussi des variantes de stratégies. |
 | `note_add` / `note_list` | Carnet de déductions de l'agent, relu d'une itération à l'autre. |
+| `strategy_notes` / `strategy_note_add` | Notes de l'utilisateur par stratégie (bouton « 📝 Notes » de l'Évaluation) : à lire avant de travailler une stratégie ; l'agent peut y laisser une conclusion (signée « agent »). |
+| `strategy_tracker` | Suiveur (comme « Indices du suiveur » de l'Analyse temporelle) : simulation continue jusqu'à aujourd'hui, niveau mois par mois (1 normal, 0,75 surveillance, 0,25 alerte, 0 arrêt conseillé), alertes et arrêts avec leur verdict. Socle = époques de l'utilisateur cochées « Socle du suiveur » (`get_eras`, `set_eras` avec `socle: true`). |
 | `forexia_sync` | Échange avec la page par la base de la passerelle MT5 (1.6) : `pull` récupère vos FX, batchs, époques, mécaniques, événements ; `push` y envoie ceux de l'agent (visibles dans la page). |
 
 ### Décrire une stratégie (`strategy`)

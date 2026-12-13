@@ -29,8 +29,9 @@ EUR/USD puis les autres grandes paires, cours réels `online`).
 
 ## Phase 0 — Reprendre l'existant
 
-`fx_method`, `note_list`, `list_batches`, `list_fx`, `list_strategies`, `get_eras` ; `forexia_sync` (pull) si la
-passerelle est configurée. Ne refais pas ce qui a déjà été conclu ; repars des meilleures pistes notées.
+`fx_method`, `note_list`, `strategy_notes` (notes de l'utilisateur), `list_batches`, `list_fx`, `list_strategies`,
+`get_eras` (et ses époques « socle ») ; `forexia_sync` (pull) si la passerelle est configurée. Ne refais pas ce qui a déjà
+été conclu ou essayé (par toi ou par l'utilisateur) ; repars des meilleures pistes notées.
 
 ## Phase 1 — Choisir la stratégie
 
@@ -63,6 +64,10 @@ Boucle : **constater → une hypothèse → une modification → même périodes
    | Achats nettement meilleurs que les ventes (ou l'inverse) | achats seulement / ventes seulement |
    | Signaux trop tardifs ou trop nombreux | régler la période de l'indicateur (`replace` RSI(14) → RSI(10)…) |
    | Trop peu de trades (< 10 par période) | assouplir le seuil ou retirer un filtre |
+   | Pertes en marché sans direction (range) | `CHOP(14) < 50` ou `ER(20) > 0.3` aux entrées |
+   | Entrées trop tôt dans un retournement | `FISHER(10)` qui se retourne, ou `CRSI(3, 2, 100) < 20` à l'achat |
+   | Faux départs après une compression | entrer à la fin d'un `SQUEEZE(20)`, ou `BB_WIDTH(20, 2)` qui s'élargit |
+   | Sorties trop tardives | `CHANDELIER_LONG(22, 3)` / `CHANDELIER_SHORT(22, 3)` en sortie |
 
    Pour modifier : `modify_strategy` (add, replace, remove, set, only, style), puis `run_batch` avec `sameAs`.
 3. Propositions de Forexia, à tester elles aussi une par une : `improve_batch` (puis `apply` des ids qui aident les
@@ -75,7 +80,9 @@ Boucle : **constater → une hypothèse → une modification → même périodes
 
 **Stratégie confirmée** quand, sur au moins 2 jeux de périodes différents (30 périodes chacun, cours réels) :
 rendement médian > 0, au moins 60 % de périodes gagnantes, gagnante dans la majorité des époques, baisse maximale
-moyenne < 25 %, au moins une dizaine de trades par période. Enregistre-la (`save_strategy` ou `modify_strategy save`).
+moyenne < 25 %, au moins une dizaine de trades par période, et **vivante au suiveur** (`strategy_tracker` sur toute la
+plage jusqu'à aujourd'hui : pas d'arrêt conseillé justifié sur les dernières années). Enregistre-la (`save_strategy`
+ou `modify_strategy save`) et laisse ta conclusion dans les notes de l'utilisateur (`strategy_note_add`).
 
 ## Phase 3 — Régler les éléments (sur la stratégie confirmée)
 

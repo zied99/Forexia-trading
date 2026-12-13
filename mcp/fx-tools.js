@@ -19,7 +19,7 @@ module.exports = function fxTools(ctx) {
   // Listes partagées avec la page : toute modification par l'agent est notée (envoi automatique à la page après l'outil),
   // et ce qu'il supprime est inscrit dans les « tombes » (comme la page), pour que la suppression ne revienne pas d'un autre appareil.
   const KEY_OF = { 'batches.json': 'forexia.batches', 'fx.json': 'forexia.fx', 'eras.json': 'forexia.eras', 'wdPresets.json': 'forexia.wdPresets', 'events.json': 'forexia.events',
-    'stratVersions.json': 'forexia.stratVersions', 'deepEvals.json': 'forexia.deepEvals', 'agentGuide.json': 'forexia.agentGuide' };
+    'stratVersions.json': 'forexia.stratVersions', 'deepEvals.json': 'forexia.deepEvals', 'agentGuide.json': 'forexia.agentGuide', 'stratNotes.json': 'forexia.stratNotes' };
   const TOMB_LISTS = ['forexia.batches', 'forexia.fx', 'forexia.wdPresets', 'forexia.deepEvals', 'forexia.stratVersions'];
   let dirty = false, syncing = false;
   const itemKey = (x) => (x && (x.id || x.key || x.name)) || JSON.stringify(x);
@@ -34,6 +34,8 @@ module.exports = function fxTools(ctx) {
   const S = (name, def) => ({ get: () => readJson(name, def), set: (v) => { const k = KEY_OF[name]; if (k && !syncing) { tombDiff(k, readJson(name, def), v); dirty = true; } writeJson(name, v); } });
   const batches = S('batches.json', []), fxs = S('fx.json', []), eraStore = S('eras.json', []), wdp = S('wdPresets.json', []);
   const evStore = S('events.json', { items: [], edits: {}, scanned: {} }), notes = S('notes.json', []);
+  // notes de l'utilisateur par stratégie (bouton « 📝 Notes » de l'Évaluation) : {nom de stratégie: [{id, at, text, edited?, by?}]}
+  const stratNotes = S('stratNotes.json', {});
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const dayOf = (b) => String(b.date).slice(0, 10);
   const strip = (t) => String(t == null ? '' : t).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
@@ -451,7 +453,7 @@ module.exports = function fxTools(ctx) {
   let lastMine = null;
 
   // ---------------------------------------------------------------- synchronisation avec la page (passerelle MT5, table kv)
-  const SYNC = { 'forexia.deepEvals': deepStore, 'forexia.stratVersions': verStore, 'forexia.agentGuide': guideStore, 'forexia.fx': fxs, 'forexia.batches': batches, 'forexia.eras': eraStore, 'forexia.wdPresets': wdp, 'forexia.events': evStore };
+  const SYNC = { 'forexia.stratNotes': stratNotes, 'forexia.deepEvals': deepStore, 'forexia.stratVersions': verStore, 'forexia.agentGuide': guideStore, 'forexia.fx': fxs, 'forexia.batches': batches, 'forexia.eras': eraStore, 'forexia.wdPresets': wdp, 'forexia.events': evStore };
   const idOf = (x) => (x && (x.id || x.key || x.name)) || JSON.stringify(x);
   let deadIds = new Set(); // suppressions faites dans la page (clé « forexia.syncTomb » de la base)
   let curKey = '';
@@ -470,6 +472,9 @@ module.exports = function fxTools(ctx) {
     'Écart entre simulations (gapBetweenSimulations dans les chiffres d\'un batch) : un écart faible avec chevauchement = mêmes mois regardés plusieurs fois ; pour plus de confiance, des périodes réparties (n plus grand, autre seed) plutôt que des périodes collées.',
     'Deep évaluation (fx_deep_eval) : rejoue un FX à intervalles réguliers (pas = écart type entre ses simulations), chaque évaluation de la durée recommandée, jamais plus courte. Commencer par dryRun : s\'il y a moins de 6 évaluations (few), proposer à l\'utilisateur le pas plus court ou la date de fin suggérés. Lire summary contre fxClaims (FX trop optimiste ?) et recovery (« Reprise du gain » : après une perte, combien de pas avant un gain). L\'enregistrer (save) et l\'envoyer au FX (attachToFx / deep_eval_attach) quand l\'utilisateur le veut ; deep_eval_list / deep_eval_get pour celles déjà faites.',
     'Guide de recherche : celui choisi par l\'utilisateur (fx_method) ; en liberté, la Démarche Forexia reste une bonne base.',
+    'Notes de l\'utilisateur (strategy_notes) : avant de travailler une stratégie, lire ses notes (ce qu\'il a vu, essayé, décidé) ; y laisser une conclusion utile avec strategy_note_add (signée agent).',
+    'Suiveur (strategy_tracker) : dit mois par mois si la stratégie dévie de son socle (1 normal, 0,75 surveillance, 0,25 alerte, 0 arrêt conseillé). Socle = époques de l\'utilisateur cochées « socle » (get_eras) si elles existent. Une stratégie retenue doit rester vivante sur les époques récentes ; un arrêt conseillé récent et justifié = elle ne marche plus sur ce marché, le dire.',
+    'Simulations : sur MT5 (courtier) par défaut ; perte maximale du compte (maxLossPct, 50 % par défaut) comme l\'EA ; indicateurs disponibles aussi : FISHER, CRSI, AROON_UP / AROON_DOWN / AROON_OSC, VI_PLUS / VI_MINUS (Vortex), HMA, ER, SQUEEZE, CHOP, BB_WIDTH, BB_PCTB, CHANDELIER_LONG / CHANDELIER_SHORT (voir l\'aide des règles).',
   ];
 
   // Données de la page : avec la passerelle configurée, l'agent les récupère d'abord (au plus toutes les 30 s), pour que
@@ -514,7 +519,7 @@ module.exports = function fxTools(ctx) {
             'Levier au-delà de 1:30 : hors limite européenne pour les particuliers.',
           ],
           tools: ['modify_strategy', 'run_batch', 'vary_batch', 'improve_batch', 'subset_batch', 'list_batches', 'get_batch', 'compare_batches', 'time_analysis', 'get_eras', 'set_eras', 'market_events', 'analyze_simulation', 'apply_proposal', 'era_analysis',
-            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'restore_batch', 'strategy_versions', 'revert_strategy'],
+            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'restore_batch', 'strategy_versions', 'revert_strategy'],
           currentEras: erasNow(),
         };
       },
@@ -584,13 +589,14 @@ module.exports = function fxTools(ctx) {
     {
       name: 'get_eras', description: 'Époques utilisées par l\'analyse temporelle (définies par l\'agent ou par l\'utilisateur dans la page, sinon par défaut : coupures 2000, 2008, 2013, 2020).',
       inputSchema: obj({}),
-      handler: async () => ({ eras: ADV.normEras(erasNow()).map((e) => ({ name: e.label, from: e.fromD.startsWith('0000') ? null : e.fromD, to: e.toD.startsWith('9999') ? null : e.toD })), custom: eraStore.get().length > 0, suggestedCuts: EV.cutEvents().map((e) => e.date + ' ' + e.title) }),
+      handler: async () => ({ eras: ADV.normEras(erasNow()).map((e) => ({ name: e.label, from: e.fromD.startsWith('0000') ? null : e.fromD, to: e.toD.startsWith('9999') ? null : e.toD, socle: !!e.socle })),
+        socleNote: 'socle: true = époque choisie par l\'utilisateur comme référence du suiveur (strategy_tracker) : c\'est là que la stratégie fait ce qu\'il attend d\'elle.', custom: eraStore.get().length > 0, suggestedCuts: EV.cutEvents().map((e) => e.date + ' ' + e.title) }),
     },
     {
-      name: 'set_eras', description: 'Définit les époques : [{name, from:"AAAA-MM-JJ" ou "", to:"AAAA-MM-JJ" ou ""}] ou années de coupure [2000, 2008, 2015] ; [] remet les époques par défaut.',
+      name: 'set_eras', description: 'Définit les époques : [{name, from:"AAAA-MM-JJ" ou "", to:"AAAA-MM-JJ" ou "", socle: true|false (référence du suiveur)}] ou années de coupure [2000, 2008, 2015] ; [] remet les époques par défaut.',
       inputSchema: obj({ eras: { type: 'array', items: {} } }, ['eras']),
       handler: async (a) => {
-        const l = (a.eras || []).map((e, i) => (typeof e === 'number' ? e : { id: 'e' + Date.now().toString(36) + i, name: e.name || 'Époque ' + (i + 1), from: e.from || '', to: e.to || '' }));
+        const l = (a.eras || []).map((e, i) => (typeof e === 'number' ? e : { id: 'e' + Date.now().toString(36) + i, name: e.name || 'Époque ' + (i + 1), from: e.from || '', to: e.to || '', socle: !!e.socle }));
         if (l.length && typeof l[0] === 'number') { const er = ADV.erasFromCuts(l); eraStore.set(er.map((e, i) => ({ id: 'e' + Date.now().toString(36) + i, name: e.label, from: e.fromD.startsWith('0000') ? '' : e.fromD, to: e.toD.startsWith('9999') ? '' : e.toD }))); }
         else eraStore.set(l);
         return { eras: ADV.normEras(erasNow()).map((e) => e.label) };
@@ -1143,6 +1149,26 @@ module.exports = function fxTools(ctx) {
       name: 'note_list', description: 'Relit le carnet de déductions (filtre par mot ou étiquette).', inputSchema: obj({ query: { type: 'string' }, tag: { type: 'string' }, last: { type: 'number' } }),
       handler: async (a) => notes.get().filter((n) => (!a.tag || n.tags.includes(a.tag)) && (!a.query || n.text.toLowerCase().includes(String(a.query).toLowerCase()))).slice(-(a.last || 50)),
     },
+    // ------------------------------------------------------------ notes de l'utilisateur (bouton « 📝 Notes »)
+    {
+      name: 'strategy_notes', description: 'Notes de l\'utilisateur sur ses stratégies (bouton « 📝 Notes » de l\'Évaluation dans la page) : ses observations, essais et décisions. À LIRE avant de travailler une stratégie : elles disent ce qu\'il a déjà vu ou essayé. Sans strategy : liste des stratégies qui ont des notes.',
+      inputSchema: obj({ strategy: { type: 'string', description: 'nom de la stratégie (défaut : toutes)' }, query: { type: 'string', description: 'mot à chercher' } }),
+      handler: async (a) => {
+        const o = stratNotes.get() || {}, q = a.query ? String(a.query).toLowerCase() : '';
+        const pick = (L) => (L || []).filter((n) => n && n.text && (!q || n.text.toLowerCase().includes(q))).sort((x, y) => String(y.at).localeCompare(String(x.at))).map((n) => ({ date: String(n.at).slice(0, 16).replace('T', ' '), text: n.text, by: n.by || 'utilisateur' }));
+        if (a.strategy) { const k = Object.keys(o).find((x) => x === a.strategy) || Object.keys(o).find((x) => x.toLowerCase() === String(a.strategy).toLowerCase()); return { strategy: k || a.strategy, notes: pick(k ? o[k] : []) }; }
+        return { strategies: Object.keys(o).map((k) => ({ strategy: k, count: pick(o[k]).length, last: pick(o[k])[0] || null })).filter((x) => x.count) };
+      },
+    },
+    {
+      name: 'strategy_note_add', description: 'Ajoute une note (signée « agent ») dans les notes d\'une stratégie, visibles par l\'utilisateur dans la page (📝 Notes). Pour une conclusion utile à l\'utilisateur (ex. « vivante jusqu\'en 2023, arrêt conseillé en 2024 ; filtre ADX testé : … »). Le carnet interne de l\'agent reste note_add.',
+      inputSchema: obj({ strategy: { type: 'string' }, text: { type: 'string' } }, ['strategy', 'text']),
+      handler: async (a) => {
+        const o = Object.assign({}, stratNotes.get() || {}), n = { id: uid('n'), at: new Date().toISOString(), text: String(a.text).slice(0, 5000), by: 'agent', pending: true };
+        o[a.strategy] = (o[a.strategy] || []).concat([n]); stratNotes.set(o);
+        return { added: true, strategy: a.strategy, note: { date: n.at.slice(0, 16).replace('T', ' '), text: n.text } };
+      },
+    },
     // ------------------------------------------------------------ page Forexia
     {
       name: 'forexia_sync',
@@ -1163,6 +1189,13 @@ module.exports = function fxTools(ctx) {
           const rv = remote.get(k), rd = rv ? rv.data : null, local = st.get(); curKey = k;
           let merged;
           if (k === 'forexia.events') merged = { items: union(rd && rd.items, local.items), edits: Object.assign({}, rd && rd.edits, local.edits), scanned: Object.assign({}, rd && rd.scanned, local.scanned) };
+          else if (k === 'forexia.stratNotes') {
+            // la page prime (elle seule supprime ou modifie) ; les notes ajoutées par l'agent et pas encore envoyées s'y ajoutent
+            const base = rd && typeof rd === 'object' && !Array.isArray(rd) ? JSON.parse(JSON.stringify(rd)) : {}, mine = local && typeof local === 'object' ? local : {};
+            for (const [name, L] of Object.entries(mine)) for (const n of L || []) if (n && n.pending) { const have = base[name] || (base[name] = []); if (!have.some((x) => x.id === n.id)) have.push(dir === 'pull' ? n : Object.assign({}, n, { pending: undefined })); }
+            merged = dir === 'pull' || !rd ? (rd ? base : mine) : base;
+            if (dir !== 'pull') for (const L of Object.values(merged)) (L || []).forEach((n) => { delete n.pending; });
+          }
           else if (k === 'forexia.agentGuide') merged = rd && (dir !== 'push' || !local.updatedAt || (rd.updatedAt || '') >= local.updatedAt) ? rd : local; // le choix fait dans la page prime
           else merged = union(dir === 'push' ? [] : rd, local);
           if (k === 'forexia.eras' && dir !== 'push' && Array.isArray(rd) && rd.length) merged = rd; // les époques de l'utilisateur priment
@@ -1171,7 +1204,7 @@ module.exports = function fxTools(ctx) {
             const send = dir === 'push' && Array.isArray(merged) && Array.isArray(rd) ? union(rd, merged) : merged;
             if (JSON.stringify(send) !== JSON.stringify(rd)) { const p = await bridge('POST', '/db/kv/put', { key: k, data: send, updatedAt: new Date().toISOString() }); if (p.ok === false) (out.refused = out.refused || {})[k.replace('forexia.', '')] = p.message || 'écriture refusée'; }
           }
-          out[k.replace('forexia.', '')] = k === 'forexia.agentGuide' ? (merged.active || 'free') : Array.isArray(merged) ? merged.length : (merged.items || []).length;
+          out[k.replace('forexia.', '')] = k === 'forexia.agentGuide' ? (merged.active || 'free') : k === 'forexia.stratNotes' ? Object.values(merged || {}).reduce((t, L) => t + (L || []).length, 0) : Array.isArray(merged) ? merged.length : (merged.items || []).length;
         }
         // stratégies (table « strategies » de la base) : la plus récente l'emporte, nom par nom
         const rs = await bridge('POST', '/db/strategies/list', {}), remoteS = new Map(((rs && rs.items) || []).map((x) => [x.name, x])), localS = store.strategies();
