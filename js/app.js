@@ -1057,22 +1057,31 @@
     let lot = null, fails = 0, attempts = 0;
     try {
     lot = startLotBatch(n);
+    // Périodes tirées d'avance puis rangées dans l'ordre : la passerelle MT5 envoie en une fois les données de plusieurs tests.
+    const drawn = [];
+    for (let k = 0; k < n; k++) { pickRandomPeriod(); drawn.push({ from: $('dateFrom').value, to: $('dateTo').value, note: $('randomPeriodNote').textContent }); }
+    drawn.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+    if (sourceValue() === 'broker') brokerPlan = drawn.map((d) => ({ from: d.from, to: d.to }));
+    lightRun = true;
     for (let k = 0; k < n && !batchStop && attempts++ < n * 3; k++) {
       $('batchStatus').textContent = 'Test ' + (k + 1) + ' sur ' + n + '…';
       setRunLabel('Test ' + (k + 1) + ' / ' + n);
-      pickRandomPeriod();
+      const d = drawn.shift();
+      if (d) { document.querySelector('input[name=period][value=custom]').checked = true; syncPeriodUI(); $('dateFrom').value = d.from; $('dateTo').value = d.to; $('randomPeriodNote').textContent = d.note; }
+      else pickRandomPeriod();
       const before = evalList().length;
       const ok = await runFromForm();
       if (ok && lastRun && evalList().length > before) { res.push(lastRun.stats.returnPct); addToLotBatch(lot, evalList()[evalList().length - 1]); }
       else if (ok) k--; // même simulation que la précédente (période identique) : on en tire une autre
       else if (++fails >= Math.max(3, Math.ceil(n / 3))) { $('batchStatus').textContent = 'Lot interrompu : ' + $('formError').textContent; break; }
       else { console.warn('Test du lot ignoré :', $('formError').textContent); k--; } // période inutilisable : on en tire une autre
-      await new Promise((r) => setTimeout(r, 30)); // laisse la page se redessiner
+      await new Promise((r) => setTimeout(r, 0)); // laisse la page réagir (bouton Arrêter)
     }
     } catch (err) {
       console.error(err); $('batchStatus').textContent = 'Lot interrompu par une erreur : ' + err.message;
     } finally {
-      batchRunning = false;
+      batchRunning = false; brokerPlan = null;
+      flushRender();
       setRunLabel('');
       $('batchRun').textContent = 'Lancer le lot';
     }
@@ -1270,7 +1279,7 @@
           if (p.from < body.testFrom || p.to < body.to) continue;
           const e = new Date(p.to + 'T00:00:00Z'); e.setUTCDate(e.getUTCDate() + 1);
           const cand = Object.assign({}, rq, { to: F.data.iso(e) });
-          if (Date.parse(cand.to) - Date.parse(body.testFrom) > 3 * 366 * 864e5 || brokerSubTf(cand) !== brokerSubTf(body)) break;
+          if ((body.intrabar && Date.parse(cand.to) - Date.parse(body.testFrom) > 3 * 366 * 864e5) || brokerSubTf(cand) !== brokerSubTf(body)) break;
           rq = cand;
         }
         if (rq !== body && rq.to > F.data.iso(new Date())) rq = body;
@@ -1419,6 +1428,9 @@
   /** Lance le backtest du formulaire. Renvoie true si la simulation a abouti. */
   /** Temps passé par étape (téléchargement des données, calcul, affichage + enregistrement), cumulé pendant un lot / une deep évaluation. */
   let runTimes = { data: 0, calc: 0, show: 0, n: 0 };
+  // Pendant un lot ou une deep évaluation : pas de graphique redessiné à chaque test, seulement le dernier à la fin.
+  let lightRun = false, pendingRender = null;
+  function flushRender() { lightRun = false; const r = pendingRender; pendingRender = null; if (r) { try { render(r); } catch (e) { console.warn('Affichage :', e); } } }
   const resetRunTimes = () => { runTimes = { data: 0, calc: 0, show: 0, n: 0 }; };
   function runTimesHtml() {
     const T = runTimes, tot = T.data + T.calc + T.show;
@@ -1528,7 +1540,8 @@
       newEvents = [];
       if (sourceValue() !== 'synthetic') { try { newEvents = learnEvents(bars, settings.pair, loaded.timeframe || 'D1'); } catch (e) { console.warn('Détection des événements :', e); } }
       lastRun = { key: runKey(strat, config), stats: result.stats };
-      render({ bars, strat, settings, result, loaded, periodKey, warnings, config });
+      const rctx = { bars, strat, settings, result, loaded, periodKey, warnings, config };
+      if (lightRun) pendingRender = rctx; else { pendingRender = null; render(rctx); }
       syncFormState();
       if (!noRecord || evalReplaceKey) recordEvaluation({ bars, strat, settings, result, loaded, periodKey, config }, noRecord);
       // Filet de sécurité : la dernière stratégie simulée est gardée, même non enregistrée.
@@ -3208,8 +3221,20 @@
   // ---------- Évaluation : historique des simulations ----------
   const EVAL_KEY = 'forexia.evaluations';
   const evalStore = {
-    get() { try { return JSON.parse(localStorage.getItem(EVAL_KEY)) || []; } catch (e) { return []; } },
-    set(list) { lsSet(EVAL_KEY, JSON.stringify(list.slice(-5000))); },
+    raw: null, list: null,
+    get() {
+      try {
+        const raw = localStorage.getItem(EVAL_KEY);
+        if (raw !== this.raw || !this.list) { this.list = JSON.parse(raw) || []; this.raw = raw; }
+        return this.list.slice();
+      } catch (e) { return []; }
+    },
+    set(list) {
+      const kept = list.slice(-5000), raw = JSON.stringify(kept);
+      this.raw = null; this.list = null;
+      lsSet(EVAL_KEY, raw);
+      this.raw = raw; this.list = kept;
+    },
   };
   let evalMemory = null; // repli si le stockage du navigateur est indisponible
   function evalList() { const l = evalStore.get(); return l.length || !evalMemory ? l : evalMemory; }
@@ -4664,7 +4689,7 @@
     const saved = captureForm(), rows = [];
     const b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(), auto: true, deep: fx.id, name: '🔬 Deep éval · ' + fx.name, entries: [] };
     const bl = batchStore.get(); bl.push(b); batchStore.set(bl); updateBatchCount();
-    deepState.status = 'run'; deepState.res = null; checkRunning = 'deep'; checkStop = false; resetRunTimes(); brokerPlan = pl.starts;
+    deepState.status = 'run'; deepState.res = null; checkRunning = 'deep'; checkStop = false; resetRunTimes(); brokerPlan = pl.starts; lightRun = true;
     try {
       for (let i = 0; i < pl.starts.length && !checkStop; i++) {
         const p = pl.starts[i];
@@ -4676,10 +4701,10 @@
         const all = evalList(), e = all.length > before ? all[all.length - 1] : all.slice().reverse().find((x) => x.name === fx.strategy.name && Math.abs(Date.parse(x.from) - Date.parse(p.from)) <= 5 * DAY && Math.abs(Date.parse(x.to) - Date.parse(p.to)) <= 5 * DAY);
         rows.push({ from: p.from, to: p.to, ret: st.returnPct, dd: st.maxDrawdownPct, trades: st.trades, withdrawn: st.totalWithdrawn || 0, key: e && e.key });
         if (e) addToLotBatch(b, e);
-        await new Promise((r) => setTimeout(r, 10));
+        await new Promise((r) => setTimeout(r, 0));
       }
     } finally {
-      checkRunning = ''; brokerPlan = null; setRunLabel('');
+      checkRunning = ''; brokerPlan = null; setRunLabel(''); lightRun = false; pendingRender = null;
       restoring = true;
       try { loadStrategy(saved.strat); applyConfig(saved.config); $('style').value = saved.style; $('preset').value = [...$('preset').options].some((o) => o.value === saved.preset) ? saved.preset : 'mine'; $('presetDesc').textContent = saved.desc; updateWithdrawUI(); syncFormState(); }
       finally { restoring = false; }
@@ -6221,7 +6246,7 @@
     if (kind === 'ext') pushUndo((sign < 0 ? 'Raccourcissement' : 'Prolongation') + ' de ' + sel.length + ' simulation(s)');
     if (kind === 'cap') pushUndo('Changement de capital de ' + sel.length + ' simulation(s)');
     if (kind === 'mix') pushUndo('Nouvelle simulation de ' + sel.length + ' simulation(s)');
-    checkRunning = kind; checkStop = false; checkReport = ''; improveHtml = '';
+    checkRunning = kind; checkStop = false; checkReport = ''; improveHtml = ''; lightRun = true;
     const out = new Map();
     const live = () => { if (!$('evalModal').hidden && evalView === 'charts') renderEvaluation(); };
     try {
@@ -6231,15 +6256,14 @@
         checkStatusText = what + (k + 1) + ' sur ' + jobs.length + '…';
         checkCurrentKey = j.e.key;
         setRunLabel(what + (k + 1) + ' / ' + jobs.length);
-        live();
         const st = await rerunEntry(j.e, j.from, j.to, kind === 'cut' ? j.tag : '', kind !== 'cut', j.cap ? { capital: j.cap } : null);
         if (!out.has(j.e)) out.set(j.e, []);
         out.get(j.e).push({ from: j.from, to: j.to, st: st, cap: j.cap });
         live(); // la barre s'allonge tout de suite
-        await new Promise((r) => setTimeout(r, kind === 'cut' ? 20 : 250));
+        await new Promise((r) => setTimeout(r, 0)); // laisse la page réagir (bouton Arrêter)
       }
     } finally {
-      checkRunning = ''; checkStatusText = ''; checkCurrentKey = ''; setRunLabel('');
+      checkRunning = ''; checkStatusText = ''; checkCurrentKey = ''; setRunLabel(''); lightRun = false; pendingRender = null;
       // le formulaire revient à son état d'avant la vérification
       restoring = true;
       try { loadStrategy(saved.strat); applyConfig(saved.config); $('style').value = saved.style; $('preset').value = [...$('preset').options].some((o) => o.value === saved.preset) ? saved.preset : 'mine'; $('presetDesc').textContent = saved.desc; updateWithdrawUI(); syncFormState(); }
