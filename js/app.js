@@ -5211,7 +5211,7 @@
   }
 
   // ---------- Analyseur de tendance (cours de la paire, régimes) et suiveur (indice de survie) ----------
-  const tlOpt = (() => { try { return { price: localStorage.getItem('forexia.tlPrice') === '1', reg: localStorage.getItem('forexia.tlReg') === '1', track: localStorage.getItem('forexia.tlTrack') === '1' }; } catch (e) { return { price: false, reg: false, track: false }; } })();
+  const tlOpt = (() => { try { return { price: localStorage.getItem('forexia.tlPrice') === '1', reg: localStorage.getItem('forexia.tlReg') === '1', track: localStorage.getItem('forexia.tlTrack') === '1', lv: Object.assign({ ok: true, watch: true, alert: true, stop: true }, JSON.parse(localStorage.getItem('forexia.tlLv') || '{}')) }; } catch (e) { return { price: false, reg: false, track: false, lv: { ok: true, watch: true, alert: true, stop: true } }; } })();
   let tlData = { key: '', bars: null, months: null, src: '', loading: false, err: '' };
   const tlKey = (T) => T.pair + '|' + T.minYear + '|' + T.maxYear;
   const tlReady = (T) => tlData.key === tlKey(T) && !!tlData.bars;
@@ -5245,7 +5245,7 @@
     return '<div class="tl-opts"><label><input type="checkbox" id="tlPrice"' + (tlOpt.price ? ' checked' : '') + '> Superposer le cours de ' + esc(T.pair) + '</label>' +
       '<label><input type="checkbox" id="tlReg"' + (tlOpt.reg ? ' checked' : '') + '> Régimes de marché</label>' +
       '<label><input type="checkbox" id="tlTrack"' + (tlOpt.track ? ' checked' : '') + '> Indices du suiveur</label>' + (tlOpt.track && trackState.status === 'run' ? ' <span class="hint">⏳ suiveur en cours…</span>' : '') + (tlOpt.price || tlOpt.reg ? st : '') + '</div>' +
-      (tlOpt.track ? '<p class="hint tl-trk-legend">Suiveur : bande du haut = niveau de contrôle (<i class="lv ok"></i> normal, <i class="lv watch"></i> surveillance, <i class="lv alert"></i> alerte, <i class="lv stop"></i> arrêt conseillé) ; ligne violette = indice de survie (en haut 100, en bas 0) ; pointillés rouges = alerte, trait noir = arrêt conseillé.</p>' : '');
+      (tlOpt.track ? '<div class="tl-lv-pick"><span class="hint">Niveaux du suiveur à montrer :</span>' + ['ok', 'watch', 'alert', 'stop'].map((k) => '<label class="lv-chip ' + k + '"><input type="checkbox" data-tl-lv="' + k + '"' + (tlOpt.lv[k] ? ' checked' : '') + '><i></i>' + F.tracker.LEVELS[k].label + '</label>').join('') + '</div>' : '');
   }
   /** Courbe du cours (échelle à droite) dans la zone de la frise. */
   function priceOverlaySvg(bars, x0, x1, x, top, bottom, right) {
@@ -5304,24 +5304,45 @@
   }
   /** Résultat du suiveur pour la stratégie affichée (s'il a été lancé). */
   function trackRpFor(list) { const tg = trackTarget(list); return tg && trackState.res && trackState.key === tg.key ? trackState.res.rp : null; }
-  /** Suiveur sur la frise des résultats : bande des niveaux, indice de survie, alertes et arrêts conseillés. */
+  /** Suiveur sur la frise des résultats : fond teinté pendant les mois des niveaux cochés, repères discrets au début des alertes et des arrêts. */
   function trackOverlaySvg(rp, x0, x1, x, top, bottom) {
     const P = rp.points.filter((p) => p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1);
     if (!P.length) return '';
-    const LV = F.tracker.LEVELS, y = (v) => top + ((100 - v) / 100) * (bottom - top);
+    const LV = F.tracker.LEVELS, mStart = (t) => { const d = new Date(t * 1000); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1); }, mEnd = (t) => { const d = new Date(t * 1000); return Math.min(x1, Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)); };
     let g = '';
-    P.forEach((p) => {
-      const d = new Date(p.t * 1000), a = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), b = x(Math.min(x1, Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)));
-      g += '<rect class="trk-lv ' + p.level + '" x="' + a.toFixed(1) + '" y="' + (top + 1) + '" width="' + Math.max(0.8, b - a).toFixed(1) + '" height="6"><title>' + monthFr(p.t) + ' : ' + LV[p.level].label + ', indice ' + p.index + (p.rules.length ? ' (règles ' + p.rules.join(', ') + ')' : '') + '</title></rect>';
-    });
-    g += '<polyline class="trk-ov-line" points="' + P.map((p) => x(p.t * 1000).toFixed(1) + ',' + y(p.index).toFixed(1)).join(' ') + '"/>';
-    P.forEach((p) => { g += '<circle class="trk-ov-pt" cx="' + x(p.t * 1000).toFixed(1) + '" cy="' + y(p.index).toFixed(1) + '" r="3"><title>' + monthFr(p.t) + ' : indice de survie ' + p.index + ' · ' + LV[p.level].label + (p.top ? ' · ' + esc(p.top) : '') + '</title></circle>'; });
-    let lastLbl = -1e9;
+    // mois consécutifs de même niveau regroupés en une seule zone
+    let i = 0;
+    while (i < P.length) {
+      let j = i; while (j + 1 < P.length && P[j + 1].level === P[i].level) j++;
+      const lv = P[i].level;
+      if (tlOpt.lv[lv]) {
+        const a = x(mStart(P[i].t)), b = x(mEnd(P[j].t));
+        g += '<rect class="trk-zone-bg ' + lv + '" x="' + a.toFixed(1) + '" y="' + top + '" width="' + Math.max(1, b - a).toFixed(1) + '" height="' + (bottom - top) + '"><title>' + LV[lv].icon + ' ' + LV[lv].label + ' : ' + monthFr(P[i].t) + (j > i ? ' → ' + monthFr(P[j].t) : '') + '</title></rect>';
+      }
+      i = j + 1;
+    }
     for (const a of rp.alerts) {
-      if (a.t * 1000 >= x0 && a.t * 1000 <= x1) { const xa = x(a.t * 1000).toFixed(1); g += '<line class="trk-alert" x1="' + xa + '" x2="' + xa + '" y1="' + top + '" y2="' + bottom + '"><title>Alerte ' + monthFr(a.t) + ' (indice ' + a.index + ', règles ' + (a.rules.join(', ') || '—') + ') : ' + esc(a.reason || '') + '</title></line>'; }
-      if (a.stop && a.stop.t * 1000 >= x0 && a.stop.t * 1000 <= x1) { const xs = x(a.stop.t * 1000).toFixed(1); g += '<line class="trk-stop" x1="' + xs + '" x2="' + xs + '" y1="' + top + '" y2="' + bottom + '"><title>Arrêt conseillé ' + monthFr(a.stop.t) + '</title></line>' + (+xs - lastLbl > 46 ? '<text class="trk-stop-lbl" x="' + (+xs + 3) + '" y="' + (top + 18) + '">arrêt</text>' : ''); if (+xs - lastLbl > 46) lastLbl = +xs; }
+      if (tlOpt.lv.alert && a.t * 1000 >= x0 && a.t * 1000 <= x1) { const xa = x(mStart(a.t)); g += '<path class="trk-mk alert" d="M' + (xa - 5).toFixed(1) + ',' + (top + 1) + ' h10 l-5,7 z"><title>Début d\'alerte ' + monthFr(a.t) + ' (règles ' + (a.rules.join(', ') || '—') + ') : ' + esc(a.reason || '') + '</title></path>'; }
+      if (tlOpt.lv.stop && a.stop && a.stop.t * 1000 >= x0 && a.stop.t * 1000 <= x1) { const xs = x(mStart(a.stop.t)); g += '<g class="trk-mk stop"><rect x="' + (xs + 1).toFixed(1) + '" y="' + (top + 2) + '" width="38" height="14" rx="7"/><text x="' + (xs + 20).toFixed(1) + '" y="' + (top + 12.5) + '" text-anchor="middle">arrêt</text><title>Arrêt conseillé ' + monthFr(a.stop.t) + '</title></g>'; }
     }
     return g;
+  }
+  /** Bande du suiveur sous la frise : une brique par mois (niveau) et la courbe de l'indice de survie. */
+  function trackStripSvg(rp, T) {
+    if (!rp) return '';
+    const W = 800, H = 46, L = 46, R = tlOpt.price && tlReady(T) ? 52 : 10, x0 = Date.UTC(T.minYear, 0, 1), x1 = Date.UTC(T.maxYear + 1, 0, 1);
+    const x = (t) => L + ((Math.max(x0, Math.min(x1, t)) - x0) / (x1 - x0)) * (W - L - R), LV = F.tracker.LEVELS;
+    const P = rp.points.filter((p) => p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1);
+    if (!P.length) return '';
+    let g = '<text class="tl-tick" x="' + (L - 6) + '" y="14" text-anchor="end">Suiveur</text><text class="tl-tick trk-sub" x="' + (L - 6) + '" y="36" text-anchor="end">indice</text>';
+    for (const p of P) {
+      const d = new Date(p.t * 1000), a = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), b = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
+      g += '<rect class="trk-brick ' + p.level + (tlOpt.lv[p.level] ? '' : ' off') + '" x="' + (a + 0.3).toFixed(1) + '" y="4" width="' + Math.max(0.6, b - a - 0.6).toFixed(1) + '" height="14" rx="1.5"><title>' + monthFr(p.t) + ' : ' + LV[p.level].icon + ' ' + LV[p.level].label + ' · indice ' + p.index + (p.rules.length ? ' · règles ' + p.rules.join(', ') : '') + (p.top ? ' · ' + esc(p.top) : '') + '</title></rect>';
+    }
+    const y = (v) => 24 + ((100 - v) / 100) * 18;
+    g += '<line class="trk-ref" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(40).toFixed(1) + '" y2="' + y(40).toFixed(1) + '"/>';
+    g += '<polyline class="trk-spark" points="' + P.map((p) => x(p.t * 1000).toFixed(1) + ',' + y(p.index).toFixed(1)).join(' ') + '"/>';
+    return '<svg class="tl-svg trk-strip" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Niveau du suiveur et indice de survie, mois par mois">' + g + '</svg>';
   }
   let trackOpen = false;
   function trackerHtml(list, T) {
@@ -5454,6 +5475,11 @@
       if (k === 'track' && ev.target.checked && !trackRpFor(evalFiltered(evalList()).map((x) => x.e)) && trackState.status !== 'run') return runTracker();
       renderEvaluation();
     }
+    if (ev.target.dataset && ev.target.dataset.tlLv) {
+      tlOpt.lv[ev.target.dataset.tlLv] = ev.target.checked;
+      try { localStorage.setItem('forexia.tlLv', JSON.stringify(tlOpt.lv)); } catch (e) { /* stockage indisponible */ }
+      return renderEvaluation();
+    }
     if (id === 'trkWin') trackState.win = +ev.target.value;
     if (id === 'trkSocle') trackState.socle = ev.target.value;
   });
@@ -5482,7 +5508,7 @@
       '<p class="hint">La stratégie marche-t-elle mieux à certaines époques ? Chaque simulation est placée selon ses dates.</p>' +
       '<div class="modal-note">' + T.verdict.map((v) => '<p>' + v + '</p>').join('') + '</div>' +
       (warn.length ? '<div class="banner warn">' + warn.map((w) => '<p>' + w + '</p>').join('') + '</div>' : '') +
-      '<h5>Résultat de chaque simulation selon sa période</h5><p class="hint">Un trait = une simulation (du début à la fin de sa période), en hauteur son résultat.' + (T.eras.some((er) => er.custom) ? ' Bandes colorées : vos époques.' : T.weak ? ' Fond rouge : époque faible ; vert : époque forte.' : '') + ' Numéros violets : grands événements de marché (' + esc(mainPair) + '). <b>Glissez la souris sur la frise pour définir une époque.</b></p>' + tlControlsHtml(T) + timelineSvg(list, T, cap, tlOpt.price && tlReady(T) ? tlData.bars : null, tlOpt.track ? trackRpFor(list) : null) + regimeStripSvg(T) + regimeTableHtml(list, T) +
+      '<h5>Résultat de chaque simulation selon sa période</h5><p class="hint">Un trait = une simulation (du début à la fin de sa période), en hauteur son résultat.' + (T.eras.some((er) => er.custom) ? ' Bandes colorées : vos époques.' : T.weak ? ' Fond rouge : époque faible ; vert : époque forte.' : '') + ' Numéros violets : grands événements de marché (' + esc(mainPair) + '). <b>Glissez la souris sur la frise pour définir une époque.</b></p>' + tlControlsHtml(T) + timelineSvg(list, T, cap, tlOpt.price && tlReady(T) ? tlData.bars : null, tlOpt.track ? trackRpFor(list) : null) + (tlOpt.track ? trackStripSvg(trackRpFor(list), T) : '') + regimeStripSvg(T) + regimeTableHtml(list, T) +
       (T.events.length ? '<details class="ev-legend"><summary>Événements numérotés sur la frise (' + T.events.length + ')</summary><ul class="ev-list">' + T.events.map((e, k) => evLine(e, k + 1)).join('') + '</ul></details>' : '') +
       '<div class="row buttons"><button type="button" class="secondary small" data-ev-open="' + esc(mainPair) + '">📰 Tous les événements de ' + esc(mainPair) + '</button></div>' +
       '<h5>Par année</h5><p class="hint">Résultat médian des simulations dont la période est centrée sur l\'année ; au-dessus, la part de gagnantes.</p>' + yearBarsSvg(T, cap) +

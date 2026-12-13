@@ -338,7 +338,7 @@
     ok: { label: 'Normal', icon: '✅', action: 'Rien à faire.' },
     watch: { label: 'Surveillance', icon: '👀', action: 'Surveiller : une règle est déclenchée ou l\'indice est sous ' + CONTROL.watchBelow + '.' },
     alert: { label: 'Alerte', icon: '🚨', action: 'Alerte : la fenêtre perd de l\'argent, et une règle de résultat (R1 à R3) est confirmée par une autre règle ou par un indice sous 55 (ou l\'indice est sous ' + CONTROL.alertBelow + '). Avertir l\'administrateur.' },
-    stop: { label: 'Arrêt conseillé', icon: '⏹', action: 'Alerte maintenue ' + CONTROL.confirmMonths + ' mois de suite et résultat des 12 derniers mois négatif : mettre le plan en pause.' },
+    stop: { label: 'Arrêt conseillé', icon: '⏹', action: 'Alerte maintenue ' + CONTROL.confirmMonths + ' mois de suite et résultat des 12 derniers mois négatif : mettre le plan en pause. L\'arrêt reste conseillé jusqu\'à une vraie reprise (12 derniers mois positifs, fenêtre gagnante et indice ≥ 70, trois mois de suite).' },
   };
   /** Règles déclenchées et niveau (sans la confirmation dans le temps, gérée par le rejeu). */
   function control(s) {
@@ -375,14 +375,32 @@
     const first = new Date(timeOf(bars[0]) * 1000), last = timeOf(bars[bars.length - 1]);
     for (let d = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 1)); d.getTime() / 1000 <= last + DAY; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) ends.push(Math.min(last, d.getTime() / 1000 - 1));
     if (ends[ends.length - 1] !== last) ends.push(last);
+    // Rejeu séquentiel, comme en réel :
+    // - dès qu'une alerte commence, le socle est figé (les mois en alerte n'entrent pas dans la référence) ;
+    // - un arrêt conseillé reste en place tant que la stratégie n'a pas vraiment récupéré
+    //   (12 derniers mois positifs, fenêtre gagnante et indice ≥ 70, trois mois de suite).
+    const Wsec = (opt.windowMonths || 6) * 30.44 * DAY, userTo = opt.socleTo != null ? opt.socleTo : Infinity;
+    let run = 0, frozen = null, stopped = false, recov = 0;
     for (const at of ends) {
-      const s = survival({ at, trades, months: months.filter((m) => m.t0 <= at), features, windowMonths: opt.windowMonths, socleTo: opt.socleTo, eq });
-      points.push({ t: at, ym: ymOf(at), roll12: s.roll12, index: s.index, state: s.state, ready: s.ready, level: s.control ? s.control.level : 'ok', rules: s.control ? s.control.rules.filter((r) => r.on).map((r) => r.id) : [], top: s.checks && s.checks[0] ? s.checks[0].detail : (s.reason || ''), eq: eq.at(at) });
+      const sTo = frozen != null ? Math.min(frozen, userTo) : (opt.socleTo != null ? opt.socleTo : null);
+      const s = survival({ at, trades, months: months.filter((m) => m.t0 <= at), features, windowMonths: opt.windowMonths, socleTo: sTo, eq });
+      let level = s.control ? s.control.level : 'ok';
+      if (s.ready) {
+        if (stopped) {
+          const good = s.roll12 >= 0 && s.control && !s.control.losing && s.index >= CONTROL.watchBelow;
+          recov = good ? recov + 1 : 0;
+          if (recov >= 3) { stopped = false; recov = 0; run = 0; level = 'watch'; } else level = 'stop';
+        } else if (level === 'alert') {
+          if (frozen == null) frozen = at - Wsec;
+          run++;
+          if (run >= CONTROL.confirmMonths && !(s.roll12 >= 0)) { level = 'stop'; stopped = true; recov = 0; }
+        } else {
+          run = 0;
+          if (level === 'ok') frozen = null;
+        }
+      }
+      points.push({ t: at, ym: ymOf(at), roll12: s.roll12, index: s.index, state: s.state, ready: s.ready, level, frozen: frozen != null, rules: s.control ? s.control.rules.filter((r) => r.on).map((r) => r.id) : [], top: s.checks && s.checks[0] ? s.checks[0].detail : (s.reason || ''), eq: eq.at(at) });
     }
-    // confirmation dans le temps : alerte maintenue → arrêt conseillé
-    let run = 0;
-    // arrêt conseillé : alerte maintenue plusieurs mois ET résultat des 12 derniers mois négatif
-    for (const p of points) { if (p.ready && p.level === 'alert') { run++; if (run >= CONTROL.confirmMonths && !(p.roll12 >= 0)) p.level = 'stop'; } else run = 0; }
     // épisodes d'alerte : passage sous le seuil ; ce qui suit l'alerte dit si elle était justifiée
     const alerts = [], vEnd = points[points.length - 1].eq;
     const after = (p) => {
@@ -403,7 +421,8 @@
       if (ep) { calm = p.level === 'ok' ? calm + 1 : 0; if (calm >= 2) ep = null; }
     }
     const lastAt = points.length ? points[points.length - 1].t : null;
-    const current = lastAt != null ? survival({ at: lastAt, trades, months, features, windowMonths: opt.windowMonths, socleTo: opt.socleTo, eq }) : null;
+    const current = lastAt != null ? survival({ at: lastAt, trades, months, features, windowMonths: opt.windowMonths, socleTo: frozen != null ? Math.min(frozen, userTo) : opt.socleTo, eq }) : null;
+    if (current && points.length) current.level = points[points.length - 1].level;
     return { months, points, trades, features, alerts, current };
   }
 
