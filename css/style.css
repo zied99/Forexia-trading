@@ -1265,3 +1265,12 @@ table.eval.batch-table td.name { white-space: normal; max-width: 220px; min-widt
 .tl-svg .tl-era-label.socle { fill: #1d5fae; opacity: 1; }
 .era-socle-pick { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
 .era-table tr.era-is-socle td:first-child b::before { content: '★ '; color: #2b7bd6; }
+/* courbe des 4 niveaux du suiveur */
+.tl-svg .trk-lvl { stroke: var(--border, #d8dee8); stroke-width: .7; stroke-dasharray: 2 3; }
+.tl-svg .trk-lvl-t { font-size: 9px; }
+.tl-svg .trk-lvl-t.ok { fill: #2f9e63; } .tl-svg .trk-lvl-t.watch { fill: #c48a0a; } .tl-svg .trk-lvl-t.alert { fill: #d03b3b; } .tl-svg .trk-lvl-t.stop { fill: #334155; }
+.tl-svg .trk-step { stroke-width: 3; stroke-linecap: butt; }
+.tl-svg .trk-step.ok { stroke: #3fb37a; } .tl-svg .trk-step.watch { stroke: #f0b429; } .tl-svg .trk-step.alert { stroke: #e05252; } .tl-svg .trk-step.stop { stroke: #334155; }
+.tl-svg .trk-step.off { stroke: #c9cfd8; }
+.tl-svg .trk-step-v { stroke: #9aa5b4; stroke-width: 1; }
+:root[data-theme="dark"] .tl-svg .trk-step.stop { stroke: #94a3b8; } :root[data-theme="dark"] .tl-svg .trk-lvl-t.stop { fill: #94a3b8; }

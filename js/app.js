@@ -5357,14 +5357,14 @@
   /** Bande du suiveur sous la frise : une brique par mois (niveau) et la courbe de l'indice de survie. */
   function trackStripSvg(rp, T) {
     if (!rp) return '';
-    const W = 800, H = 46, L = 46, R = tlOpt.price && tlReady(T) ? 52 : 10, x0 = Date.UTC(T.minYear, 0, 1), x1 = Date.UTC(T.maxYear + 1, 0, 1);
+    const W = 800, H = 74, L = 46, R = tlOpt.price && tlReady(T) ? 52 : 10, x0 = Date.UTC(T.minYear, 0, 1), x1 = Date.UTC(T.maxYear + 1, 0, 1);
     const x = (t) => L + ((Math.max(x0, Math.min(x1, t)) - x0) / (x1 - x0)) * (W - L - R), LV = F.tracker.LEVELS;
     const P = rp.points.filter((p) => p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1);
     if (!P.length) return '';
     const P0 = rp.socleRanges ? [] : rp.points.filter((p) => !p.ready && p.t * 1000 >= x0 && p.t * 1000 <= x1 && p.t < P[0].t);
     let g = '<text class="tl-tick" x="' + (L - 6) + '" y="14" text-anchor="end">Suiveur</text>' +
-      '<g class="trk-info" data-trk-info="1"><circle cx="' + (L - 40) + '" cy="32.5" r="6"/><text x="' + (L - 40) + '" y="36" text-anchor="middle">i</text><title>Comment l\'indice est construit (cliquer)</title></g>' +
-      '<text class="tl-tick trk-sub" x="' + (L - 6) + '" y="36" text-anchor="end">indice</text>';
+      '<g class="trk-info" data-trk-info="1"><circle cx="' + (L - 38) + '" cy="47" r="6"/><text x="' + (L - 38) + '" y="50.5" text-anchor="middle">i</text><title>Comment l\'indice est construit (cliquer)</title></g>' +
+      '';
     // mois du socle : la référence, pas encore jugée
     if (P0.length) {
       const d0 = new Date(P0[0].t * 1000), a = x(Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), 1)), d1 = new Date(P[0].t * 1000), b = x(Date.UTC(d1.getUTCFullYear(), d1.getUTCMonth(), 1));
@@ -5387,14 +5387,21 @@
       const d = new Date(p.t * 1000), a = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), b = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
       g += '<rect class="trk-brick ' + p.level + (tlOpt.lv[p.level] ? '' : ' off') + '" x="' + (a + 0.3).toFixed(1) + '" y="4" width="' + Math.max(0.6, b - a - 0.6).toFixed(1) + '" height="14" rx="1.5"><title>' + monthFr(p.t) + ' : ' + LV[p.level].icon + ' ' + LV[p.level].label + ' · indice ' + p.index + (p.rules.length ? ' · règles ' + p.rules.join(', ') : '') + (p.top ? ' · ' + esc(p.top) : '') + '</title></rect>';
     }
-    const y = (v) => 24 + ((100 - v) / 100) * 18;
-    g += '<line class="trk-ref" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(40).toFixed(1) + '" y2="' + y(40).toFixed(1) + '"/>';
-    // courbe coupée là où le suiveur ne juge pas (mois du socle)
-    const segs = []; let cur = [];
-    P.forEach((p, k) => { if (k && p.t - P[k - 1].t > 40 * 86400) { segs.push(cur); cur = []; } cur.push(p); });
-    if (cur.length) segs.push(cur);
-    segs.forEach((S) => { g += '<polyline class="trk-spark" points="' + S.map((p) => x(p.t * 1000).toFixed(1) + ',' + y(p.index).toFixed(1)).join(' ') + '"/>'; });
-    return '<svg class="tl-svg trk-strip" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Niveau du suiveur et indice de survie, mois par mois">' + g + '</svg>' + (trackInfoOpen ? trackInfoHtml() : '');
+    // courbe des 4 niveaux : 1 normal, 0,75 surveillance, 0,25 alerte, 0 arrêt conseillé
+    const VAL = { ok: 1, watch: 0.75, alert: 0.25, stop: 0 }, y = (v) => 28 + (1 - v) * 40;
+    ['ok', 'watch', 'alert', 'stop'].forEach((k) => {
+      g += '<line class="trk-lvl ' + k + '" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(VAL[k]).toFixed(1) + '" y2="' + y(VAL[k]).toFixed(1) + '"/>' +
+        '<text class="tl-tick trk-lvl-t ' + k + '" x="' + (L - 6) + '" y="' + (y(VAL[k]) + 3).toFixed(1) + '" text-anchor="end">' + String(VAL[k]).replace('.', ',') + '<title>' + LV[k].icon + ' ' + LV[k].label + '</title></text>';
+    });
+    // en marches : un palier par mois, coupé là où le suiveur ne juge pas (mois du socle)
+    let prev = null;
+    for (const p of P) {
+      const d = new Date(p.t * 1000), a = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)), b = x(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)), yy = y(VAL[p.level]);
+      if (prev && p.t - prev.t < 40 * 86400 && prev.level !== p.level) g += '<line class="trk-step-v" x1="' + a.toFixed(1) + '" x2="' + a.toFixed(1) + '" y1="' + y(VAL[prev.level]).toFixed(1) + '" y2="' + yy.toFixed(1) + '"/>';
+      g += '<line class="trk-step ' + p.level + (tlOpt.lv[p.level] ? '' : ' off') + '" x1="' + a.toFixed(1) + '" x2="' + b.toFixed(1) + '" y1="' + yy.toFixed(1) + '" y2="' + yy.toFixed(1) + '"><title>' + monthFr(p.t) + ' : ' + LV[p.level].icon + ' ' + LV[p.level].label + ' (' + String(VAL[p.level]).replace('.', ',') + ') · indice de survie ' + p.index + '</title></line>';
+      prev = p;
+    }
+    return '<svg class="tl-svg trk-strip" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Niveau du suiveur mois par mois">' + g + '</svg>' + (trackInfoOpen ? trackInfoHtml() : '');
   }
   let trackInfoOpen = false;
   function trackInfoHtml() {
@@ -5403,8 +5410,9 @@
       '<p>Chaque fin de mois, le suiveur compare les <b>' + win + ' derniers mois</b> (la fenêtre) au <b>socle</b> : ce que faisait la stratégie avant. ' + (socleEras().length ? 'Ici, le socle est <b>celui que vous avez choisi</b> : vos époques ★ (' + socleEras().map((er) => esc(er.name)).join(', ') + '). Il reste fixe ; les mois du socle ne sont pas jugés.' : 'Sans choix de votre part, le socle est tout ce qui précède la fenêtre, figé dès la première alerte pour que des pertes ne deviennent jamais « normales ». Vous pouvez le choisir vous-même : cochez « Socle du suiveur » sur vos époques.') + '</p>' +
       '<p>Chaque contrôle donne une note de 0 à 100 (100 : comme dans le socle ; 0 : presque jamais vu dans le socle). L\'indice est la <b>moyenne pondérée</b> des notes disponibles :</p><table class="eval trk-parts"><tbody>' +
       TR.INDEX_PARTS.map((x) => '<tr><td class="l">' + x.fam + '</td><td class="l"><b>' + esc(x.label) + '</b><br><small class="hint">' + esc(x.text) + '</small></td><td>' + x.w + '</td></tr>').join('') +
-      '</tbody></table><p>Un résultat très anormal ne peut pas être compensé par le reste : l\'indice est alors plafonné à 45, ou à 30. Lecture : <b>70 à 100</b> vivante, <b>40 à 70</b> fragile, <b>sous 40</b> en train de mourir (ligne rouge pointillée).</p>' +
-      '<p>Les couleurs de la bande viennent du <b>mécanisme de contrôle</b>, qui ajoute à l\'indice les règles R1 à R5 et une confirmation dans le temps : ' + ['watch', 'alert', 'stop'].map((k) => TR.LEVELS[k].icon + ' <b>' + TR.LEVELS[k].label + '</b> : ' + esc(TR.LEVELS[k].action)).join(' ') + '</p></div>';
+      '</tbody></table><p>Un résultat très anormal ne peut pas être compensé par le reste : l\'indice est alors plafonné à 45, ou à 30. Lecture : <b>70 à 100</b> vivante, <b>40 à 70</b> fragile, <b>sous 40</b> en train de mourir. L\'indice de chaque mois s\'affiche au survol de la bande.</p>' +
+      '<p>Les couleurs de la bande viennent du <b>mécanisme de contrôle</b>, qui ajoute à l\'indice les règles R1 à R5 et une confirmation dans le temps : ' + ['watch', 'alert', 'stop'].map((k) => TR.LEVELS[k].icon + ' <b>' + TR.LEVELS[k].label + '</b> : ' + esc(TR.LEVELS[k].action)).join(' ') + '</p>' +
+      '<p><b>La courbe sous la bande</b> montre ce niveau, mois par mois, en marches : <b>1</b> normal, <b>0,75</b> surveillance, <b>0,25</b> alerte, <b>0</b> arrêt conseillé. Elle est coupée pendant les mois du socle, qui ne sont pas jugés.</p></div>';
   }
   let trackOpen = false;
   function trackerHtml(list, T) {
@@ -5439,7 +5447,8 @@
     try {
       evalNoRecord = true;
       // perte maximale et retraits coupés : on observe la stratégie elle-même, pas l'arrêt du compte
-      const st = await rerunEntry(tg.e, dateOf(tg.from), dateOf(tg.to), '', false, { maxLossPct: 0, withdraw: { on: false } });
+      // jusqu'à aujourd'hui (et pas seulement jusqu'à la fin des simulations) : le suiveur juge aussi les derniers mois
+      const st = await rerunEntry(tg.e, dateOf(tg.from), new Date(), '', false, { maxLossPct: 0, withdraw: { on: false } });
       evalNoRecord = false;
       if (!st || !lastRunCtx) throw new Error($('formError').textContent || 'simulation impossible');
       const c = lastRunCtx, r = c.result, T0 = F.advisor.timeline(list, activeEras());
