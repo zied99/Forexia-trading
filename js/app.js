@@ -5246,12 +5246,13 @@
     }).catch((e) => { if (tlData.key === key) { tlData.loading = false; tlData.err = e.message || String(e); } })
       .finally(() => { if (!$('evalModal').hidden && evalView === 'time') renderEvaluation(); });
   }
-  function tlControlsHtml(T) {
+  function tlControlsHtml(T, list) {
     if (tlOpt.price || tlOpt.reg) tlEnsure(T);
     const st = tlData.key === tlKey(T) ? (tlData.loading ? ' <span class="hint">⏳ chargement des cours de ' + esc(T.pair) + '…</span>' : tlData.err ? ' <span class="val ko">Cours indisponibles : ' + esc(tlData.err) + '</span>' : tlData.bars ? ' <span class="hint">Cours : ' + esc(tlData.src) + '</span>' : '') : '';
     return '<div class="tl-opts"><label><input type="checkbox" id="tlPrice"' + (tlOpt.price ? ' checked' : '') + '> Superposer le cours de ' + esc(T.pair) + '</label>' +
       '<label><input type="checkbox" id="tlReg"' + (tlOpt.reg ? ' checked' : '') + '> Régimes de marché</label>' +
-      '<label><input type="checkbox" id="tlTrack"' + (tlOpt.track ? ' checked' : '') + '> Indices du suiveur</label>' + (tlOpt.track && trackState.status === 'run' ? ' <span class="hint">⏳ suiveur en cours…</span>' : '') + (tlOpt.price || tlOpt.reg ? st : '') + '</div>' +
+      '<label><input type="checkbox" id="tlTrack"' + (tlOpt.track ? ' checked' : '') + '> Indices du suiveur</label>' +
+      (trackState.status === 'run' ? ' <span class="hint">⏳ suiveur en cours…</span>' : '<button type="button" class="primary small" id="tlTrackRun" title="Simule la stratégie en continu jusqu\'à aujourd\'hui puis rejoue le suiveur mois par mois">🩺 ' + (trackRpFor(list || []) ? 'Relancer' : 'Lancer') + ' le suiveur</button>') + (tlOpt.price || tlOpt.reg ? st : '') + '</div>' +
       (tlOpt.track ? '<div class="tl-lv-pick"><span class="hint">Niveaux du suiveur à montrer :</span>' + ['ok', 'watch', 'alert', 'stop'].map((k) => '<label class="lv-chip ' + k + '"><input type="checkbox" data-tl-lv="' + k + '"' + (tlOpt.lv[k] ? ' checked' : '') + '><i></i>' + F.tracker.LEVELS[k].label + '</label>').join('') + '</div>' : '');
   }
   /** Courbe du cours (échelle à droite) dans la zone de la frise. */
@@ -5299,6 +5300,7 @@
   }
 
   let trackState = { key: '', status: '', res: null, err: '', win: 6, socle: '' };
+  let barSortTime = false; // barres de « Résultat de chaque simulation » dans l'ordre du temps (bouton Tri)
   /** Stratégie suivie : la plus fréquente des simulations affichées (sa simulation la plus récente sert de modèle). */
   function trackTarget(list) {
     const L = list.filter((e) => e.strategy && e.config && e.from && e.to);
@@ -5579,7 +5581,7 @@
       '<p class="hint">La stratégie marche-t-elle mieux à certaines époques ? Chaque simulation est placée selon ses dates.</p>' +
       '<div class="modal-note">' + T.verdict.map((v) => '<p>' + v + '</p>').join('') + '</div>' +
       (warn.length ? '<div class="banner warn">' + warn.map((w) => '<p>' + w + '</p>').join('') + '</div>' : '') +
-      '<h5>Résultat de chaque simulation selon sa période</h5><p class="hint">Un trait = une simulation (du début à la fin de sa période), en hauteur son résultat.' + (T.eras.some((er) => er.custom) ? ' Bandes colorées : vos époques.' : T.weak ? ' Fond rouge : époque faible ; vert : époque forte.' : '') + ' Numéros violets : grands événements de marché (' + esc(mainPair) + '). <b>Glissez la souris sur la frise pour définir une époque.</b></p>' + tlControlsHtml(T) + timelineSvg(list, T, cap, tlOpt.price && tlReady(T) ? tlData.bars : null, tlOpt.track ? trackRpFor(list) : null) + (tlOpt.track ? trackStripSvg(trackRpFor(list), T) : '') + regimeStripSvg(T) + regimeTableHtml(list, T) +
+      '<h5>Résultat de chaque simulation selon sa période</h5><p class="hint">Un trait = une simulation (du début à la fin de sa période), en hauteur son résultat.' + (T.eras.some((er) => er.custom) ? ' Bandes colorées : vos époques.' : T.weak ? ' Fond rouge : époque faible ; vert : époque forte.' : '') + ' Numéros violets : grands événements de marché (' + esc(mainPair) + '). <b>Glissez la souris sur la frise pour définir une époque.</b></p>' + tlControlsHtml(T, list) + timelineSvg(list, T, cap, tlOpt.price && tlReady(T) ? tlData.bars : null, tlOpt.track ? trackRpFor(list) : null) + (tlOpt.track ? trackStripSvg(trackRpFor(list), T) : '') + regimeStripSvg(T) + regimeTableHtml(list, T) +
       (T.events.length ? '<details class="ev-legend"><summary>Événements numérotés sur la frise (' + T.events.length + ')</summary><ul class="ev-list">' + T.events.map((e, k) => evLine(e, k + 1)).join('') + '</ul></details>' : '') +
       '<div class="row buttons"><button type="button" class="secondary small" data-ev-open="' + esc(mainPair) + '">📰 Tous les événements de ' + esc(mainPair) + '</button></div>' +
       '<h5>Par année</h5><p class="hint">Résultat médian des simulations dont la période est centrée sur l\'année ; au-dessus, la part de gagnantes.</p>' + yearBarsSvg(T, cap) +
@@ -5606,6 +5608,8 @@
   }
   $('evalBody').addEventListener('click', (ev) => {
     if (ev.target.closest('[data-trk-info]')) { trackInfoOpen = !trackInfoOpen; return renderEvaluation(); }
+    if (ev.target.closest('#runsSort')) { barSortTime = !barSortTime; return renderEvaluation(); }
+    if (ev.target.closest('#tlTrackRun')) { if (!tlOpt.track) { tlOpt.track = true; try { localStorage.setItem('forexia.tlTrack', '1'); } catch (e) { /* stockage indisponible */ } } return runTracker(); }
     const b = ev.target.closest('[data-time-lot],[data-time-ana],#tlRun,#trkRun');
     if (!b) return;
     if (b.id === 'trkRun') return runTracker();
@@ -6277,7 +6281,8 @@
   function renderEvalCharts(list, filtered) {
     const A = F.advisor.analyze(list), G = A.groups;
     $('evalBody').innerHTML = (filtered ? '<p class="eval-count">Graphiques sur les ' + list.length + ' simulations affichées (filtres appliqués).</p>' : '') + spacingHtml(list) +
-      '<section class="eval-chart"><div class="runs-head"><div><h4>Résultat de chaque simulation</h4><p class="hint">Dans l\'ordre où elles ont été lancées ; survolez une barre pour le détail.</p></div><div class="runs-side">' + winDonut(list) + (evalBatch ? '' : batchSaveButton('chartSaveBatch')) + '</div></div><div id="evalRunsChart"></div>' +
+      '<section class="eval-chart"><div class="runs-head"><div><h4>Résultat de chaque simulation</h4><p class="hint">' + (barSortTime ? 'Rangées dans l\'ordre du temps (date de début) ; le numéro reste celui du lancement.' : 'Dans l\'ordre où elles ont été lancées') + ' ; survolez une barre pour le détail.</p></div><div class="runs-side">' + winDonut(list) +
+        '<button type="button" class="secondary small' + (barSortTime ? ' on' : '') + '" id="runsSort" title="Ranger les barres dans l\'ordre du temps, ou revenir à l\'ordre de lancement">⇅ Tri : ' + (barSortTime ? 'chronologique' : 'ordre de lancement') + '</button>' + (evalBatch ? '' : batchSaveButton('chartSaveBatch')) + '</div></div><div id="evalRunsChart"></div>' +
       checkToolsHtml(list) + '</section>' + timeSectionHtml(list) +
       '<p class="hint">Les barres ci-dessous montrent le résultat <b>médian</b> (la moitié des simulations fait mieux, l\'autre moins bien) : un résultat extrême ne fausse pas la comparaison. La moyenne est dans l\'info-bulle.</p>' +
       '<div class="eval-charts-grid">' +
@@ -6294,24 +6299,28 @@
     if (clipped) $('evalRunsChart').insertAdjacentHTML('beforebegin', '<p class="hint">' + clipped + ' barre' + (clipped > 1 ? 's coupées' : ' coupée') + ' à ±' + Math.round(cap) + ' % (résultat extrême, valeur exacte au survol).</p>');
     const clip = (v) => Math.max(-cap, Math.min(cap, v));
     // simulation prolongée : barre pleine = résultat d'origine, pointillé = résultat après prolongation (vert rattrapé, bleu non)
+    // ordre des barres : de lancement (par défaut) ou chronologique (bouton « Tri ») ; les numéros restent ceux du lancement
+    const order = list.map((e, i) => i);
+    if (barSortTime) order.sort((i, j) => String(list[i].from).localeCompare(String(list[j].from)) || String(list[i].to).localeCompare(String(list[j].to)) || i - j);
+    const runs = order.map((i) => list[i]);
     F.chart.mountBars($('evalRunsChart'), {
-      labels: list.map((e, i) => '#' + (i + 1)), values: list.map((e) => clip(e.extended ? e.extended.returnPct : e.returnPct)), format: (v) => num1.format(v) + ' %', height: 200,
-      ghosts: list.map((e, i) => {
+      labels: runs.map((e, i) => '#' + (order[i] + 1)), values: runs.map((e) => clip(e.extended ? e.extended.returnPct : e.returnPct)), format: (v) => num1.format(v) + ' %', height: 200,
+      ghosts: runs.map((e, i) => {
         // aperçu d'une amélioration pas encore ajoutée : pointillé sur la barre ciblée
         const pv = improveCtx && improveCtx.kind === 'sel' && improveCtx.after ? improveCtx.T.findIndex((c) => c.e.key === e.key) : -1;
         if (pv >= 0) { const v = improveCtx.after[pv].returnPct; return { i: i, value: clip(v), kind: (v > 0 ? 'up' : 'blue') + ' preview' }; }
         return e.extended ? { i: i, value: clip(e.returnPct), kind: e.returnPct > 0 ? 'up' : 'blue' } : null;
       }).filter(Boolean),
-      pending: list.findIndex((e) => e.key === checkCurrentKey),
-      selected: list.map((e, i) => (barSel.has(e.key) ? i : -1)).filter((i) => i >= 0),
+      pending: runs.findIndex((e) => e.key === checkCurrentKey),
+      selected: runs.map((e, i) => (barSel.has(e.key) ? i : -1)).filter((i) => i >= 0),
       // clic : une simulation ; Ctrl / Cmd + clic : ajouter ou retirer ; Maj + clic ou glisser : une plage
       onBarClick: (i, ev) => {
-        const k = list[i].key, now = Date.now();
+        const k = runs[i].key, now = Date.now();
         // double-clic (2 clics sur la même barre en moins de 0,4 s) : rechargement sur l'écran principal
-        if (lastBarClick.k === k && now - lastBarClick.t < 400) { lastBarClick = { k: '', t: 0 }; return reloadToMain(list[i]); }
+        if (lastBarClick.k === k && now - lastBarClick.t < 400) { lastBarClick = { k: '', t: 0 }; return reloadToMain(runs[i]); }
         lastBarClick = { k: k, t: now };
         if (ev && (ev.ctrlKey || ev.metaKey)) { if (barSel.has(k)) barSel.delete(k); else barSel.add(k); }
-        else if (ev && ev.shiftKey && barLast >= 0) { for (let j = Math.min(barLast, i); j <= Math.max(barLast, i); j++) barSel.add(list[j].key); }
+        else if (ev && ev.shiftKey && barLast >= 0) { for (let j = Math.min(barLast, i); j <= Math.max(barLast, i); j++) barSel.add(runs[j].key); }
         else barSel = barSel.size === 1 && barSel.has(k) ? new Set() : new Set([k]);
         barLast = i;
         if (improveWhere === 'panel') { improveHtml = ''; improveCtx = null; }
@@ -6320,22 +6329,22 @@
         setTimeout(() => { if (lastBarClick.k === k && barSel.size && $('barPanel') && !$('evalModal').hidden) $('barPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, 450);
       },
       // double-clic : la simulation est rechargée sur l'écran principal (stratégie, réglages, période) et relancée
-      onBarDblClick: (i) => reloadToMain(list[i]),
+      onBarDblClick: (i) => reloadToMain(runs[i]),
       onBarRange: (a, b, ev) => {
         if (!(ev && (ev.ctrlKey || ev.metaKey))) barSel = new Set();
-        for (let j = a; j <= b; j++) barSel.add(list[j].key);
+        for (let j = a; j <= b; j++) barSel.add(runs[j].key);
         barLast = b;
         renderEvaluation();
         if ($('barPanel')) $('barPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       },
       // nombre de mois de test au-dessus de chaque barre
       // gain au-dessus de chaque barre, durée en petit au-dessus
-      topLabels: list.map((e) => {
+      topLabels: runs.map((e) => {
         const m = Math.max(1, Math.round(durationDays(e.from, e.to) / 30.4375)), v = e.returnPct, a = Math.abs(v);
         const g = (a < 0.005 ? '0' : signed(v, a < 10 ? num1 : new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }))) + ' %';
         return { long: g, short: a >= 100 ? (v > 0 ? '+' : '−') + Math.round(a) : g.replace(' %', ''), cls: v > 0 ? 'pos' : v < 0 ? 'neg' : '', sub: m + ' mois', subShort: m + 'm' };
       }),
-      titles: list.map((e, i) => '#' + (i + 1) + ' ' + e.name + ' · ' + e.pair + ' · capital ' + money.format(e.capital) + ' · ' + (e.extended ? 'origine ' + frDate(e.extended.from) + ' → ' + frDate(e.extended.to) +
+      titles: runs.map((e, i) => '#' + (order[i] + 1) + ' ' + e.name + ' · ' + e.pair + ' · capital ' + money.format(e.capital) + ' · ' + (e.extended ? 'origine ' + frDate(e.extended.from) + ' → ' + frDate(e.extended.to) +
         (e.extended.capital && e.extended.capital !== e.capital ? ' avec ' + money.format(e.extended.capital) : '') + ' : ' + pctTxt(e.extended.returnPct) + ' ; ' + changeLabel(e) + ' (' + frDate(e.from) + ' → ' + frDate(e.to) + ') : ' : frDate(e.from) + ' → ' + frDate(e.to) + ' : ') +
         pctTxt(e.returnPct) + ', drawdown −' + num1.format(e.maxDrawdownPct) + ' %'),
       ariaLabel: 'Résultat de chaque simulation',
