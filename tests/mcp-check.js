@@ -6,7 +6,11 @@ const fs = require('fs');
 const os = require('os');
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'forexia-mcp-'));
-const srv = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'forexia-mcp.js')], { env: Object.assign({}, process.env, { FOREXIA_MCP_DATA: dataDir }), stdio: ['pipe', 'pipe', 'inherit'] });
+// Isolé du PC : sans cela, le serveur lit le vrai code d'appairage (%APPDATA%\Forexia\bridge.json) et synchronise
+// les données de test avec la vraie passerelle de l'utilisateur. APPDATA vide, passerelle sur un port fermé.
+const isolatedEnv = Object.assign({}, process.env, { FOREXIA_MCP_DATA: dataDir, APPDATA: dataDir, FOREXIA_BRIDGE_URL: 'http://127.0.0.1:9' });
+delete isolatedEnv.FOREXIA_BRIDGE_TOKEN;
+const srv = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'forexia-mcp.js')], { env: isolatedEnv, stdio: ['pipe', 'pipe', 'inherit'] });
 let buf = '', id = 0;
 const waiting = new Map();
 srv.stdout.on('data', (c) => {
@@ -311,7 +315,8 @@ const SYN = { pair: 'EUR/USD', source: 'synthetic', dateFrom: '2019-01-01', date
     const { spawn: sp, execFileSync } = require('child_process');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'forexia-br-')), port = 18000 + Math.floor(Math.random() * 2000);
     let br;
-    try { br = sp('python3', [path.join(__dirname, '..', 'bridge', 'forexia_bridge.py'), '--port', String(port), '--db', path.join(tmp, 'f.db')], { env: Object.assign({}, process.env, { APPDATA: tmp }), stdio: ['ignore', 'pipe', 'ignore'] }); }
+    // sous Windows, « python3 » est souvent le raccourci du Microsoft Store (muet) : on prend « python »
+    try { br = sp(process.platform === 'win32' ? 'python' : 'python3', [path.join(__dirname, '..', 'bridge', 'forexia_bridge.py'), '--port', String(port), '--db', path.join(tmp, 'f.db')], { env: Object.assign({}, process.env, { APPDATA: tmp }), stdio: ['ignore', 'pipe', 'ignore'] }); }
     catch (e) { console.log('       (python3 absent : test passé)'); return; }
     const token = await new Promise((res, rej) => { let out = ''; br.stdout.on('data', (c) => { out += c; const m = /appairage : (\S+)/.exec(out); if (m) res(m[1]); }); br.on('error', rej); setTimeout(() => rej(new Error('passerelle muette')), 8000); });
     try {
@@ -344,6 +349,15 @@ const SYN = { pair: 'EUR/USD', source: 'synthetic', dateFrom: '2019-01-01', date
     await call('note_add', { text: 'Levier 20 : plus de pertes que levier 10 sur les mêmes périodes', tags: ['levier'], refs: [B1, B2] });
     await call('note_add', { text: 'Le filtre EMA 200 aide surtout avant 2008', tags: ['époques'] });
     ok((await call('note_list', { tag: 'levier' })).length === 1 && (await call('note_list', { query: 'ema' })).length === 1);
+  });
+  await test('archive_fx : archiver, lister les archivés, désarchiver', async () => {
+    const a = await call('archive_fx', { id: FXID });
+    ok(a.changed.length === 1 && a.changed[0].archived === true && !a.missing.length, JSON.stringify(a));
+    ok((await call('list_fx', { archived: true })).some((f) => f.id === FXID && f.archived));
+    ok(!(await call('list_fx', {})).some((f) => f.id === FXID));
+    const b = await call('archive_fx', { ids: [FXID, 'inconnu'], archived: false });
+    ok(b.changed[0].archived === false && b.missing[0] === 'inconnu', JSON.stringify(b));
+    ok((await call('list_fx', {})).some((f) => f.id === FXID));
   });
   await test('delete_fx / delete_batch', async () => {
     ok((await call('delete_fx', { id: FXID })).deleted === 'Plan prudent');

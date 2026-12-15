@@ -128,7 +128,7 @@ comprendre les pertes, choisir la manière de retirer, le capital et la durée. 
 | `simulate_withdrawal` / `compare_withdrawals` | « Resimuler avec un retrait » et « Comparer » : la meilleure manière de retirer sur les mêmes simulations. |
 | `save_withdraw_mechanic` / `list_withdraw_mechanics` | Mécaniques de retrait enregistrées. |
 | `build_fx` / `fx_projection` | FX à partir d'un batch et d'une mécanique : durée recommandée, scénarios en €, revenu, capital au bout d'un an avec / sans retrait, risque 1–7, score de confiance ; projection pour un capital et un scénario (le point à glisser). |
-| `list_fx` / `get_fx` / `save_fx` / `rename_fx` / `delete_fx` | FX enregistrés ; `save_fx` garde un candidat de `mine_fx` (et sa stratégie créée). |
+| `list_fx` / `get_fx` / `save_fx` / `rename_fx` / `archive_fx` / `delete_fx` | FX enregistrés ; `save_fx` garde un candidat de `mine_fx` (et sa stratégie créée) ; `archive_fx` archive ou désarchive (onglet « Archivés » de la page), puis `forexia_sync` push. |
 | `mine_fx` | Le chercheur de FX : budget, risque, confiance, durée en mois, revenu, levier jusqu'à 1:500, paire ou toutes, manières de retirer ; crée aussi des variantes de stratégies. |
 | `note_add` / `note_list` | Carnet de déductions de l'agent, relu d'une itération à l'autre. |
 | `strategy_notes` / `strategy_note_add` | Notes de l'utilisateur par stratégie (bouton « 📝 Notes » de l'Évaluation) : à lire avant de travailler une stratégie ; l'agent peut y laisser une conclusion (signée « agent »). |
@@ -199,7 +199,7 @@ Le dossier [`agent/`](../agent/README.md) contient un projet complet pour un age
 | Analyse temporelle, époques, événements de marché | `time_analysis`, `get_eras`, `set_eras`, `market_events` |
 | Analyseur, Appliquer à tout le batch, Analyseur d'époque | `analyze_simulation`, `apply_proposal`, `era_analysis` |
 | Resimuler avec un retrait, mécaniques, comparer (aussi par époque) | `simulate_withdrawal`, `compare_withdrawals`, `save_withdraw_mechanic`, `list_withdraw_mechanics`, `vary_batch` `withdraw` |
-| FX : enregistrer, cartes, capital, point à glisser, renommer | `build_fx`, `list_fx`, `get_fx`, `fx_projection`, `rename_fx`, `delete_fx` |
+| FX : enregistrer, cartes, capital, point à glisser, renommer | `build_fx`, `list_fx`, `get_fx`, `fx_projection`, `rename_fx`, `archive_fx`, `delete_fx` |
 | Chercheur de FX | `mine_fx`, `save_fx` |
 | Tester sur d'autres paires | `test_other_pairs`, `vary_batch` `pair` |
 | EA MT5 : générer, déployer, tester, calendrier | `generate_ea`, `mt5_deploy_ea`, `mt5_run_test`, `mt5_status`, `mt5_export_calendar` |

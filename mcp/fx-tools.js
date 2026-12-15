@@ -457,7 +457,15 @@ module.exports = function fxTools(ctx) {
   const idOf = (x) => (x && (x.id || x.key || x.name)) || JSON.stringify(x);
   let deadIds = new Set(); // suppressions faites dans la page (clé « forexia.syncTomb » de la base)
   let curKey = '';
-  function union(a, b) { const map = new Map(); (a || []).forEach((x) => map.set(idOf(x), x)); (b || []).forEach((x) => map.set(idOf(x), x)); return [...map.values()].filter((x) => !deadIds.has(curKey + '|' + idOf(x))); }
+  // Date de la dernière modification d'un élément (archivage, renommage…) : la même règle que la page (js/app.js, itemTime)
+  const itemTime = (x) => (x && typeof x === 'object' ? [x.editedAt, x.archivedAt, x.savedAt, x.updatedAt].reduce((m, t) => (typeof t === 'string' && t > m ? t : m), '') : '');
+  /** Réunion de deux listes ; pour un même élément, la copie modifiée le plus récemment l'emporte (à égalité : « b »). */
+  function union(a, b) {
+    const map = new Map();
+    (a || []).forEach((x) => map.set(idOf(x), x));
+    (b || []).forEach((x) => { const o = map.get(idOf(x)); map.set(idOf(x), o !== undefined && itemTime(o) > itemTime(x) ? o : x); });
+    return [...map.values()].filter((x) => !deadIds.has(curKey + '|' + idOf(x)));
+  }
 
   // Ce que l'utilisateur a mis en place dans la page et attend aussi de l'agent (rappelé par fx_method)
   const NOTIONS = [
@@ -839,7 +847,26 @@ module.exports = function fxTools(ctx) {
     },
     {
       name: 'rename_fx', description: 'Renomme un FX enregistré.', inputSchema: obj({ id: { type: 'string' }, name: { type: 'string' } }, ['id', 'name']),
-      handler: async (a) => { const l = fxs.get(), f = l.find((x) => x.id === a.id || x.name === a.id) || fail('FX introuvable.'); f.name = String(a.name).slice(0, 80); fxs.set(l); return { id: f.id, name: f.name }; },
+      handler: async (a) => { const l = fxs.get(), f = l.find((x) => x.id === a.id || x.name === a.id) || fail('FX introuvable.'); f.name = String(a.name).slice(0, 80); f.editedAt = new Date().toISOString(); fxs.set(l); return { id: f.id, name: f.name }; },
+    },
+    {
+      name: 'archive_fx',
+      description: 'Archive (met de côté, sans supprimer : onglet « 🗄 Archivés » de la page) ou désarchive un ou plusieurs FX. Ne change rien d\'autre au FX. Puis forexia_sync push pour que la page le voie.',
+      inputSchema: obj({ ids: { type: 'array', items: { type: 'string' }, description: 'ids (ou noms exacts) des FX' }, id: { type: 'string', description: 'un seul FX (à la place de ids)' }, archived: { type: 'boolean', description: 'true (défaut) : archiver ; false : remettre avec les FX actifs' } }),
+      handler: async (a) => {
+        const want = (a.ids && a.ids.length ? a.ids : a.id ? [a.id] : []).map(String);
+        if (!want.length) fail('Donnez id ou ids.');
+        const on = a.archived !== false, now = new Date().toISOString(), l = fxs.get(), done = [], missing = [];
+        for (const w of want) {
+          const f = l.find((x) => x.id === w) || l.find((x) => x.name === w);
+          if (!f) { missing.push(w); continue; }
+          if (!!f.archived !== on) { f.archived = on; if (on) f.archivedAt = now; else delete f.archivedAt; }
+          f.editedAt = now; // cette copie l'emporte à la fusion avec la page
+          done.push({ id: f.id, name: f.name, archived: on });
+        }
+        if (done.length) fxs.set(l);
+        return { changed: done, missing: missing, note: done.length ? 'Pour la page : forexia_sync (direction push).' : undefined };
+      },
     },
     {
       name: 'delete_fx', description: 'Supprime un FX enregistré.', inputSchema: obj({ id: { type: 'string' } }, ['id']),

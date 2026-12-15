@@ -70,9 +70,16 @@
   function kvMerge(k, prio, other) {
     if (!Array.isArray(prio) || !Array.isArray(other)) return prio;
     const map = new Map(), dead = tombSet();
-    other.forEach((x) => map.set(itemId(x), x)); prio.forEach((x) => map.set(itemId(x), x));
+    other.forEach((x) => map.set(itemId(x), x)); prio.forEach((x) => map.set(itemId(x), pickNewer(x, map.get(itemId(x)))));
     return [...map.values()].filter((x) => !dead.has(k + '|' + itemId(x)));
   }
+  /** Date de la dernière modification d'un élément (FX archivé par l'agent, renommé…), '' si inconnue. */
+  function itemTime(x) {
+    if (!x || typeof x !== 'object') return '';
+    return [x.editedAt, x.archivedAt, x.savedAt, x.updatedAt].reduce((m, t) => (typeof t === 'string' && t > m ? t : m), '');
+  }
+  /** Même élément des deux côtés : la copie modifiée le plus récemment l'emporte (à égalité ou sans date : « a »). */
+  function pickNewer(a, b) { if (b === undefined) return a; const ta = itemTime(a), tb = itemTime(b); return tb > ta ? b : a; }
   /** Stockage du navigateur plein : sans base connectée, les nouvelles données seraient perdues au rechargement. */
   let storageNoticeAt = 0;
   function storageFullNotice() {
@@ -176,16 +183,21 @@
     else if (typeof cloudOn === 'function' && cloudOn() && Date.now() - cloudPullAt > 2 * 60000) { cloudPullAt = Date.now(); cloudFlushNow(); kvSyncCloud().then(() => setSync('ok')).catch(cloudFail); }
   });
   let cloudPullAt = Date.now();
-  // la base de la passerelle (où l'agent enregistre ses FX, batchs…) est relue chaque minute, et au retour sur la page
-  setInterval(() => { if (document.visibilityState === 'visible' && typeof dbOn !== 'undefined' && dbOn) kvSyncBridge().catch(() => {}); }, 60000);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && typeof dbOn !== 'undefined' && dbOn) kvSyncBridge().catch(() => {}); });
+  // la base de la passerelle (où l'agent enregistre ses FX, batchs…) est relue chaque minute, et au retour sur la page ;
+  // passerelle perdue (arrêtée, relancée par le chien de garde) : nouvel essai de connexion au même rythme
+  function bridgeTick() {
+    if (document.visibilityState !== 'visible' || typeof dbOn === 'undefined') return;
+    if (dbOn) kvSyncBridge().catch(() => {}); else dbConnect().catch(() => {});
+  }
+  setInterval(bridgeTick, 60000);
+  document.addEventListener('visibilitychange', bridgeTick);
   // page ouverte longtemps : nouvelle synchronisation complète toutes les 10 minutes (envois en attente compris)
   setInterval(() => { if (document.visibilityState === 'visible' && typeof cloudOn === 'function' && cloudOn()) { cloudPullAt = Date.now(); cloudFlushNow(); kvSyncCloud().then(() => setSync('ok')).catch(cloudFail); } }, 10 * 60000);
   // listes d'objets identifiés (FX, batchs, époques, mécaniques…) : réunion des deux côtés
   function kvUnion(local, remote) {
     if (!Array.isArray(local) || !Array.isArray(remote)) return remote;
     const id = (x) => (x && (x.id || x.key || x.name)) || JSON.stringify(x), map = new Map();
-    remote.forEach((x) => map.set(id(x), x)); local.forEach((x) => map.set(id(x), x));
+    remote.forEach((x) => map.set(id(x), x)); local.forEach((x) => map.set(id(x), pickNewer(x, map.get(id(x)))));
     return [...map.values()];
   }
   /** Fusion avec une base : remote = [{key, data, updatedAt}] ; push(items) enregistre côté base. */
@@ -225,9 +237,15 @@
   async function kvSyncBridge() {
     if (!dbOn) return;
     let r;
-    try { r = await dbCall('kv/list'); } catch (e) { if (/Inconnu/.test(e.message)) kvOldBridge = true; return; }
+    try { r = await dbCall('kv/list'); } catch (e) {
+      if (/Inconnu/.test(e.message)) kvOldBridge = true;
+      // passerelle arrêtée ou relancée (chien de garde), code changé : on repasse « non connectée », la minuterie se reconnecte
+      else { dbOn = false; dbReason = e.code === 401 ? 'bad-token' : 'absent'; dbBadge(); }
+      return;
+    }
     kvOldBridge = false;
     const got = await kvSync(r.items || [], kvToBridge);
+    dbSyncAt = new Date().toISOString(); dbBadge();
     // données arrivées par la passerelle (ex. FX créés par l'agent) : envoyées aussi au compte en ligne, pour les autres appareils
     if (got.length && cloudOn()) { const m = syncMeta(); for (const k of got) if (!CLOUD_SKIP.includes(k)) cloudQueue.set(k, { key: k, data: kvRead(k), updatedAt: m[k] || new Date().toISOString() }); cloudSchedule(); }
   }
@@ -3026,7 +3044,7 @@
   }
   function dbPush(path, body) {
     if (!dbOn) return;
-    dbCall(path, body).catch(() => { dbOn = false; dbBadge(); });
+    dbCall(path, body).catch((e) => { dbOn = false; dbReason = e && e.code === 401 ? 'bad-token' : 'absent'; dbBadge(); });
   }
   function logEvent(type, summary, data) {
     // journal des versions : chaque amélioration ajoutée ou enregistrement de stratégie
@@ -3034,19 +3052,58 @@
     dbPush('events/put', { type: type, summary: summary, data: data });
     cloudPush(() => C.addEvent(type, summary, data));
   }
+  // État de la passerelle pour l'indicateur : '' (connectée), 'absent' (ne répond pas), 'no-token' (code d'appairage
+  // jamais saisi dans ce navigateur), 'bad-token' (code refusé), 'error'. dbSyncAt : dernière synchronisation réussie.
+  let dbReason = 'absent', dbSyncAt = '', dbConnecting = null;
+  const BRIDGE_REASON = {
+    absent: 'passerelle non détectée', 'no-token': 'passerelle détectée, code d\'appairage manquant', 'bad-token': 'passerelle détectée, code d\'appairage refusé', error: 'passerelle en erreur',
+  };
+  const hhmm = (iso) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   function dbBadge() {
-    $('dbDot').className = 'dot ' + (dbOn ? 'on' : 'off');
-    $('dbBtn').title = dbOn ? 'Base de données connectée : ' + (dbInfo ? dbInfo.path : '') : 'Base de données non connectée (données dans ce navigateur seulement)';
+    const warn = dbReason === 'no-token' || dbReason === 'bad-token';
+    $('dbDot').className = 'dot ' + (dbOn ? 'on' : warn ? 'warn' : 'off');
+    const txt = dbOn ? 'passerelle' + (dbSyncAt ? ' · ' + hhmm(dbSyncAt) : '') : warn ? 'code passerelle ?' : 'passerelle off';
+    if ($('dbSyncState')) $('dbSyncState').textContent = txt;
+    $('dbBtn').title = dbOn ? 'Passerelle connectée : ' + (dbInfo ? dbInfo.path : '') + (dbSyncAt ? '\nDernière synchronisation : ' + new Date(dbSyncAt).toLocaleString('fr-FR') : '')
+      : 'Passerelle non connectée (' + (BRIDGE_REASON[dbReason] || dbReason) + ') : les FX de l\'agent n\'arrivent pas dans la page. Cliquez pour la connecter.';
   }
-  async function dbConnect() {
-    if (!bridgeToken) { dbOn = false; dbBadge(); return; }
+  /** Bloc d'état de la passerelle (fenêtre « Base de données ») : saisie du code si la passerelle répond sans lui. */
+  function bridgeStatusHtml() {
+    if (dbOn) return '<p class="hint bridge-line"><span class="dot on"></span> Passerelle connectée' + (dbSyncAt ? ' — dernière synchronisation à ' + esc(hhmm(dbSyncAt)) : '') + ' (relue chaque minute).</p>';
+    const ask = dbReason === 'no-token' || dbReason === 'bad-token';
+    return '<div class="bridge-line' + (ask ? ' warn' : '') + '"><p><span class="dot ' + (ask ? 'warn' : 'off') + '"></span> <b>' + esc(BRIDGE_REASON[dbReason] || 'passerelle non connectée') + '.</b> ' +
+      (ask ? 'Les FX, batchs et archivages de l\'agent n\'arrivent pas dans la page tant que ce navigateur n\'a pas le code. Il est affiché dans la fenêtre de la passerelle (et dans <code>%APPDATA%\\Forexia\\bridge.json</code>).</p>' +
+        '<p><input type="text" id="dbTokenInput" placeholder="ABCD-EFGH" autocomplete="off" spellcheck="false" maxlength="9"> <button type="button" class="primary small" id="dbTokenSave">Connecter</button></p>'
+        : 'Lancez la passerelle sur ce PC : la page s\'y reconnecte toute seule (essai chaque minute).</p>') + '</div>';
+  }
+  document.addEventListener('click', (ev) => {
+    if (!ev.target.closest || !ev.target.closest('#dbTokenSave')) return;
+    bridgeToken = String($('dbTokenInput').value || '').trim().toUpperCase();
+    try { localStorage.setItem('forexia.bridgeToken', bridgeToken); } catch (e) { /* ignoré */ }
+    dbConnect().then(() => { renderDatabase(); toast(dbOn ? 'Passerelle connectée : FX et batchs de l\'agent synchronisés.' : 'Code refusé par la passerelle.', !dbOn); });
+  });
+  function dbConnect() {
+    // une seule connexion à la fois (chargement, minuterie, clic peuvent se croiser)
+    if (!dbConnecting) dbConnecting = dbConnectOnce().finally(() => { dbConnecting = null; dbBadge(); });
+    return dbConnecting;
+  }
+  async function dbConnectOnce() {
+    if (!bridgeToken) {
+      dbOn = false; dbReason = 'absent';
+      // sur téléphone, pas de passerelle : on ne sonde pas le réseau local (Chrome demanderait une autorisation)
+      if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) return;
+      try { await fetch(BRIDGE_URL + '/ping'); dbReason = 'no-token'; } catch (e) { /* passerelle absente */ }
+      return;
+    }
     try {
       dbInfo = await dbCall('info');
-      dbOn = true;
+      dbOn = true; dbReason = '';
       await dbSyncAll();
       dbInfo = await dbCall('info');
-    } catch (e) { dbOn = false; }
-    dbBadge();
+    } catch (e) {
+      dbOn = false;
+      dbReason = e.code === 401 ? 'bad-token' : /fetch|network|load/i.test(e.message || '') ? 'absent' : 'error';
+    }
   }
   async function dbSyncAll() {
     // Stratégies : union des deux côtés, la plus récente l'emporte pour un même nom.
@@ -3091,10 +3148,11 @@
     await renderDatabase();
   }
   async function renderDatabase() {
-    if (cloudOn()) return renderCloudDatabase();
+    // la passerelle est (re)cherchée même avec le compte en ligne : c'est par elle qu'arrivent les FX de l'agent
     if (!dbOn) await dbConnect();
+    if (cloudOn()) return renderCloudDatabase();
     if (!dbOn) {
-      $('dbStatus').innerHTML = '<p><b>Base non connectée.</b> Vos stratégies, simulations, FX, batchs, époques, événements et mécaniques de retrait sont pour l\'instant seulement dans ce navigateur.</p>' +
+      $('dbStatus').innerHTML = bridgeStatusHtml() + '<p><b>Base non connectée.</b> Vos stratégies, simulations, FX, batchs, époques, événements et mécaniques de retrait sont pour l\'instant seulement dans ce navigateur.</p>' +
         '<p class="hint">Lancez la passerelle (version 1.6 ou plus, fichiers dans <i>Déployer → Envoi direct</i>) et connectez-la : tout sera enregistré dans une base SQLite sur votre PC ' +
         '(<code>%APPDATA%\\Forexia\\forexia.db</code>), y compris ce qui est déjà dans ce navigateur.</p>';
       $('dbBody').innerHTML = ''; $('dbExport').disabled = true;
@@ -3122,7 +3180,7 @@
       const c = await C.counts();
       $('dbStatus').innerHTML = '<p><b>Compte en ligne « ' + esc(u.name) + ' »</b> : vos données sont enregistrées en ligne et retrouvées sur tous vos appareils.</p>' +
         '<div class="db-counts"><span><b>' + c.strategies + '</b> stratégies</span><span><b>' + c.simulations + '</b> simulations</span><span><b>' + c.events + '</b> actions au journal</span></div>' + kvCountsHtml(true) +
-        (dbOn && dbInfo ? '<p class="hint">Copie également tenue à jour dans la base du PC (passerelle) : <code>' + esc(dbInfo.path) + '</code></p>' : '');
+        (dbOn && dbInfo ? '<p class="hint">Copie également tenue à jour dans la base du PC (passerelle) : <code>' + esc(dbInfo.path) + '</code></p>' : '') + bridgeStatusHtml();
       $('dbExport').disabled = false;
       events = await C.listEvents(1000);
     } catch (e) {
@@ -4097,7 +4155,8 @@
     if (ar) {
       const l = fxList(), fx = l.find((x) => x.id === ar.dataset.fxArch);
       if (!fx) return toast('Enregistrez d\'abord ce FX pour pouvoir l\'archiver.', false);
-      fx.archived = !fx.archived; fx.archivedAt = fx.archived ? new Date().toISOString() : undefined;
+      const now = new Date().toISOString();
+      fx.archived = !fx.archived; fx.archivedAt = fx.archived ? now : undefined; fx.editedAt = now; // editedAt : cette copie l'emporte à la fusion
       setFxList(l);
       toast(fx.archived ? 'FX « ' + fx.name + ' » archivé : onglet « 🗄 Archivés ».' : 'FX « ' + fx.name + ' » remis avec les FX actifs.', false);
       return openFx();
@@ -7375,7 +7434,8 @@
   if (cloudOn()) cloudSync().catch(cloudFail);
   else if (!guest) showGate();
   // Au chargement : connexion silencieuse à la base si la passerelle tourne déjà.
-  if (bridgeToken) fetch(BRIDGE_URL + '/ping').then(() => dbConnect()).catch(() => {});
+  // (sans code d'appairage, l'indicateur dit si la passerelle répond quand même : code à saisir)
+  dbConnect().catch(() => {});
 
   // ---------- Annuler / rétablir (Ctrl+Z, Ctrl+Y) ----------
   // Chaque action enregistre l'état d'avant : formulaire (stratégie + réglages), stratégies enregistrées,

@@ -324,6 +324,10 @@ table.eval button.reload { padding: 0 6px; font-size: 12px; background: none; bo
 /* Base de données */
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .dot.on { background: var(--up); box-shadow: 0 0 0 3px var(--up-soft); } .dot.off { background: var(--border); }
+.dot.warn { background: #e0a100; box-shadow: 0 0 0 3px rgba(224, 161, 0, .2); }
+.db-sync { font-size: .75em; color: var(--muted, #888); margin-left: 6px; white-space: nowrap; }
+.bridge-line { margin: 0 0 .6em; } .bridge-line.warn { border: 1px solid #e0a100; border-radius: 8px; padding: .5em .8em; }
+.bridge-line input { width: 9em; font-family: monospace; text-transform: uppercase; }
 .db-counts { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; }
 .db-tools { grid-template-columns: minmax(0, 260px); }
 .badge.ev { background: var(--accent-soft); color: var(--accent); }
