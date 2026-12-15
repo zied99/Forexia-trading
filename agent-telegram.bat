@@ -13,6 +13,10 @@ setlocal EnableExtensions
 title Agent Forexia (telephone + Telegram)
 cd /d "%~dp0"
 set "REPO=%CD%"
+rem  "auto" : lance par le chien de garde (agent-gardien.ps1) : aucune question, pas de pause a la fin
+set "AUTO=0"
+if /i "%~1"=="auto" set "AUTO=1"
+set "TGTRY=0"
 set "PLUGIN=telegram@claude-plugins-official"
 set "TGDIR=%USERPROFILE%\.claude\channels\telegram"
 set "PATH=%USERPROFILE%\.bun\bin;%APPDATA%\npm;%PATH%"
@@ -88,6 +92,17 @@ if "%TGOK%"=="1" (
 echo.
 echo   Le jeton enregistre est refuse par Telegram ^(faux, revoque, ou internet coupe^).
 :asktoken
+rem  lancement automatique : jeton refuse (souvent internet pas encore pret) = nouvel essai, jamais de question
+if "%AUTO%"=="1" if not "%TGTOKEN%"=="" if %TGTRY% LSS 10 (
+  set /a TGTRY+=1
+  echo   Nouvel essai dans 60 s...
+  timeout /t 60 /nobreak >nul
+  goto checktoken
+)
+if "%AUTO%"=="1" (
+  echo   Lancement automatique : l'agent demarre sans verifier le jeton.
+  goto tokenok
+)
 echo.
 echo   Jeton du bot Telegram a saisir.
 echo   Dans Telegram : @BotFather, /mybots, votre bot, "API Token" : touchez le jeton pour le copier.
@@ -113,7 +128,8 @@ echo                 cette fenetre :  /telegram:access pair CODE   puis  /telegr
 echo   - Si le telephone ne voit pas la session : tapez  /remote-control Forexia simulation
 echo   Laissez cette fenetre ouverte.
 echo.
-call claude --channels plugin:%PLUGIN% --remote-control "Forexia simulation"
+rem  --chrome : Claude in Chrome (extension a installer dans Chrome et a connecter au compte Claude)
+call claude --chrome --channels plugin:%PLUGIN% --remote-control "Forexia simulation"
 echo.
 echo L'agent s'est arrete.
 goto :fin
@@ -126,5 +142,9 @@ exit /b
 
 :fin
 echo.
+if "%AUTO%"=="1" (
+  endlocal
+  exit /b
+)
 pause
 endlocal
