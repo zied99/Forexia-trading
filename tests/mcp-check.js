@@ -363,6 +363,11 @@ const SYN = { pair: 'EUR/USD', source: 'synthetic', dateFrom: '2019-01-01', date
     ok((await call('delete_fx', { id: FXID })).deleted === 'Plan prudent');
     const nb = (await call('list_batches', {})).length; await call('delete_batch', { id: B3 }); ok((await call('list_batches', {})).length === nb - 1);
   });
+  await test('delete_withdraw_mechanic (par nom)', async () => {
+    const n = (await call('list_withdraw_mechanics', {})).length;
+    ok((await call('delete_withdraw_mechanic', { id: 'Excédent 50' })).deleted === 'Excédent 50');
+    ok((await call('list_withdraw_mechanics', {})).length === n - 1);
+  });
   await test('forexia_sync sans passerelle : message clair', async () => {
     const r = await rpc('tools/call', { name: 'forexia_sync', arguments: {} });
     ok(r.result.isError && /FOREXIA_BRIDGE_TOKEN/.test(r.result.content[0].text));

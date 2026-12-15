@@ -789,6 +789,11 @@ module.exports = function fxTools(ctx) {
       handler: async (a) => { const w = normW(a.mechanic) || fail('Une mécanique « sans retrait » ne s\'enregistre pas.'); const l = wdp.get().filter((p) => p.name !== a.name), p = { id: 'w' + Date.now().toString(36), name: a.name, w: w }; l.push(p); wdp.set(l); return p; },
     },
     {
+      name: 'delete_withdraw_mechanic', description: 'Supprime une mécanique de retrait enregistrée (id ou nom exact). La suppression est transmise à la page (forexia_sync push).',
+      inputSchema: obj({ id: { type: 'string' } }, ['id']),
+      handler: async (a) => { const l = wdp.get(), p = l.find((x) => x.id === a.id) || l.find((x) => x.name === a.id) || fail('Mécanique de retrait introuvable.'); wdp.set(l.filter((x) => x.id !== p.id)); return { deleted: p.name }; },
+    },
+    {
       name: 'list_withdraw_mechanics', description: 'Mécaniques de retrait enregistrées.', inputSchema: obj({}),
       handler: async () => wdp.get().map((p) => ({ id: p.id, name: p.name, desc: FC.wdDesc(p.w), w: p.w })),
     },

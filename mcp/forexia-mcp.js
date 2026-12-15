@@ -574,7 +574,13 @@ const TOOLS = [
   },
   {
     name: 'delete_strategy', description: 'Supprime une stratégie enregistrée.', inputSchema: obj({ name: { type: 'string' } }, ['name']),
-    handler: async (a) => { const l = store.strategies(), keep = l.filter((x) => x.name !== a.name); store.setStrategies(keep); return { deleted: l.length - keep.length }; },
+    handler: async (a) => {
+      const l = store.strategies(), keep = l.filter((x) => x.name !== a.name); store.setStrategies(keep);
+      // aussi dans la base de la passerelle (table « strategies ») : sinon la prochaine lecture la ferait revenir
+      let base = 'passerelle non configurée';
+      if (process.env.FOREXIA_BRIDGE_TOKEN) { try { const r = await bridge('POST', '/db/strategies/delete', { name: a.name }); base = r && r.ok === false ? (r.message || 'refusé') : 'supprimée de la base'; } catch (e) { base = 'passerelle injoignable : ' + e.message; } }
+      return { deleted: l.length - keep.length, base: base };
+    },
   },
   {
     name: 'generate_ea', description: 'Génère l\'Expert Advisor MetaTrader 5 (.mq5) de la stratégie : mêmes règles et même gestion des trades que le backtest. Écrit le fichier si outputPath est donné.',

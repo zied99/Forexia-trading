@@ -126,7 +126,7 @@ comprendre les pertes, choisir la manière de retirer, le capital et la durée. 
 | `analyze_simulation` / `apply_proposal` | L'Analyseur : d'où vient la baisse, où la stratégie gagne et perd, corrections ; test d'une correction sur une simulation ou tout le batch (`saveAsBatch`). |
 | `era_analysis` | Analyseur d'époque : ce qui change entre époques perdantes et gagnantes, corrections testées époque par époque. |
 | `simulate_withdrawal` / `compare_withdrawals` | « Resimuler avec un retrait » et « Comparer » : la meilleure manière de retirer sur les mêmes simulations. |
-| `save_withdraw_mechanic` / `list_withdraw_mechanics` | Mécaniques de retrait enregistrées. |
+| `save_withdraw_mechanic` / `list_withdraw_mechanics` / `delete_withdraw_mechanic` | Mécaniques de retrait enregistrées. |
 | `build_fx` / `fx_projection` | FX à partir d'un batch et d'une mécanique : durée recommandée, scénarios en €, revenu, capital au bout d'un an avec / sans retrait, risque 1–7, score de confiance ; projection pour un capital et un scénario (le point à glisser). |
 | `list_fx` / `get_fx` / `save_fx` / `rename_fx` / `archive_fx` / `delete_fx` | FX enregistrés ; `save_fx` garde un candidat de `mine_fx` (et sa stratégie créée) ; `archive_fx` archive ou désarchive (onglet « Archivés » de la page), puis `forexia_sync` push. |
 | `mine_fx` | Le chercheur de FX : budget, risque, confiance, durée en mois, revenu, levier jusqu'à 1:500, paire ou toutes, manières de retirer ; crée aussi des variantes de stratégies. |
