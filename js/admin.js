@@ -245,6 +245,11 @@
     const all = machines.flatMap(alertsOf);
     if (stopRequests().length) all.unshift(['warn', '<b>' + stopRequests().length + ' demande(s) d\'arrêt</b> d\'un client à traiter (ci-dessous).']);
     if (pending().length) all.unshift(['warn', '<b>' + pending().length + ' demande(s) de client</b> à attribuer à un compte de trading (ci-dessous).']);
+    for (const [id, k] of trackerBad().reverse()) {
+      const n = liveOf(id).length;
+      all.unshift([k.level === 'stop' ? 'bad' : 'warn', '<b>' + esc(k.icon) + ' Le suiveur ' + (k.level === 'stop' ? 'conseille d\'arrêter' : 'est en alerte sur') + ' « ' + esc(planTitle(id)) + ' »</b> (indice ' + k.index + ', depuis ' + esc(k.since) + ')' +
+        (n ? ' · ' + n + ' plan(s) en cours' : '') + '.' + (k.reasons && k.reasons.length ? '<br><small>' + esc(k.reasons.join(' · ')) + '</small>' : '') + planActsHtml(id, true)]);
+    }
     let h = '<div class="cl-intro"><h1>Vue d\'ensemble</h1><p>L\'agent de chaque PC relit MT5 toutes les 30 secondes et lance les plans activés dans la page client. Ici, vous suivez, mettez en pause, arrêtez, et recevez les alertes.</p></div>';
     if (all.length) h += '<ul class="ad-alerts">' + all.map(([k, t]) => '<li class="' + k + '">' + t + '</li>').join('') + '</ul>';
     else if (machines.length) h += '<p class="ad-allgood">✓ Tout fonctionne : machines en ligne, MT5 connecté.</p>';
@@ -301,26 +306,69 @@
   }
 
   // ---------- plans publiés sur la page client ----------
-  let myPlans = null, planEas = [], plansErr = '';
+  let myPlans = null, planEas = [], plansErr = '', planStatus = {};
+  async function loadPlanStatus() {
+    try { planStatus = Object.fromEntries((await C.listPlanStatus()).map((r) => [r.plan_id, r.tracker])); } catch (e) { /* table absente : schema.sql à relancer */ }
+  }
   async function loadPlans() {
-    try { [myPlans, planEas] = await Promise.all([C.listMyPlans(), C.listPlanEas().catch(() => [])]); plansErr = ''; }
+    try { [myPlans, planEas] = await Promise.all([C.listMyPlans(), C.listPlanEas().catch(() => []), loadPlanStatus()]); plansErr = ''; }
     catch (e) { if (e.code === 'auth') throw e; myPlans = []; plansErr = e.message; }
+  }
+  const liveOf = (id) => acts.filter((a) => a.plan_id === id && a.mode === 'auto' && !(a.desired === 'stop' && a.status === 'arrêté'));
+  const planTitle = (id) => { const r = (myPlans || []).find((x) => x.id === id); return (r && r.data && r.data.title) || id; };
+  /** Plans en Alerte ou Arrêt conseillé (suiveur), encore mis en avant ou avec des plans activés. */
+  function trackerBad() {
+    return Object.entries(planStatus).filter(([id, k]) => k && k.ready && (k.level === 'alert' || k.level === 'stop'))
+      .filter(([id]) => { const r = (myPlans || []).find((x) => x.id === id); return !myPlans || (r && r.published) || liveOf(id).length; });
+  }
+  function trackerBadge(k) {
+    if (!k) return '<span class="ad-badge">jamais contrôlé</span><small>« 🩺 Contrôler » sur le FX dans Forexia</small>';
+    if (k.error) return '<span class="ad-badge warn">contrôle impossible</span><small>' + esc(k.error) + '</small>';
+    if (!k.ready) return '<span class="ad-badge">pas encore jugé</span>';
+    const cls = { ok: 'ok', watch: 'warn', alert: 'warn', stop: 'bad' }[k.level] || '';
+    const tip = (k.reasons || []).join('\n') + (k.socleTxt ? '\nSocle : ' + k.socleTxt : '');
+    return '<span class="ad-badge ' + cls + '" title="' + esc(tip) + '">' + esc(k.icon + ' ' + k.label) + '</span><small>indice ' + k.index + (k.level !== 'ok' ? ' · depuis ' + esc(k.since) : '') + ' · contrôlé le ' + fdate(k.at) + (k.by === 'agent' ? ' par l\'agent' : '') + '</small>';
+  }
+  /** Les trois décisions de l'administrateur sur un plan. */
+  function planActsHtml(id, compact) {
+    const r = (myPlans || []).find((x) => x.id === id), n = liveOf(id).length, pub = !r || r.published;
+    return '<div class="ad-ctl' + (compact ? ' ad-ctl-left' : '') + '">' + (compact ? '' : '<a class="cl-ghost small" href="client.html" target="_blank" rel="noopener">Voir</a>') +
+      '<button type="button" class="cl-ghost small" data-pact="feature|' + esc(id) + '">' + (pub ? 'Retirer la mise en avant' : 'Remettre en avant') + '</button>' +
+      (n ? '<button type="button" class="cl-ghost small ad-danger" data-pact="stopall|' + esc(id) + '">Arrêter les ' + n + ' plan(s) en cours</button>' : '') +
+      '<button type="button" class="cl-ghost small ad-danger" data-pact="delete|' + esc(id) + '">Supprimer</button></div>';
+  }
+  async function planAct(kind, id) {
+    if (!myPlans) await loadPlans().catch(() => {});
+    const name = '« ' + planTitle(id) + ' »', r = (myPlans || []).find((x) => x.id === id), running = liveOf(id);
+    try {
+      if (kind === 'feature') {
+        const on = !!(r && !r.published);
+        if (!confirm(on ? 'Remettre ' + name + ' en avant sur la page client ?' : 'Retirer la mise en avant de ' + name + ' ?\n\nLe plan n\'est plus proposé aux clients (plus de nouvelle activation). Les ' + running.length + ' plan(s) déjà en cours continuent, et le plan reste dans l\'onglet « Plans publiés ».')) return;
+        await C.setPlanPublished(id, on);
+        toast(on ? 'Plan remis en avant.' : 'Mise en avant retirée : le plan n\'est plus proposé aux clients.');
+      } else if (kind === 'stopall') {
+        if (!confirm('Arrêter les ' + running.length + ' plan(s) en cours de ' + name + ' ?\n\nL\'agent retire leur EA et ferme leurs positions.')) return;
+        for (const a of running) await C.updateActivation(a.id, { desired: 'stop' });
+        toast(running.length + ' plan(s) arrêté(s).');
+      } else if (kind === 'delete') return unpublish([id]);
+      await refresh(); await loadPlans(); renderPlans(); renderOverview();
+    } catch (e) { toast(e.message); }
   }
   function renderPlans() {
     if (!myPlans) { $('adPlans').innerHTML = '<div class="cl-empty">Chargement…</div>'; return; }
-    const live = (id) => acts.filter((a) => a.plan_id === id && a.mode === 'auto' && !(a.desired === 'stop' && a.status === 'arrêté'));
-    let h = '<div class="cl-intro"><h1>Plans publiés</h1><p>Les FX mis en avant (⭐) dans Forexia et visibles sur la page client. Retirer un plan l\'efface de la page client et efface son EA pour l\'agent ; ' +
-      'pour le remettre, republiez le FX avec ⭐ dans Forexia (cela renvoie aussi un EA à jour).</p></div>';
+    const live = liveOf;
+    let h = '<div class="cl-intro"><h1>Plans publiés</h1><p>Les FX mis en avant (⭐) dans Forexia et visibles sur la page client. Colonne <b>Suiveur</b> : la stratégie du plan est-elle encore vivante (contrôle « 🩺 » du FX dans Forexia, ou par l\'agent) ? ' +
+      'Décisions : <b>Retirer la mise en avant</b> (plus proposé aux clients, les plans en cours continuent), <b>Arrêter les plans en cours</b> (EA retiré, positions fermées), <b>Supprimer</b> (plan et EA effacés ; pour le remettre, republiez le FX avec ⭐).</p></div>';
     if (plansErr) h += '<p class="cl-warn">' + esc(plansErr) + '</p>';
     if (!myPlans.length) return void ($('adPlans').innerHTML = h + '<p class="ad-empty">Aucun plan publié.</p>');
     h += '<div class="ad-sub"><h3>' + myPlans.length + ' plan(s)</h3><button type="button" class="cl-ghost small ad-danger" id="adPlansAll">Tout retirer</button></div>';
-    h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan</th><th>Publié le</th><th class="l">EA pour l\'agent</th><th>Dès</th><th>Plans activés</th><th></th></tr></thead><tbody>' +
+    h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan</th><th>Publié le</th><th class="l">EA pour l\'agent</th><th>Dès</th><th>Plans activés</th><th class="l">Suiveur</th><th></th></tr></thead><tbody>' +
       myPlans.map((r) => {
         const d = r.data || {}, ea = planEas.find((x) => x.plan_id === r.id), n = live(r.id).length;
-        return '<tr><td class="l"><b>' + esc(d.title || r.id) + '</b><small>' + esc(r.id) + (r.published ? '' : ' · non publié') + '</small></td><td>' + fdate(r.updated_at) + '</td>' +
+        return '<tr><td class="l"><b>' + esc(d.title || r.id) + '</b><small>' + esc(r.id) + (r.published ? '' : ' · <b>plus mis en avant</b>') + '</small></td><td>' + fdate(r.updated_at) + '</td>' +
           '<td class="l">' + (ea ? '<span class="ad-badge ok">Présent</span><small>' + esc(ea.fileName || '') + ' · ' + fdate(ea.updated_at) + '</small>' : '<span class="ad-badge warn">Absent</span><small>publié avant l\'étape 2 : à republier</small>') + '</td>' +
           '<td>' + (d.minCapital ? cur(d.minCapital, 'EUR') : '—') + '</td><td>' + (n ? '<b>' + n + '</b>' : '0') + '</td>' +
-          '<td><div class="ad-ctl"><a class="cl-ghost small" href="client.html" target="_blank" rel="noopener">Voir</a><button type="button" class="cl-ghost small ad-danger" data-unpub="' + esc(r.id) + '">Retirer</button></div></td></tr>';
+          '<td class="l">' + trackerBadge(planStatus[r.id]) + '</td><td>' + planActsHtml(r.id) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     $('adPlans').innerHTML = h;
   }
@@ -338,6 +386,12 @@
       await refresh(); await loadPlans(); renderPlans();
     } catch (e) { toast(e.message); }
   }
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('[data-pact]');
+    if (!b) return;
+    const i = b.dataset.pact.indexOf('|');
+    planAct(b.dataset.pact.slice(0, i), b.dataset.pact.slice(i + 1));
+  });
   $('adPlans').addEventListener('click', (ev) => {
     const u = ev.target.closest('[data-unpub]');
     if (u) return unpublish([u.dataset.unpub]);
@@ -423,6 +477,8 @@
     try {
       [machines, acts, settings] = await Promise.all([C.listMachines(), C.listActivations(), C.listSettings().catch(() => [])]);
       await loadAlerts().catch(() => {});
+      await loadPlanStatus();
+      if (trackerBad().length && !myPlans) await loadPlans().catch(() => {});
       if (pending().length) { try { eaMeta = Object.fromEntries((await C.listPlanEas()).map((e) => [e.plan_id, e])); } catch (e) { /* sans levier du FX */ } }
       const needSnaps = full || Date.now() - snapAt > 5 * 60e3;
       await Promise.all(machines.map(async (m) => {

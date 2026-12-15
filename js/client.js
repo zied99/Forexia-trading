@@ -202,7 +202,8 @@
     }, 30000);
   }
   function openActivate(x) {
-    const p = plans.find((y) => y.fxId === x.planId) || x.plan;
+    const p = plans.find((y) => y.fxId === x.planId);
+    if (!p) return toast('Ce plan n\'est plus proposé pour le moment : il ne peut pas être activé.');
     activating = { x, p };
     $('clActivateBody').innerHTML = '<p><b>' + PV.esc(p.title) + '</b></p>' +
       '<label class="cl-field">Capital confié au plan<span class="pv-input"><input type="number" id="clActAmt" min="' + p.minCapital + '" value="' + x.amount + '"><b>€</b></span></label>' +
@@ -267,7 +268,8 @@
           else if (r.request && !r.request.refused) btns += '<button type="button" class="cl-ghost small" disabled title="Demande envoyée le ' + new Date(r.request.at).toLocaleDateString('fr-FR') + '">Arrêt demandé</button>';
           else btns += '<button type="button" class="cl-ghost small" data-stopreq="' + id + '">Demander l\'arrêt</button>';
         }
-      } else if (!PREVIEW) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">Activer</button>';
+      } else if (!PREVIEW && !byId.has(x.planId)) btns = '<span class="cl-hint">plus proposé</span>';
+      else if (!PREVIEW) btns = '<button type="button" class="cl-primary small" data-activate="' + PV.esc(x.id) + '">Activer</button>';
       if (!a || a.status === 'refusé' || (a.desired === 'stop' && a.status === 'arrêté')) btns += '<button type="button" class="cl-ghost small" data-remove="' + PV.esc(x.id) + '" aria-label="Retirer">Retirer</button>';
       return '<tr><td class="l cl-name"><b>' + PV.esc(p.title) + '</b><small>ajouté le ' + new Date(x.at).toLocaleDateString('fr-FR') + (byId.has(x.planId) ? '' : ' · plan retiré de l\'offre') + '</small></td>' +
         '<td data-l="Montant">' + PV.money.format(x.amount) + '</td><td class="l cl-state" data-l="État">' + state + '</td><td class="cl-val" data-l="Avancement">' + val + '</td><td data-l="Période">' + PV.months(p.recoMonths) + '</td><td data-l="Au bout d\'un an">' + PV.eur(x.amount, p.oneYear.usual) + '</td><td data-l="À la fin">' + PV.eur(x.amount, end) + '</td>' +

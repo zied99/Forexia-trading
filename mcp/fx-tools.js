@@ -526,8 +526,8 @@ module.exports = function fxTools(ctx) {
             'Les données simulées (source synthetic) servent à tester la mécanique, pas le marché : conclure sur cours réels.',
             'Levier au-delà de 1:30 : hors limite européenne pour les particuliers.',
           ],
-          tools: ['modify_strategy', 'run_batch', 'vary_batch', 'improve_batch', 'subset_batch', 'list_batches', 'get_batch', 'compare_batches', 'time_analysis', 'get_eras', 'set_eras', 'auto_socle', 'market_events', 'analyze_simulation', 'apply_proposal', 'era_analysis',
-            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'restore_batch', 'strategy_versions', 'revert_strategy'],
+          tools: ['modify_strategy', 'run_batch', 'vary_batch', 'improve_batch', 'subset_batch', 'list_batches', 'get_batch', 'compare_batches', 'time_analysis', 'get_eras', 'set_eras', 'auto_socle', 'fx_tracker', 'market_events', 'analyze_simulation', 'apply_proposal', 'era_analysis',
+            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'fx_tracker', 'archive_fx', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'restore_batch', 'strategy_versions', 'revert_strategy'],
           currentEras: erasNow(),
         };
       },
@@ -829,7 +829,7 @@ module.exports = function fxTools(ctx) {
     {
       name: 'list_fx', description: 'FX enregistrés : ceux de l\'utilisateur (page Forexia, récupérés automatiquement par la passerelle si FOREXIA_BRIDGE_TOKEN est configuré) et ceux de l\'agent (champ by). Sans passerelle : seulement ceux de l\'agent — le dire à l\'utilisateur.',
       inputSchema: obj({ archived: { type: 'boolean', description: 'true : les FX archivés (mis de côté par l\'utilisateur) ; défaut : les FX actifs' } }),
-      handler: async (a) => fxs.get().filter((f) => f.v === 2 && (a && a.archived ? !!f.archived : !f.archived)).map((f) => { const v = fxView(f); return { id: v.id, name: v.name, by: f.by || 'page', archived: !!f.archived, pair: v.pair, leverage: v.leverage, capital: v.minCapital, recommendedMonths: v.recommendedMonths, winRatePct: v.winRatePct, usualBackEur: v.backAtEndEur.usual, riskNote: v.riskNote, confidence: v.confidence.score, income: v.income.desc }; }),
+      handler: async (a) => fxs.get().filter((f) => f.v === 2 && (a && a.archived ? !!f.archived : !f.archived)).map((f) => { const v = fxView(f); return { id: v.id, name: v.name, by: f.by || 'page', archived: !!f.archived, pair: v.pair, leverage: v.leverage, capital: v.minCapital, recommendedMonths: v.recommendedMonths, winRatePct: v.winRatePct, usualBackEur: v.backAtEndEur.usual, riskNote: v.riskNote, confidence: v.confidence.score, income: v.income.desc, published: !!f.publicPlan, tracker: f.tracker ? (f.tracker.error ? 'contrôle impossible : ' + f.tracker.error : (f.tracker.ready ? f.tracker.icon + ' ' + f.tracker.label + ' (indice ' + f.tracker.index + ', depuis ' + f.tracker.since + ')' : '⚪ pas encore jugé') + ' · contrôlé le ' + String(f.tracker.at).slice(0, 10)) : 'jamais contrôlé (fx_tracker)' }; }),
     },
     {
       name: 'get_fx', description: 'Détail complet d\'un FX enregistré (scénarios, évolution, confiance, règles de la stratégie), pour un capital donné.',
@@ -853,6 +853,40 @@ module.exports = function fxTools(ctx) {
     {
       name: 'rename_fx', description: 'Renomme un FX enregistré.', inputSchema: obj({ id: { type: 'string' }, name: { type: 'string' } }, ['id', 'name']),
       handler: async (a) => { const l = fxs.get(), f = l.find((x) => x.id === a.id || x.name === a.id) || fail('FX introuvable.'); f.name = String(a.name).slice(0, 80); f.editedAt = new Date().toISOString(); fxs.set(l); return { id: f.id, name: f.name }; },
+    },
+    {
+      name: 'fx_tracker',
+      description: 'Suiveur d\'un ou plusieurs FX (comme « 🩺 Contrôler » sur les cartes FX de la page) : simule la stratégie du FX jusqu\'à aujourd\'hui et juge si elle dévie de son socle (époques ★ de l\'utilisateur, sinon plages gagnantes des simulations du FX). ' +
+        'Enregistre l\'état sur le FX (✅ Normal, 👀 Surveillance, 🚨 Alerte, ⏹ Arrêt conseillé, indice 0-100). Pour un FX mis en avant (publicPlan), la page envoie ensuite l\'état à l\'admin, avec une alerte s\'il passe en Alerte ou Arrêt conseillé. ' +
+        'ids vide + published=true : tous les FX mis en avant ; all=true : tous les FX non archivés. Puis forexia_sync push.',
+      inputSchema: obj({ ids: { type: 'array', items: { type: 'string' }, description: 'ids ou noms des FX' }, id: { type: 'string' }, published: { type: 'boolean', description: 'tous les FX mis en avant' }, all: { type: 'boolean', description: 'tous les FX non archivés' } }),
+      handler: async (a) => {
+        const all = fxs.get(), want = (a.ids && a.ids.length ? a.ids : a.id ? [a.id] : []).map(String);
+        let L = want.length ? want.map((w) => all.find((x) => x.id === w) || all.find((x) => x.name === w) || fail('FX introuvable : ' + w)) : a.published ? all.filter((x) => x.publicPlan && !x.archived) : a.all ? all.filter((x) => !x.archived) : fail('Donnez id, ids, published=true ou all=true.');
+        if (!L.length) fail('Aucun FX à contrôler.');
+        const out = [];
+        for (const fx of L) {
+          let k;
+          try {
+            if (!fx.strategy || !fx.strategy.data) fail('stratégie non gardée dans ce FX');
+            const froms = (fx.sims || []).map((x) => x.from).filter(Boolean).sort(), from = froms[0] || (fx.years ? fx.years[0] + '-01-01' : '2015-01-01');
+            const m = Object.assign(fx.strategy.config ? marketOfEntry({ config: fx.strategy.config, pair: fx.strategy.pair, data: fx.strategy.dataLabel }) : { pair: fx.strategy.pair, source: /simul/i.test(fx.strategy.dataLabel || '') ? 'synthetic' : 'online' }, { capital: fx.capital, leverage: Number(fx.strategy.leverage) || 10 });
+            const eras = eraStore.get().filter((e) => e && e.socle);
+            let socle = 'eras', socleTxt = '', kind = 'eras';
+            if (eras.length) socleTxt = 'vos époques ★ ' + eras.map((e) => e.name).join(', ');
+            else {
+              const W = ADV.autoEpochs((fx.sims || []).filter((x) => x.from && x.to && Number.isFinite(x.b)).map((x) => ({ from: x.from, to: x.to, returnPct: x.b - 100 }))).epochs.filter((e) => e.socle);
+              if (W.length) { socle = W.map((e) => ({ from: e.from, to: e.to })); socleTxt = 'automatique : ' + W.map((e) => e.name).join(', '); kind = 'auto'; } else { socle = 'auto'; socleTxt = 'glissant (tout ce qui précède)'; kind = 'rolling'; }
+            }
+            const r = await callTool('strategy_tracker', { strategy: fx.strategy.data, market: m, dateFrom: from, socle: socle });
+            k = Object.assign({}, r.summary, { at: new Date().toISOString(), socle: kind, socleTxt: socleTxt, data: r.data, trades: r.trades, from: from, by: 'agent' });
+          } catch (e) { k = { error: e.message || String(e), at: new Date().toISOString(), by: 'agent' }; }
+          const l = fxs.get(), f = l.find((x) => x.id === fx.id);
+          if (f) { f.tracker = k; f.editedAt = new Date().toISOString(); fxs.set(l); }
+          out.push({ id: fx.id, name: fx.name, published: !!fx.publicPlan, level: k.error ? null : k.ready ? k.icon + ' ' + k.label : '⚪ pas encore jugé', index: k.index, since: k.since, reasons: k.reasons, error: k.error, socle: k.socleTxt });
+        }
+        return { checked: out, note: 'État enregistré sur chaque FX. Pour la page (et l\'admin pour les FX mis en avant) : forexia_sync (direction push). Un FX en ⏹ Arrêt conseillé : le dire à l\'utilisateur ; c\'est lui (admin) qui retire la mise en avant ou arrête les plans.' };
+      },
     },
     {
       name: 'archive_fx',
@@ -1274,7 +1308,7 @@ module.exports = function fxTools(ctx) {
       },
     },
   ];
-  for (const t of tools) if (['fx_method', 'list_fx', 'get_fx', 'list_batches', 'get_batch', 'strategy_versions', 'get_eras', 'list_withdraw_mechanics', 'batches_by_era', 'fx_simulations', 'fx_ea', 'build_fx', 'time_analysis', 'compare_batches'].includes(t.name)) withPull(t);
+  for (const t of tools) if (['fx_method', 'fx_tracker', 'list_fx', 'get_fx', 'list_batches', 'get_batch', 'strategy_versions', 'get_eras', 'list_withdraw_mechanics', 'batches_by_era', 'fx_simulations', 'fx_ea', 'build_fx', 'time_analysis', 'compare_batches'].includes(t.name)) withPull(t);
   tools.logVersion = logVersion;
   /** Après chaque outil : si l'agent a modifié des données partagées (ou des stratégies), elles sont envoyées tout de suite à
    *  la base de la passerelle ; la page ouverte sur le PC les reprend (au plus 1 min) puis les envoie au compte (téléphone). */

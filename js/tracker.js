@@ -453,5 +453,29 @@
     { fam: 'Comportement', label: 'Sorties sur stop', w: 5, text: 'part des trades fermés sur stop' },
     { fam: 'Comportement', label: 'Durée des trades', w: 3, text: 'durée moyenne comparée au socle' },
   ];
-  F.tracker = { INDEX_PARTS, REGIMES, ORDER, STATES, CONTROL, RULES, LEVELS, control, regimes, regimeMix, regimeStats, regimeVerdict, strategyFeatures, survival, replay, prepTrades, equityCurve, maxDD, classify };
+
+  /**
+   * Résumé de l'état actuel (pastille d'un FX, plan publié, admin) à partir d'un rejeu.
+   * {ready, level, levelValue, label, icon, index, state, month, since, rules, reasons, alerts, stops}
+   */
+  function reasonsOf(last, cur) {
+    const out = [];
+    if (Number.isFinite(last.roll12) && last.level !== 'ok') out.push('Résultat des 12 derniers mois : ' + (last.roll12 >= 0 ? '+' : '−') + Math.abs(last.roll12).toFixed(1).replace('.', ',') + ' %');
+    (last.rules || []).forEach((id) => { const r = RULES.find((x) => x.id === id); if (r) out.push(r.id + ' ' + r.label); });
+    (cur.checks || []).filter((c) => c.h < 0.7).slice(0, 3).forEach((c) => out.push(c.label + ' : ' + c.detail));
+    if (!out.length && last.top && last.level !== 'ok') out.push(last.top);
+    if (last.level === 'stop' && last.index >= 55) out.push('Indice redevenu correct, mais l\'arrêt reste conseillé tant que la stratégie n\'a pas vraiment repris (3 mois de suite avec 12 derniers mois positifs).');
+    return out.slice(0, 5);
+  }
+  function summary(rp) {
+    const pts = (rp && rp.points) || [], last = pts.filter((p) => p.ready && !p.socle).pop();
+    if (!last) return { ready: false, level: null, label: 'Pas encore jugé', icon: '⚪', reasons: [(rp && rp.current && rp.current.reason) || 'Pas assez de trades hors du socle pour juger.'] };
+    const VAL = { ok: 1, watch: 0.75, alert: 0.25, stop: 0 }, cur = rp.current || {};
+    let since = last.ym;
+    for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; if (p.socle || !p.ready || p.level !== last.level) break; since = p.ym; }
+    return { ready: true, level: last.level, levelValue: VAL[last.level], label: LEVELS[last.level].label, icon: LEVELS[last.level].icon, index: last.index, state: last.state,
+      month: last.ym, since: since, rules: last.rules || [], reasons: reasonsOf(last, cur),
+      alerts: (rp.alerts || []).length, stops: (rp.alerts || []).filter((a) => a.stop).length };
+  }
+  F.tracker = { summary, INDEX_PARTS, REGIMES, ORDER, STATES, CONTROL, RULES, LEVELS, control, regimes, regimeMix, regimeStats, regimeVerdict, strategyFeatures, survival, replay, prepTrades, equityCurve, maxDD, classify };
 })(typeof window !== 'undefined' ? window : globalThis);

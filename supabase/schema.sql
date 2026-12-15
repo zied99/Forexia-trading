@@ -296,6 +296,19 @@ create policy "Forexia : EA des plans (agent)"  on public.plan_eas for select to
 revoke all on public.plan_eas from anon;
 grant select, insert, update, delete on public.plan_eas to authenticated;
 
+-- État du suiveur de chaque plan publié (contrôlé dans la page Forexia ou par l'agent) : auteur seulement, jamais les clients
+create table if not exists public.plan_status (
+  plan_id    text primary key references public.plans (id) on delete cascade,
+  owner      uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  tracker    jsonb       not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.plan_status enable row level security;
+drop policy if exists "Forexia : suiveur des plans (auteur)" on public.plan_status;
+create policy "Forexia : suiveur des plans (auteur)" on public.plan_status for all to authenticated using (owner = auth.uid()) with check (owner = auth.uid());
+revoke all on public.plan_status from anon;
+grant select, insert, update, delete on public.plan_status to authenticated;
+
 notify pgrst, 'reload schema';
 
 -- ============================================================================

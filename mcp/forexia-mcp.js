@@ -439,6 +439,7 @@ const TOOLS = [
         strategy: b.strat.name, pair: md.pair, data: md.label, period: { from: from, to: to }, trades: r.trades.length, windowMonths: win, socle: socleTxt,
         current: cur && last ? { month: last.ym, level: LV[last.level].icon + ' ' + LV[last.level].label, levelValue: VAL[last.level], action: LV[last.level].action, survivalIndex: cur.index, state: cur.state,
           rulesOn: cur.control ? cur.control.rules.filter((x) => x.on).map((x) => x.id + ' ' + x.label) : [], reasons: (cur.checks || []).slice(0, 4).map((c) => c.detail) } : null,
+        summary: TR.summary(rp), socleRanges: SR,
         monthsByLevel: count,
         timeline: runs.map((x) => ({ from: x.from, to: x.to, months: x.months, level: name(x.level) })),
         alerts: rp.alerts.map((x) => ({ start: x.ym, reason: x.reason, rules: x.rules, stopAdvised: x.stop ? x.stop.ym : null,

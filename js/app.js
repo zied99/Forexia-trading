@@ -229,7 +229,7 @@
     return got;
   }
   function kvRefreshUi() {
-    try { updateFxCount(); refreshWdPresetPick(); updateBatchCount(); updateAgBtn(); } catch (e) { /* ignoré */ }
+    try { updateFxCount(); refreshWdPresetPick(); updateBatchCount(); updateAgBtn(); fxTrackSyncPlans(); } catch (e) { /* ignoré */ }
     if (!$('agModal').hidden && !$('agModal').contains(document.activeElement)) openAgent();
     if (!$('fxModal').hidden) openFx();
     if (!$('evalModal').hidden) renderEvaluation();
@@ -1583,7 +1583,9 @@
   }
 
   /** Simulation MT5 impossible : message d'information (raison + que faire), avec un lancement ponctuel sur les cours BCE. */
+  let lastMt5Off = '';
   function showMt5Off(reason) {
+    lastMt5Off = reason;
     const box = $('mt5Off');
     box.innerHTML = '<b>ℹ Simulation MT5 impossible pour l\'instant</b><p>' + esc(reason) + '</p>' +
       '<p class="hint">Les simulations se font sur MetaTrader 5 (bougies, spreads et swaps de votre courtier). Vérifiez que la passerelle est lancée et connectée (section 3. Données), ' +
@@ -4023,7 +4025,7 @@
     return '<article class="fx-card fx2" data-fx="' + esc(fx.id) + '">' +
       '<header><textarea class="fx-name" rows="2" data-fx-name="' + esc(fx.id) + '" aria-label="Nom du FX" title="Cliquez pour modifier le nom" spellcheck="false">' + esc(fx.name) + '</textarea><span class="fx-badge">FX</span></header>' +
       (sol.synthetic ? '<p class="fx-warn">⚠ Construit sur des données simulées : à refaire avec les cours réels (MT5) avant de le présenter à un client.</p>' : '') +
-      '<p class="fx-principle"><b>Le principe :</b> ' + esc(fx.principle) + ' <small>(' + esc(fx.strategy.name) + ' · ' + esc(fx.strategy.pair) + ')</small></p>' +
+      '<p class="fx-principle"><b>Le principe :</b> ' + esc(fx.principle) + ' <small>(' + esc(fx.strategy.name) + ' · ' + esc(fx.strategy.pair) + ')</small></p>' + fxTrackHtml(fx) +
       '<div class="fx-kfs">' + '<div class="fx-kf fx-invest"><span>Capital investi</span><label class="fx-inv"><input type="number" inputmode="numeric" data-fx-invest="' + esc(fx.id) + '" min="' + Math.ceil(fx.capital) + '" step="' + fxStep(fx.capital) + '" value="' + Math.round(FX_BASE) + '" aria-label="Capital investi (minimum ' + money0.format(fx.capital) + ')"><b>€</b></label><small>minimum ' + money0.format(fx.capital) + ' · modifiable</small></div>' + kf('Durée recommandée', durTxt2(fx.duration.reco), 'testé de ' + durTxt2(fx.duration.min) + ' à ' + durTxt2(fx.duration.max)) +
         (noWd ? kf('Capital au bout d\'un an', fxY1Html(pt0), '', 'y1') + kf('Revenu régulier', 'Aucun', 'pas de retrait partiel : tout reste sur le compte jusqu\'à la fin') :
         kf('Capital au bout d\'un an, avec retrait', fxY1Html(pt0), fxY1Sub(pt0), 'y1') +
@@ -4122,7 +4124,8 @@
       '<label class="field">Confiance' + sel('conf', fxF.conf, [['', 'Toutes'], ['30', '30 et plus'], ['50', '50 et plus'], ['60', '60 et plus'], ['70', '70 et plus'], ['80', '80 et plus']]) + '</label>' +
       '<label class="field">Retrait' + sel('wd', fxF.wd, [['', 'Tous'], ['none', 'Sans retrait'], ['excess', 'Excédent'], ['fixed', 'Somme fixe'], ['pct', '% du compte'], ['threshold', 'Au seuil']]) + '</label>' +
       '<label class="field">Trier par' + sel('sort', fxF.sort, [['new', 'Plus récents'], ['conf', 'Confiance'], ['back', 'Le plus souvent récupéré'], ['win', 'Chances de gain'], ['risk', 'Risque le plus faible']]) + '</label>' +
-      '<button type="button" class="secondary small fx-freset" data-fx-freset' + (['q', 'strat', 'pair', 'risk', 'conf', 'wd'].some((k) => fxF[k]) ? '' : ' hidden') + '>Effacer les filtres</button></div></div><div id="fxGrid"></div>';
+      '<button type="button" class="secondary small fx-freset" data-fx-freset' + (['q', 'strat', 'pair', 'risk', 'conf', 'wd'].some((k) => fxF[k]) ? '' : ' hidden') + '>Effacer les filtres</button>' +
+      '<button type="button" class="secondary small" data-fx-trk-all title="Lance le suiveur sur chaque FX affiché (simulation jusqu\'à aujourd\'hui) : d\'abord les FX mis en avant">🩺 Contrôler tous les FX</button></div></div><div id="fxGrid"></div>';
   }
   function renderFxGrid() {
     const g = $('fxGrid'); if (!g) return;
@@ -4133,6 +4136,96 @@
         : all.length ? '<p class="eval-empty">Aucun FX ne correspond à ces filtres.</p>'
           : '<p class="eval-empty">Aucun FX pour l\'instant. Utilisez le <b>⛏️ Chercheur de FX</b> ci-dessus, « 💼 Créer un FX » sur un batch, ou « 💼 Enregistrer un FX » dans l\'Évaluation.</p>';
     const r = $('fxBody').querySelector('[data-fx-freset]'); if (r) r.hidden = !['q', 'strat', 'pair', 'risk', 'conf', 'wd'].some((k) => fxF[k]);
+  }
+  // ---------- Suiveur des FX : la stratégie d'un FX est-elle encore vivante ? ----------
+  let fxTrackBusy = '';
+  const TRK_CLS = { ok: 'ok', watch: 'watch', alert: 'alert', stop: 'stop' };
+  function fxTrackHtml(fx) {
+    const k = fx.tracker, busy = fxTrackBusy === fx.id;
+    const btn = '<button type="button" class="ghost small" data-fx-trk="' + esc(fx.id) + '"' + (fxTrackBusy ? ' disabled' : '') + ' title="Lance le suiveur sur la stratégie de ce FX, jusqu\'à aujourd\'hui">' + (busy ? '⏳ contrôle…' : '🩺 ' + (k ? 'Recontrôler' : 'Contrôler')) + '</button>';
+    if (!k) return '<p class="fx-trk none"><span>🩺 Suiveur : <b>jamais contrôlé</b></span>' + btn + '</p>';
+    if (k.error) return '<p class="fx-trk none"><span>🩺 Suiveur : contrôle impossible (' + esc(k.error) + ')</span>' + btn + '</p>';
+    const old = Date.now() - Date.parse(k.at) > 30 * 864e5;
+    const tip = (k.ready ? k.icon + ' ' + k.label + ' depuis ' + k.since + ' · indice ' + k.index + '/100' : 'Pas encore jugé') + '\nSocle : ' + (k.socleTxt || '') + (k.reasons && k.reasons.length ? '\n\n' + k.reasons.join('\n') : '') + '\n\nContrôlé le ' + new Date(k.at).toLocaleString('fr-FR') + ' (' + (k.data || '') + ')';
+    return '<p class="fx-trk ' + (k.ready ? TRK_CLS[k.level] : 'none') + '" title="' + esc(tip) + '"><span>' + (k.ready ? k.icon + ' Suiveur : <b>' + esc(k.label) + '</b> · indice ' + k.index + (k.level !== 'ok' ? ' · depuis ' + esc(k.since) : '') : '⚪ Suiveur : <b>pas encore jugé</b>') +
+      ' <small>· contrôlé le ' + new Date(k.at).toLocaleDateString('fr-FR') + (old ? ' (à refaire)' : '') + '</small></span>' + btn + '</p>';
+  }
+  /** Socle d'un FX : époques ★ de l'utilisateur, sinon plages gagnantes de ses propres simulations (socle automatique). */
+  function fxSocle(fx) {
+    const SR = socleRanges();
+    if (SR) return { ranges: SR, txt: 'vos époques ★ ' + socleEras().map((er) => er.name).join(', '), kind: 'eras' };
+    const S = (fx.sims || []).filter((x) => x.from && x.to && Number.isFinite(x.b)).map((x) => ({ from: x.from, to: x.to, returnPct: x.b - 100 }));
+    const W = F.advisor.autoEpochs(S).epochs.filter((e) => e.socle);
+    if (W.length) return { ranges: W.map((e) => [Date.parse(e.from + 'T00:00:00Z') / 1000, Date.parse(e.to + 'T23:59:59Z') / 1000]), txt: 'automatique : ' + W.map((e) => e.name).join(', '), kind: 'auto' };
+    return { ranges: null, txt: 'glissant (tout ce qui précède)', kind: 'rolling' };
+  }
+  async function trackFxs(L) {
+    if (checkRunning || batchRunning || fxTrackBusy) return toast('Un calcul est déjà en cours.', false);
+    const saved = captureForm(), done = [];
+    checkRunning = 'fxtrack'; checkStop = false; lightRun = true;
+    try {
+      for (let i = 0; i < L.length; i++) {
+        if (checkStop) break;
+        const fx = L[i];
+        fxTrackBusy = fx.id; setRunLabel('Suiveur FX ' + (i + 1) + ' / ' + L.length); if (!$('fxModal').hidden) renderFxGrid();
+        let k;
+        try { k = await trackOneFx(fx); } catch (e) { k = { error: e.message || String(e), at: new Date().toISOString() }; }
+        const l = fxList(), f = l.find((x) => x.id === fx.id);
+        if (!f) continue;
+        f.tracker = k; f.editedAt = new Date().toISOString(); setFxList(l);
+        done.push(f);
+      }
+    } finally {
+      fxTrackBusy = ''; checkRunning = ''; setRunLabel(''); lightRun = false; pendingRender = null; evalNoRecord = false;
+      restoring = true;
+      try { loadStrategy(saved.strat); applyConfig(saved.config); $('style').value = saved.style; $('preset').value = [...$('preset').options].some((o) => o.value === saved.preset) ? saved.preset : 'mine'; $('presetDesc').textContent = saved.desc; updateWithdrawUI(); syncFormState(); }
+      finally { restoring = false; }
+    }
+    fxTrackSyncPlans();
+    if (!$('fxModal').hidden) renderFxGrid();
+    const bad = done.filter((f) => f.tracker && (f.tracker.level === 'alert' || f.tracker.level === 'stop'));
+    toast(done.length + ' FX contrôlé' + (done.length > 1 ? 's' : '') + (bad.length ? ' · ' + bad.map((f) => f.tracker.icon + ' ' + f.name).join(', ') : ' · aucune alerte'), false);
+    logEvent('fx.track', 'Suiveur sur ' + done.length + ' FX', { ids: done.map((f) => f.id) });
+  }
+  async function trackOneFx(fx) {
+    if (!fx.strategy || !fx.strategy.data) throw new Error('stratégie non gardée dans ce FX');
+    const froms = (fx.sims || []).map((x) => x.from).filter(Boolean).sort();
+    const from = froms[0] || (fx.years ? fx.years[0] + '-01-01' : '');
+    if (!from) throw new Error('période du FX inconnue');
+    const e0 = { strategy: fx.strategy.data, config: Object.assign({}, currentConfig(), fx.strategy.config || {}, { capital: fx.capital, leverage: Number(fx.strategy.leverage) || currentConfig().leverage, withdraw: { on: false } }) };
+    evalNoRecord = true; lastMt5Off = '';
+    const st = await rerunEntry(e0, dateOf(from), new Date(), '', false, { maxLossPct: 0, withdraw: { on: false } });
+    evalNoRecord = false;
+    if (!st || !lastRunCtx || !lastRunCtx.result) throw new Error($('formError').textContent || (lastMt5Off ? 'MT5 : ' + lastMt5Off : 'simulation impossible'));
+    const c = lastRunCtx, r = c.result, so = fxSocle(fx);
+    await new Promise((ok) => setTimeout(ok, 0));
+    const rp = F.tracker.replay({ bars: c.bars, trades: r.trades, dates: r.dates, equity: r.equity, strat: c.strat, months: F.tracker.regimes(c.timeframe === 'D1' ? c.bars : F.data.resample(c.bars, 'D1')), windowMonths: 6, socleRanges: so.ranges });
+    return Object.assign(F.tracker.summary(rp), { at: new Date().toISOString(), socle: so.kind, socleTxt: so.txt, data: dataLabel(c.loaded || {}, c.settings), trades: r.trades.length, from: from });
+  }
+  /** FX mis en avant : état du suiveur envoyé à l'admin (jamais au client) ; alerte quand il passe en Alerte ou Arrêt conseillé. */
+  // Contrôles faits dans cette page ou par l'agent (arrivés par la passerelle) : envoyés une fois chacun (mémo par FX).
+  const TRK_SENT = 'forexia.trkSent';
+  function fxTrackSyncPlans() {
+    if (!cloudOn()) return;
+    let sent = {}; try { sent = JSON.parse(localStorage.getItem(TRK_SENT)) || {}; } catch (e) { /* ignoré */ }
+    let ch = false;
+    for (const fx of fxList()) {
+      if (!fx.publicPlan || !fx.tracker || !fx.tracker.at || fx.tracker.error) continue;
+      const prev = sent[fx.id];
+      if (prev && prev.at >= fx.tracker.at) continue;
+      fxTrackToPlan(fx, prev); sent[fx.id] = { at: fx.tracker.at, level: fx.tracker.level }; ch = true;
+    }
+    if (ch) try { localStorage.setItem(TRK_SENT, JSON.stringify(sent)); } catch (e) { /* ignoré */ }
+  }
+  function fxTrackToPlan(fx, before) {
+    const k = fx.tracker;
+    C.putPlanStatus(fx.id, k).catch((e) => console.warn('Suiveur → admin : ' + e.message));
+    if (k && k.ready && (k.level === 'alert' || k.level === 'stop') && !(before && before.level === k.level)) {
+      C.addAlert({ key: 'tracker:' + fx.id + ':' + k.level + ':' + k.since, kind: 'tracker', level: k.level === 'stop' ? 'bad' : 'warn',
+        title: k.icon + ' Suiveur : ' + k.label + ' sur le plan « ' + String((fx.publicPlan && fx.publicPlan.name) || fx.name).slice(0, 120) + ' »',
+        body: ('Indice ' + k.index + '/100, ' + k.label.toLowerCase() + ' depuis ' + k.since + '. ' + (k.reasons || []).join(' · ') + ' Socle : ' + k.socleTxt + '. Dans l\'admin : retirer la mise en avant, arrêter les plans en cours ou supprimer le plan.').slice(0, 1990) })
+        .catch((e) => { if (!/duplicate|23505|409/.test(e.message)) console.warn('Alerte du suiveur : ' + e.message); });
+    }
   }
   function openFx() {
     $('fxBody').innerHTML = fxFiltersHtml();
@@ -4168,6 +4261,9 @@
     if (fo) { const l = fxList(), fx = l.find((x) => x.id === fo.dataset.fxDeepOff); if (fx && confirm('Retirer la deep évaluation de référence de ce FX ? (elle reste enregistrée)')) { delete fx.deepRef; setFxList(l); openFx(); } return; }
     const pb = t.closest('[data-fx-pub]');
     if (pb) return openPub(pb.dataset.fxPub);
+    const tk = t.closest('[data-fx-trk]');
+    if (tk) { const fx = fxList().find((x) => x.id === tk.dataset.fxTrk); if (fx) trackFxs([fx]); return; }
+    if (t.closest('[data-fx-trk-all]')) { const l = fxShown().slice().sort((a, b) => (b.publicPlan ? 1 : 0) - (a.publicPlan ? 1 : 0)); if (l.length && confirm('Contrôler les ' + l.length + ' FX affichés avec le suiveur ? Chaque contrôle simule la stratégie jusqu\'à aujourd\'hui (quelques secondes à une minute par FX).')) trackFxs(l); return; }
     const del = t.closest('[data-fx-del]');
     if (del) { const fx = fxList().find((x) => x.id === del.dataset.fxDel); if (fx && confirm('Supprimer le FX « ' + fx.name + ' » ?')) { setFxList(fxList().filter((x) => x.id !== fx.id)); openFx(); } return; }
     const ld = t.closest('[data-fx-load]');

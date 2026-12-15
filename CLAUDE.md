@@ -29,6 +29,8 @@ d'investissement), même sans taper `/fx` :
    - **suiveur** : vérifier avec `strategy_tracker` qu'une stratégie retenue reste vivante sur les époques récentes ; son
      socle = les époques que l'utilisateur a cochées « Socle du suiveur » (`get_eras`) ; sans socle choisi, `auto_socle`
      propose les plages gagnantes comme socle.
+   - **suiveur des FX** : `fx_tracker` contrôle un FX (ou tous les FX mis en avant, `published: true`) et enregistre son état
+     sur le FX ; la page l'envoie à l'admin, qui décide (retirer la mise en avant, arrêter les plans, supprimer).
 
 Pour une question ponctuelle (un backtest, une explication, une liste), réponds directement.
 

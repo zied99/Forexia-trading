@@ -1288,3 +1288,16 @@ table.eval.batch-table td.name { white-space: normal; max-width: 220px; min-widt
 .note-acts { display: inline-flex; gap: 2px; }
 .note-text { margin-top: 4px; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
 .note-item.by-agent { border-left: 3px solid var(--accent); }
+
+/* Suiveur sur les cartes FX */
+.fx-trk { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 6px 0 8px; padding: 6px 10px; border-radius: 8px; font-size: 0.86rem; border: 1px solid var(--border, #d0d7e2); background: var(--panel-2, #f5f7fb); }
+.fx-trk small { color: var(--muted, #6b7280); }
+.fx-trk.ok { border-color: #9fd8b4; background: #eefaf2; }
+.fx-trk.watch { border-color: #f1d58a; background: #fff9e8; }
+.fx-trk.alert { border-color: #f3b27a; background: #fff1e6; }
+.fx-trk.stop { border-color: #ef9a9a; background: #fdecec; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .fx-trk.ok { background: #12301f; border-color: #2f6b45; } :root:not([data-theme="light"]) .fx-trk.watch { background: #33290f; border-color: #6d5a1f; } :root:not([data-theme="light"]) .fx-trk.alert { background: #3a2312; border-color: #7a4a22; } :root:not([data-theme="light"]) .fx-trk.stop { background: #3a1616; border-color: #7a2c2c; } }
+:root[data-theme="dark"] .fx-trk.ok { background: #12301f; border-color: #2f6b45; }
+:root[data-theme="dark"] .fx-trk.watch { background: #33290f; border-color: #6d5a1f; }
+:root[data-theme="dark"] .fx-trk.alert { background: #3a2312; border-color: #7a4a22; }
+:root[data-theme="dark"] .fx-trk.stop { background: #3a1616; border-color: #7a2c2c; }

@@ -150,3 +150,4 @@
 .ad-simple ol { margin: 8px 0; }
 .ad-fit { display: block; margin-top: 5px; font-size: 12.5px; color: var(--pv-muted); max-width: 420px; white-space: normal; }
 .ad-fit.ok { color: var(--pv-up); } .ad-fit.warn { color: var(--pv-warn); } .ad-fit.bad { color: var(--pv-down); font-weight: 600; }
+.ad-ctl.ad-ctl-left { justify-content: flex-start; margin-top: 6px; }
