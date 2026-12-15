@@ -248,5 +248,70 @@
     return out;
   }
 
-  F.advisor = { timeline, midYear, midDate, normEras, ERAS, erasFromCuts, DEFAULT_CUTS, analyze, horizonOf, withdrawOf, groupBy, scoreOf, months, HORIZON_LABEL };
+
+  /**
+   * Époques automatiques à partir des simulations posées sur la frise : chaque mois reçoit la note des
+   * simulations qui le couvrent (gagnante / perdante, rendement annualisé), la note est lissée, puis les mois
+   * sont regroupés en plages « gagnante », « perdante » ou « mitigée » d'au moins minMonths mois.
+   * Les plages gagnantes forment le socle du suiveur.
+   * list : [{from, to, returnPct}] ; opt : {minMonths (6), threshold (0.2), minSims (2)}.
+   * Renvoie {epochs: [{kind, from, to, months, n, winRatePct, medianRet, score, name, socle}], months, note}.
+   */
+  function autoEpochs(list, opt) {
+    opt = opt || {};
+    const minM = Math.max(2, opt.minMonths || 6), th = opt.threshold != null ? opt.threshold : 0.2, minSims = Math.max(1, opt.minSims || 2);
+    const L = list.filter((e) => e.from && e.to && Number.isFinite(e.returnPct) && e.to.slice(0, 10) > e.from.slice(0, 10));
+    const out = { epochs: [], months: [], note: '' };
+    if (L.length < 3) { out.note = 'Il faut au moins 3 simulations.'; return out; }
+    const mi = (d) => +d.slice(0, 4) * 12 + (+d.slice(5, 7) - 1);
+    const S = L.map((e) => {
+      const a = mi(e.from.slice(0, 10)), b = mi(e.to.slice(0, 10)), yrs = Math.max(1 / 12, (Date.parse(e.to.slice(0, 10)) - Date.parse(e.from.slice(0, 10))) / 3.15576e10);
+      const ann = e.returnPct / yrs;
+      return { a: a, b: b, w: 1 / Math.sqrt(b - a + 1), sc: Math.tanh(ann / 25) * 0.5 + (e.returnPct > 0 ? 0.5 : -0.5), win: e.returnPct > 0, e: e };
+    });
+    const m0 = Math.min(...S.map((x) => x.a)), m1 = Math.max(...S.map((x) => x.b)), M = [];
+    for (let m = m0; m <= m1; m++) {
+      let sw = 0, ss = 0, n = 0;
+      for (const x of S) if (x.a <= m && x.b >= m) { sw += x.w; ss += x.w * x.sc; n++; }
+      M.push({ m: m, n: n, raw: n >= minSims ? ss / sw : null });
+    }
+    // lissage sur 3 mois (centré), sans traverser les trous
+    for (let i = 0; i < M.length; i++) {
+      if (M[i].raw == null) { M[i].score = null; continue; }
+      const v = [M[i - 1], M[i], M[i + 1]].filter((x) => x && x.raw != null).map((x) => x.raw);
+      M[i].score = v.reduce((p, q) => p + q, 0) / v.length;
+      M[i].kind = M[i].score >= th ? 'win' : M[i].score <= -th ? 'lose' : 'mixed';
+    }
+    M.forEach((x) => { if (x.score == null) x.kind = 'gap'; });
+    // plages, puis absorption des plages trop courtes par leur voisine la plus proche en note
+    let R = [];
+    for (const x of M) { const r = R[R.length - 1]; if (r && r.kind === x.kind) { r.b = x.m; r.list.push(x); } else R.push({ kind: x.kind, a: x.m, b: x.m, list: [x] }); }
+    const avg = (r) => { const v = r.list.filter((x) => x.score != null).map((x) => x.score); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : 0; };
+    for (let guard = 0; guard < 500; guard++) {
+      let k = -1;
+      R.forEach((r, i) => { if (r.kind !== 'gap' && r.b - r.a + 1 < minM && R.length > 1 && (k < 0 || r.b - r.a < R[k].b - R[k].a)) k = i; });
+      if (k < 0) break;
+      const r = R[k], nb = [R[k - 1], R[k + 1]].filter((x) => x && x.kind !== 'gap');
+      if (!nb.length) { r.kind = 'mixed'; if (r.b - r.a + 1 < minM) { if (R.length === 1) break; r.short = true; } }
+      const to = nb.length ? nb.sort((p, q) => Math.abs(avg(p) - avg(r)) - Math.abs(avg(q) - avg(r)))[0] : null;
+      if (to) { to.a = Math.min(to.a, r.a); to.b = Math.max(to.b, r.b); to.list = to.list.concat(r.list).sort((p, q) => p.m - q.m); R.splice(k, 1); }
+      else if (r.short) { r.kind = 'gap'; }
+      // fusion des voisines de même nature
+      const N = []; for (const x of R) { const y = N[N.length - 1]; if (y && y.kind === x.kind && y.b + 1 === x.a) { y.b = x.b; y.list = y.list.concat(x.list); } else N.push(x); } R = N;
+    }
+    const iso = (m, end) => { const y = Math.floor(m / 12), mo = m % 12; return end ? new Date(Date.UTC(y, mo + 1, 0)).toISOString().slice(0, 10) : y + '-' + String(mo + 1).padStart(2, '0') + '-01'; };
+    const LBL = { win: 'Gagnante', lose: 'Perdante', mixed: 'Mitigée' };
+    out.epochs = R.filter((r) => r.kind !== 'gap').map((r) => {
+      const from = iso(r.a), to = iso(r.b, true), inside = L.filter((e) => { const md = midDate(e); return md >= from && md <= to; }), ret = inside.map((e) => e.returnPct).sort((p, q) => p - q);
+      const y0 = from.slice(0, 4), y1 = to.slice(0, 4);
+      return { kind: r.kind, from: from, to: to, months: r.b - r.a + 1, n: inside.length, winRatePct: inside.length ? Math.round((inside.filter((e) => e.returnPct > 0).length / inside.length) * 100) : null,
+        medianRet: ret.length ? Math.round(ret[Math.floor((ret.length - 1) / 2)] * 10) / 10 : null, score: Math.round(avg(r) * 100) / 100,
+        name: LBL[r.kind] + ' ' + (y0 === y1 ? y0 : y0 + '–' + y1), socle: r.kind === 'win' };
+    });
+    out.months = M.map((x) => ({ month: iso(x.m).slice(0, 7), sims: x.n, score: x.score == null ? null : Math.round(x.score * 100) / 100, kind: x.kind }));
+    const w = out.epochs.filter((e) => e.socle);
+    out.note = w.length ? 'Socle proposé : ' + w.map((e) => e.name).join(', ') + '.' : 'Aucune plage nettement gagnante : pas de socle proposé.';
+    return out;
+  }
+  F.advisor = { autoEpochs, timeline, midYear, midDate, normEras, ERAS, erasFromCuts, DEFAULT_CUTS, analyze, horizonOf, withdrawOf, groupBy, scoreOf, months, HORIZON_LABEL };
 })(typeof window !== 'undefined' ? window : globalThis);

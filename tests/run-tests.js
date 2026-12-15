@@ -982,6 +982,21 @@ test('Pas de requête avant 1999 (début des cours BCE)', async () => {
       if (!(rp.alerts.find((a) => a.stop).stop.toEnd < 0)) throw new Error('l\'arrêt aurait dû éviter une perte');
       const c = rp.current.control; eq(c.rules.length, 5);
     });
+    const assert = (c, m) => { if (!c) throw new Error(m); };
+    test('Socle automatique : plages gagnantes et perdantes retrouvées depuis les simulations', () => {
+      const L = []; let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+      for (let k = 0; k < 120; k++) {
+        const from = new Date(Date.UTC(2010, 0, 1) + rnd() * 15 * 3.15576e10), to = new Date(from.getTime() + (0.5 + rnd() * 1.5) * 3.15576e10);
+        const mid = (from.getTime() + to.getTime()) / 2 / 3.15576e10 + 1970, good = (mid > 2012 && mid < 2016.5) || (mid > 2019 && mid < 2023.5);
+        L.push({ from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10), returnPct: (good ? 15 : -10) + (rnd() - 0.5) * 30 });
+      }
+      const r = globalThis.Forexia.advisor.autoEpochs(L), W = r.epochs.filter((e) => e.socle);
+      assert(W.length === 2, 'deux plages gagnantes : ' + JSON.stringify(r.epochs.map((e) => e.name)));
+      assert(W[0].from >= '2011-06' && W[0].from <= '2012-09' && W[0].to >= '2016-01' && W[0].to <= '2017-02', 'première plage : ' + W[0].from + ' → ' + W[0].to);
+      assert(W[1].from >= '2018-06' && W[1].from <= '2019-09' && W[1].to >= '2023-01' && W[1].to <= '2024-02', 'deuxième plage : ' + W[1].from + ' → ' + W[1].to);
+      assert(r.epochs.every((e) => e.months >= 6), 'plages d\'au moins 6 mois');
+      assert(r.epochs.filter((e) => e.kind === 'lose').length >= 2, 'plages perdantes repérées');
+    });
     test('Socle choisi (une époque au milieu) : mois du socle non jugés, avant et après jugés contre lui', () => {
       let sd = 7; const r = () => { sd = (sd * 1103515245 + 12345) % 2147483648; return sd / 2147483648; }, g = () => { let u = 0; for (let i = 0; i < 6; i++) u += r(); return (u - 3) / 0.707; };
       const bars = []; let p = 1.1;

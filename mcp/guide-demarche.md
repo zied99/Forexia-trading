@@ -81,7 +81,8 @@ Boucle : **constater → une hypothèse → une modification → même périodes
 **Stratégie confirmée** quand, sur au moins 2 jeux de périodes différents (30 périodes chacun, cours réels) :
 rendement médian > 0, au moins 60 % de périodes gagnantes, gagnante dans la majorité des époques, baisse maximale
 moyenne < 25 %, au moins une dizaine de trades par période, et **vivante au suiveur** (`strategy_tracker` sur toute la
-plage jusqu'à aujourd'hui : pas d'arrêt conseillé justifié sur les dernières années). Enregistre-la (`save_strategy`
+plage jusqu'à aujourd'hui : pas d'arrêt conseillé justifié sur les dernières années ; si l'utilisateur n'a pas choisi
+de socle, `auto_socle` propose les plages gagnantes comme socle). Enregistre-la (`save_strategy`
 ou `modify_strategy save`) et laisse ta conclusion dans les notes de l'utilisateur (`strategy_note_add`).
 
 ## Phase 3 — Régler les éléments (sur la stratégie confirmée)

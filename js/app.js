@@ -3276,7 +3276,8 @@
       '<td><label class="era-socle-pick"><input type="checkbox" data-era-socle="' + esc(er.id) + '"' + (er.socle ? ' checked' : '') + '> ' + (er.socle ? 'socle' : 'à juger') + '</label></td><td class="era-acts"><button type="button" class="ghost small" data-era-edit="' + esc(er.id) + '" title="Modifier">✏️</button><button type="button" class="ghost small" data-era-del="' + esc(er.id) + '" title="Supprimer">🗑</button></td></tr>').join('') + '</tbody></table>' +
       (T.outside ? '<p class="hint">' + T.outside + ' simulation' + (T.outside > 1 ? 's' : '') + ' en dehors de vos époques (non comptée' + (T.outside > 1 ? 's' : '') + ').</p>' : '');
     if (eraDraft) h += eraFormHtml(eraDraft);
-    h += '<div class="row buttons era-row"><button type="button" class="secondary small" id="eraAddManual">＋ Ajouter une époque à la main</button>' +
+    h += '<div class="row buttons era-row"><button type="button" class="primary small" id="eraAuto" title="Repère les plages où les simulations gagnent ou perdent, crée les époques correspondantes et met les plages gagnantes en socle du suiveur">🪄 Époques et socle automatiques</button>' +
+      '<button type="button" class="secondary small" id="eraAddManual">＋ Ajouter une époque à la main</button>' +
       '<span class="era-quick">Découper par années : <input id="eraCutsIn" type="text" placeholder="ex. 2015, 2020" aria-label="Années de coupure"><button type="button" class="secondary small" id="eraApply">Créer</button></span>' +
       (T.split ? '<button type="button" class="ghost small" id="eraSplit" title="Deux époques : avant et depuis la rupture détectée">Couper à la rupture (' + T.split.year + ')</button>' : '') +
       (isMine ? '<button type="button" class="ghost small" id="eraDefault">Revenir aux époques par défaut</button>' : '') + '</div>';
@@ -3452,6 +3453,7 @@
       return setUserEras(F.advisor.erasFromCuts([...new Set(c)]).map(eraFromNorm));
     }
     if (id === 'eraDefault') return setUserEras([]);
+    if (id === 'eraAuto') return autoSocle(listNow());
     if (id === 'eraSplit') { const T = F.advisor.timeline(listNow(), activeEras()); if (T.split) setUserEras(F.advisor.erasFromCuts([T.split.year]).map(eraFromNorm)); return; }
     if (id === 'eraAddManual') { eraDraft = { name: 'Époque ' + (userEras().length + 1), from: '', to: '' }; renderEvaluation(); const f = $('eraForm'); if (f) { f.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('eraFName').select(); } return; }
     if (id === 'eraFCancel') { eraDraft = null; return renderEvaluation(); }
@@ -5304,6 +5306,7 @@
     return '<div class="tl-opts"><label><input type="checkbox" id="tlPrice"' + (tlOpt.price ? ' checked' : '') + '> Superposer le cours de ' + esc(T.pair) + '</label>' +
       '<label><input type="checkbox" id="tlReg"' + (tlOpt.reg ? ' checked' : '') + '> Régimes de marché</label>' +
       '<label><input type="checkbox" id="tlTrack"' + (tlOpt.track ? ' checked' : '') + '> Indices du suiveur</label>' +
+      '<button type="button" class="secondary small" id="tlAutoSocle" title="Repère les plages gagnantes et perdantes des simulations affichées ; les gagnantes deviennent le socle du suiveur">🪄 Socle auto</button>' +
       (trackState.status === 'run' ? ' <span class="hint">⏳ suiveur en cours…</span>' : '<button type="button" class="primary small" id="tlTrackRun" title="Simule la stratégie en continu jusqu\'à aujourd\'hui puis rejoue le suiveur mois par mois">🩺 ' + (trackRpFor(list || []) ? 'Relancer' : 'Lancer') + ' le suiveur</button>') + (tlOpt.price || tlOpt.reg ? st : '') + '</div>' +
       (tlOpt.track ? '<div class="tl-lv-pick"><span class="hint">Niveaux du suiveur à montrer :</span>' + ['ok', 'watch', 'alert', 'stop'].map((k) => '<label class="lv-chip ' + k + '"><input type="checkbox" data-tl-lv="' + k + '"' + (tlOpt.lv[k] ? ' checked' : '') + '><i></i>' + F.tracker.LEVELS[k].label + '</label>').join('') + '</div>' : '');
   }
@@ -5362,6 +5365,18 @@
     const e = M.slice().sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
     const from = M.map((x) => x.from).sort()[0], to = M.map((x) => x.to).sort().pop();
     return { e, name, from, to, n: M.length, key: name + '|' + e.pair + '|' + from + '|' + to };
+  }
+  /** Époques automatiques (gagnantes / perdantes / mitigées) depuis les simulations affichées ; les gagnantes deviennent le socle. */
+  function autoSocle(list) {
+    const r = F.advisor.autoEpochs(list);
+    if (!r.epochs.length) return toast('Socle automatique impossible : ' + (r.note || 'pas assez de simulations.'), false);
+    const ico = { win: '🟢', lose: '🔴', mixed: '🟡' };
+    const lines = r.epochs.map((e) => ico[e.kind] + ' ' + e.name + ' : ' + frDate(e.from) + ' → ' + frDate(e.to) + ' (' + e.n + ' simulation' + (e.n > 1 ? 's' : '') + (e.winRatePct != null ? ', ' + e.winRatePct + ' % gagnantes' : '') + ')' + (e.socle ? '  ★ socle' : ''));
+    const mine = userEras().filter((er) => !er.auto);
+    if (!confirm('Époques trouvées dans les ' + list.length + ' simulations affichées :\n\n' + lines.join('\n') + '\n\n' + r.note + '\n\n' +
+      (mine.length ? 'Vos ' + mine.length + ' époque(s) actuelle(s) seront remplacées. ' : '') + 'Appliquer ces époques (les gagnantes deviennent le socle du suiveur) ?')) return;
+    setUserEras(r.epochs.map((e, i) => ({ id: 'a' + Date.now().toString(36) + i, name: e.name, from: e.from, to: e.to, socle: e.socle, auto: true })));
+    toast('Époques automatiques appliquées : ' + r.epochs.filter((e) => e.socle).length + ' plage(s) gagnante(s) en socle. Relancez le suiveur pour voir son indice.', false);
   }
   /** Socle choisi : les époques cochées « Socle du suiveur » (plages en secondes), ou null (socle automatique). */
   function socleEras() { return userEras().filter((er) => er.socle); }
@@ -5480,6 +5495,7 @@
       ' · fenêtre <select id="trkWin">' + [3, 6, 12].map((m) => '<option value="' + m + '"' + (trackState.win === m ? ' selected' : '') + '>' + m + ' mois</option>').join('') + '</select>' +
       (socleEras().length ? ' · socle : <b>vos époques ★ ' + socleEras().map((er) => esc(er.name)).join(', ') + '</b>'
         : ' · socle <select id="trkSocle"><option value="">tout ce qui précède (glissant)</option>' + yrs.map((y) => '<option value="' + y + '"' + (String(trackState.socle) === String(y) ? ' selected' : '') + '>jusqu\'à fin ' + (y - 1) + '</option>').join('') + '</select> <span class="hint">(ou cochez « Socle du suiveur » sur vos époques)</span>') +
+      ' <button type="button" class="secondary small" id="trkAutoSocle" title="Socle automatique : les plages où les simulations gagnent">🪄 Socle auto</button>' +
       ' <button type="button" class="primary small" id="trkRun"' + (trackState.status === 'run' ? ' disabled' : '') + '>🩺 ' + (trackState.res && trackState.key === tg.key ? 'Relancer' : 'Lancer') + ' le suiveur</button></div>';
     if (trackState.status === 'run') return h + '<div class="modal-loading"><span class="spinner"></span>Simulation continue de « ' + esc(tg.name) + ' » puis rejeu du suiveur mois par mois…</div></div>';
     if (trackState.err && trackState.key === tg.key) h += '<p class="val ko">Suiveur impossible : ' + esc(trackState.err) + '</p>';
@@ -5662,6 +5678,7 @@
     if (ev.target.closest('[data-trk-info]')) { trackInfoOpen = !trackInfoOpen; return renderEvaluation(); }
     if (ev.target.closest('#runsSort')) { barSortTime = !barSortTime; return renderEvaluation(); }
     if (ev.target.closest('#tlTrackRun')) { if (!tlOpt.track) { tlOpt.track = true; try { localStorage.setItem('forexia.tlTrack', '1'); } catch (e) { /* stockage indisponible */ } } return runTracker(); }
+    if (ev.target.closest('#trkAutoSocle,#tlAutoSocle')) return autoSocle(evalFiltered(evalList()).map((x) => x.e));
     const b = ev.target.closest('[data-time-lot],[data-time-ana],#tlRun,#trkRun');
     if (!b) return;
     if (b.id === 'trkRun') return runTracker();

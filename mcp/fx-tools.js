@@ -473,7 +473,7 @@ module.exports = function fxTools(ctx) {
     'Deep évaluation (fx_deep_eval) : rejoue un FX à intervalles réguliers (pas = écart type entre ses simulations), chaque évaluation de la durée recommandée, jamais plus courte. Commencer par dryRun : s\'il y a moins de 6 évaluations (few), proposer à l\'utilisateur le pas plus court ou la date de fin suggérés. Lire summary contre fxClaims (FX trop optimiste ?) et recovery (« Reprise du gain » : après une perte, combien de pas avant un gain). L\'enregistrer (save) et l\'envoyer au FX (attachToFx / deep_eval_attach) quand l\'utilisateur le veut ; deep_eval_list / deep_eval_get pour celles déjà faites.',
     'Guide de recherche : celui choisi par l\'utilisateur (fx_method) ; en liberté, la Démarche Forexia reste une bonne base.',
     'Notes de l\'utilisateur (strategy_notes) : avant de travailler une stratégie, lire ses notes (ce qu\'il a vu, essayé, décidé) ; y laisser une conclusion utile avec strategy_note_add (signée agent).',
-    'Suiveur (strategy_tracker) : dit mois par mois si la stratégie dévie de son socle (1 normal, 0,75 surveillance, 0,25 alerte, 0 arrêt conseillé). Socle = époques de l\'utilisateur cochées « socle » (get_eras) si elles existent. Une stratégie retenue doit rester vivante sur les époques récentes ; un arrêt conseillé récent et justifié = elle ne marche plus sur ce marché, le dire.',
+    'Suiveur (strategy_tracker) : dit mois par mois si la stratégie dévie de son socle (1 normal, 0,75 surveillance, 0,25 alerte, 0 arrêt conseillé). Socle = époques de l\'utilisateur cochées « socle » (get_eras) si elles existent ; sans socle choisi, auto_socle propose les plages gagnantes comme socle (apply seulement avec l\'accord de l\'utilisateur s\'il a déjà ses époques). Une stratégie retenue doit rester vivante sur les époques récentes ; un arrêt conseillé récent et justifié = elle ne marche plus sur ce marché, le dire.',
     'Simulations : sur MT5 (courtier) par défaut ; perte maximale du compte (maxLossPct, 50 % par défaut) comme l\'EA ; indicateurs disponibles aussi : FISHER, CRSI, AROON_UP / AROON_DOWN / AROON_OSC, VI_PLUS / VI_MINUS (Vortex), HMA, ER, SQUEEZE, CHOP, BB_WIDTH, BB_PCTB, CHANDELIER_LONG / CHANDELIER_SHORT (voir l\'aide des règles).',
   ];
 
@@ -518,7 +518,7 @@ module.exports = function fxTools(ctx) {
             'Les données simulées (source synthetic) servent à tester la mécanique, pas le marché : conclure sur cours réels.',
             'Levier au-delà de 1:30 : hors limite européenne pour les particuliers.',
           ],
-          tools: ['modify_strategy', 'run_batch', 'vary_batch', 'improve_batch', 'subset_batch', 'list_batches', 'get_batch', 'compare_batches', 'time_analysis', 'get_eras', 'set_eras', 'market_events', 'analyze_simulation', 'apply_proposal', 'era_analysis',
+          tools: ['modify_strategy', 'run_batch', 'vary_batch', 'improve_batch', 'subset_batch', 'list_batches', 'get_batch', 'compare_batches', 'time_analysis', 'get_eras', 'set_eras', 'auto_socle', 'market_events', 'analyze_simulation', 'apply_proposal', 'era_analysis',
             'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'restore_batch', 'strategy_versions', 'revert_strategy'],
           currentEras: erasNow(),
         };
@@ -584,6 +584,28 @@ module.exports = function fxTools(ctx) {
       handler: async (a) => {
         const B = (a.ids && a.ids.length ? a.ids : [a.id || fail('Indiquez id ou ids.')]).map(getBatch), L = B.flatMap((b) => b.entries);
         return Object.assign({ batches: B.map((b) => b.name) }, timeAnalysis(L, a.eras, L[0] && L[0].pair));
+      },
+    },
+    {
+      name: 'auto_socle',
+      description: 'Socle automatique du suiveur : place les simulations sur la frise du temps, repère les plages où elles gagnent (🟢), perdent (🔴) ou sont mitigées (🟡), d\'au moins minMonths mois. Les plages gagnantes forment le socle. Source : un ou plusieurs batchs (id / ids, avec les mêmes filtres que la page) ou les simulations enregistrées d\'une stratégie (strategy). apply=true enregistre ces époques (socle: true sur les gagnantes) à la place des époques actuelles, comme le bouton « 🪄 Époques et socle automatiques » de la page : à dire à l\'utilisateur. Ensuite strategy_tracker (socle "eras") juge la stratégie par rapport à ce socle.',
+      inputSchema: obj(Object.assign({ id: { type: 'string' }, ids: { type: 'array', items: { type: 'string' } }, strategy: { type: 'string', description: 'nom de la stratégie (simulations enregistrées, sinon batchs)' },
+        indexes: { type: 'array', items: { type: 'number' } }, minMonths: { type: 'number', description: 'durée minimale d\'une plage (défaut 6)' }, threshold: { type: 'number', description: 'note pour être gagnante / perdante, 0 à 1 (défaut 0.2)' },
+        apply: { type: 'boolean', description: 'enregistrer les époques (défaut false : simple proposition)' } }, FILT)),
+      handler: async (a) => {
+        const f = { era: a.era, yearFrom: a.yearFrom, yearTo: a.yearTo, minReturn: a.minReturn, maxReturn: a.maxReturn };
+        let L, src;
+        if (a.id || (a.ids && a.ids.length)) { const B = (a.ids && a.ids.length ? a.ids : [a.id]).map(getBatch); L = B.flatMap((b) => pickEntries(b, B.length === 1 ? a.indexes : null, f)); src = 'batch ' + B.map((b) => b.name).join(', '); }
+        else if (a.strategy) {
+          const pool = store.evaluations().concat(batches.get().flatMap((b) => b.entries)).filter((e) => e.name === a.strategy), seen = new Set();
+          L = pickEntries({ entries: pool.filter((e) => { const k = e.from + '|' + e.to + '|' + e.returnPct; if (seen.has(k)) return false; seen.add(k); return true; }) }, null, f); src = 'simulations de « ' + a.strategy + ' »';
+        } else fail('Indiquez id, ids ou strategy.');
+        const r = ADV.autoEpochs(L, { minMonths: a.minMonths, threshold: a.threshold });
+        if (!r.epochs.length) fail('Socle automatique impossible : ' + r.note);
+        if (a.apply) eraStore.set(r.epochs.map((e, i) => ({ id: 'a' + Date.now().toString(36) + i, name: e.name, from: e.from, to: e.to, socle: e.socle, auto: true })));
+        return { source: src, simulations: L.length, applied: !!a.apply,
+          epochs: r.epochs.map((e) => ({ name: e.name, kind: e.kind, from: e.from, to: e.to, months: e.months, simulations: e.n, winRatePct: e.winRatePct, medianReturnPct: e.medianRet, score: e.score, socle: e.socle })),
+          note: r.note + (a.apply ? ' Époques enregistrées (visibles dans la page après synchronisation).' : ' Proposition seulement : apply=true pour l\'enregistrer.') };
       },
     },
     {

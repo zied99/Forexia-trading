@@ -27,7 +27,8 @@ d'investissement), même sans taper `/fx` :
    - **notes** : lire les notes de l'utilisateur sur la stratégie (`strategy_notes`) avant de la travailler ; y laisser
      les conclusions utiles (`strategy_note_add`) ;
    - **suiveur** : vérifier avec `strategy_tracker` qu'une stratégie retenue reste vivante sur les époques récentes ; son
-     socle = les époques que l'utilisateur a cochées « Socle du suiveur » (`get_eras`).
+     socle = les époques que l'utilisateur a cochées « Socle du suiveur » (`get_eras`) ; sans socle choisi, `auto_socle`
+     propose les plages gagnantes comme socle.
 
 Pour une question ponctuelle (un backtest, une explication, une liste), réponds directement.
 
