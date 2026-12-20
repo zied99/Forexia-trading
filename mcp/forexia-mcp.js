@@ -50,7 +50,7 @@ const store = {
 
 // ---------------------------------------------------------------- outils communs
 const RULES = ['longEntry', 'longExit', 'shortEntry', 'shortExit'];
-const TM = ['stopLossPips', 'takeProfitPips', 'stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars'];
+const TM = ['stopLossPips', 'takeProfitPips', 'stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars', 'rolloverNeutral'];
 const r2 = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : v === Infinity ? 'infini' : v);
 const iso = (d) => D.iso(d);
 const today = () => new Date(iso(new Date()) + 'T00:00:00Z');
@@ -321,7 +321,7 @@ const strategySchema = {
     shortEntry: { type: 'string' }, shortExit: { type: 'string' },
     stopLossPips: { type: 'number' }, takeProfitPips: { type: 'number' }, stopAtr: { type: 'number' }, takeAtr: { type: 'number' }, atrPeriod: { type: 'number' },
     trailPips: { type: 'number' }, trailAtr: { type: 'number' }, breakevenPips: { type: 'number' }, breakevenAtr: { type: 'number' },
-    maxBars: { type: 'number' }, pauseLosses: { type: 'number' }, pauseBars: { type: 'number' },
+    maxBars: { type: 'number' }, pauseLosses: { type: 'number' }, pauseBars: { type: 'number' }, rolloverNeutral: { type: 'number', description: '1 = mèche de minuit neutralisée pour les indicateurs (H4, H1…)' },
     style: { type: 'string', enum: ['none', 'scalping', 'short', 'medium', 'long'] },
   },
 };
@@ -367,7 +367,7 @@ const TOOLS = [
         'LINE(t1, prix1, t2, prix2) : ligne de tendance (heures en secondes Unix), prolongée à droite.',
         'Indicateurs 1.3 — retournement : FISHER(10) (Fisher Transform, extrêmes vers ±1,5), CRSI(3,2,100) (Connors RSI 0-100), BB_PCTB(20,2) (%B : 0 = bande basse, 1 = bande haute) ; continuation : AROON_UP/AROON_DOWN/AROON_OSC(25), VI_PLUS/VI_MINUS(14) (Vortex), HMA(20) et WMA(20) (moyennes de Hull et pondérée, aussi sur une série : HMA(RSI(14), 9)), ER(10) (Efficiency Ratio 0-1, 1 = tendance droite) ; régime et volatilité : CHOP(14) (Choppiness : sous 40 tendance, au-dessus de 60 va-et-vient), SQUEEZE(20,2,1.5) (1 = Bollinger dans Keltner, marché comprimé), BB_WIDTH(20,2) (largeur en % du milieu) ; sortie : CHANDELIER_LONG/CHANDELIER_SHORT(22,3) (plus haut − 3 ATR / plus bas + 3 ATR). Tous ont le même calcul dans l\'EA MT5.',
       ],
-      tradeManagement: 'stopLossPips, takeProfitPips, stopAtr/takeAtr (multiples d\'ATR, atrPeriod), trailPips/trailAtr (stop suiveur), breakevenPips/breakevenAtr, maxBars (fermeture après N bougies), pauseLosses/pauseBars.',
+      tradeManagement: 'stopLossPips, takeProfitPips, stopAtr/takeAtr (multiples d\'ATR, atrPeriod), trailPips/trailAtr (stop suiveur), breakevenPips/breakevenAtr, maxBars (fermeture après N bougies), pauseLosses/pauseBars, rolloverNeutral (1 = indicateurs sans la mèche de la bougie de 00:00, rend la stratégie insensible aux écarts de courtier à minuit).',
       frenchExamples: ['Acheter quand le RSI 14 passe au-dessus de 30. Vendre dans le cas inverse. Stop loss 50 pips.', 'Acheter quand la MME 9 croise à la hausse la MME 21 et que l\'ADX 14 est au-dessus de 25. Vendre dans le cas inverse. Stop suiveur 2 ATR.'],
       dataSources: { online: 'cours BCE journaliers depuis 1999 (Internet requis)', synthetic: 'marche aléatoire reproductible, pour tester le mécanisme, pas le marché', csv: 'export de bougies MT4/MT5 (csvPath)', broker: 'données du courtier via la passerelle MT5 (FOREXIA_BRIDGE_TOKEN), résultats identiques au testeur MT5' },
       scoring: 'score = rendement − ½ drawdown + régularité (mois gagnants) + facteur de profit − pénalité sous 10 trades. Plus haut = mieux.',

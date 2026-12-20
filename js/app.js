@@ -5,7 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const RULE_FIELDS = ['longEntry', 'longExit', 'shortEntry', 'shortExit'];
   // Gestion des trades (Forexia 1.2) : champ du formulaire = propriété de la stratégie.
-  const TM_FIELDS = ['stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars'];
+  const TM_FIELDS = ['stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars', 'rolloverNeutral'];
   const STORE_KEY = 'forexia.strategies';
   const LEVERAGES = [1, 2, 5, 10, 20, 30, 50, 100, 200, 500];
   const SERIES_COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)', 'var(--s5)'];
@@ -449,7 +449,7 @@
     $('stopLoss').value = s.stopLossPips || '';
     $('takeProfit').value = s.takeProfitPips || '';
     for (const f of TM_FIELDS) $(f).value = s[f] || '';
-    if (TM_FIELDS.some((f) => s[f] > 0 && f !== 'atrPeriod')) $('tradeMgmt').open = true;
+    if (TM_FIELDS.some((f) => s[f] > 0 && f !== 'atrPeriod' && f !== 'rolloverNeutral')) $('tradeMgmt').open = true;
     $('plots').value = s.plots || '';
     $('frenchText').value = s.frenchText || '';
     $('presetDesc').textContent = s.description || '';
@@ -4125,6 +4125,14 @@
   let pubFx = null;
   function pubOpts() { return { title: $('pubName').value.trim() || pubFx.name, pitch: $('pubPitch').value.trim() }; }
   function renderPubPreview() { const p = F.fxcore.fxPublic(pubFx, pubOpts()); $('pubPreview').innerHTML = '<p class="pv-cap">Dans la liste des plans</p>' + F.planview.summaryHtml(p) + '<p class="pv-cap">Quand le client ouvre le détail</p>' + F.planview.detailHtml(p, p.minCapital, { preview: true }); }
+  /** Seuil de robustesse (mèches de minuit) exigé pour publier un FX chez les clients. */
+  const PUB_ROBUST_MIN = 80;
+  function pubRobust(fx) {
+    const r = fx && fx.requal && fx.requal.robust;
+    if (!r || r.score == null) return { ok: false, score: null, txt: 'Robustesse jamais mesurée : cliquez « 🎯 Requalifier » sur ce FX (il faut la passerelle MT5) avant de le publier.' };
+    if (r.score < PUB_ROBUST_MIN) return { ok: false, score: r.score, txt: 'Robustesse ' + r.score + ' % (minimum ' + PUB_ROBUST_MIN + ' %) : ce plan peut prendre ou rater des trades selon les mèches de minuit. Activez « Mèche de minuit : neutralisée » sur la stratégie (ou l\'amélioration « Neutraliser la mèche de minuit »), puis requalifiez le FX.' };
+    return { ok: true, score: r.score, txt: 'Robustesse ' + r.score + ' % (minimum ' + PUB_ROBUST_MIN + ' %) : OK.' };
+  }
   function openPub(id) {
     pubFx = fxList().find((x) => x.id === id);
     if (!pubFx) return toast('Enregistrez d\'abord ce FX.', false);
@@ -4134,10 +4142,13 @@
       '<label class="field">Phrase de présentation (facultative)<textarea id="pubPitch" rows="2" maxlength="280" placeholder="ex. Un plan prudent pour faire fructifier une épargne sur 18 mois.">' + esc(o.pitch || '') + '</textarea></label>' +
       (() => { const r = F.fxcore.reinvestOf(pubFx); return '<p class="pub-info"><b>Réinvestissement sur le même plan : tous les ' + r.months + ' mois</b><br><span class="hint">' + (r.from === 'deep' ? 'Calculé à partir du pas de la deep évaluation de référence du FX.' : r.from === 'spacing' ? 'Calculé à partir de l\'écart type entre les simulations du FX.' : 'Valeur par défaut : ce FX ne garde pas les dates de ses simulations.') + '</span></p>'; })() +
       (pubFx.publicPlan ? '<p class="hint">Publié le ' + new Date(pubFx.publicPlan.publishedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + '. « Publier » met à jour le plan avec les chiffres actuels du FX.</p>' : '') +
+      (() => { const r = pubRobust(pubFx); return '<p class="val ' + (r.ok ? 'ok' : 'ko') + '">' + (r.ok ? '✅ ' : '⛔ ') + esc(r.txt) + '</p>'; })() +
       (pubFx.solidity && pubFx.solidity.synthetic ? '<p class="val ko">⚠ Ce FX est construit sur des données simulées : à refaire sur les cours réels avant de le proposer à des clients.</p>' : '') +
       (cloudOn() ? '' : '<p class="val ko">Vous n\'êtes pas connecté au compte en ligne : le plan n\'apparaîtra que dans l\'aperçu de ce navigateur, pas chez les clients.</p>') +
       '</div><div class="pub-preview"><div id="pubPreview" class="pv-scope"></div></div>';
     $('pubOff').hidden = !pubFx.publicPlan;
+    $('pubOk').disabled = !pubRobust(pubFx).ok;
+    $('pubOk').title = pubRobust(pubFx).ok ? '' : 'Publication bloquée : robustesse insuffisante ou non mesurée';
     renderPubPreview();
     $('pubModal').hidden = false; document.body.style.overflow = 'hidden';
   }
@@ -4146,6 +4157,7 @@
   $('pubModal').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) closePub(); });
   $('pubOk').addEventListener('click', async () => {
     if (!pubFx) return;
+    { const r = pubRobust(fxList().find((x) => x.id === pubFx.id)); if (!r.ok) return toast('Publication bloquée. ' + r.txt, false); }
     const l = fxList(), fx = l.find((x) => x.id === pubFx.id), o = pubOpts();
     fx.publishOpt = o; fx.publicPlan = F.fxcore.fxPublic(fx, o); setFxList(l);
     let where = 'l\'aperçu de ce navigateur';
@@ -6543,7 +6555,7 @@
   }
   // ---------- « 🔄 Resimuler » : les simulations affichées avec la stratégie actuelle, puis décision ----------
   let resimCtx = null; // { keys, before: Map(key → {r, dd}), stratName, prev: instantané d'avant l'amélioration, status }
-  const rulesSig = (st) => [...RULE_FIELDS.map((k) => st[k] || ''), ...['stopLossPips', 'takeProfitPips', 'stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars'].map((k) => Number(st[k]) || 0)].join('|');
+  const rulesSig = (st) => [...RULE_FIELDS.map((k) => st[k] || ''), ...['stopLossPips', 'takeProfitPips', 'stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars', 'rolloverNeutral'].map((k) => Number(st[k]) || 0)].join('|');
   async function resimAll() {
     if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
     const shown = evalFiltered(evalList()).map((x) => x.e).filter((e) => e.strategy && e.config && !e.tag);
@@ -6806,7 +6818,7 @@
   // Journal (dans la base) : chaque version enregistrée ou améliorée, avec ce qui a été fait. Les versions plus
   // anciennes sont aussi retrouvées dans les simulations (chacune garde les règles avec lesquelles elle a tourné).
   const VER_KEY = 'forexia.stratVersions';
-  const TM_LABEL = { stopLossPips: 'stop-loss (pips)', takeProfitPips: 'objectif (pips)', stopAtr: 'stop (ATR)', takeAtr: 'objectif (ATR)', atrPeriod: 'période ATR', trailPips: 'stop suiveur (pips)', trailAtr: 'stop suiveur (ATR)', breakevenPips: 'break-even (pips)', breakevenAtr: 'break-even (ATR)', maxBars: 'durée max (bougies)', pauseLosses: 'pause après pertes', pauseBars: 'pause (bougies)' };
+  const TM_LABEL = { stopLossPips: 'stop-loss (pips)', takeProfitPips: 'objectif (pips)', stopAtr: 'stop (ATR)', takeAtr: 'objectif (ATR)', atrPeriod: 'période ATR', trailPips: 'stop suiveur (pips)', trailAtr: 'stop suiveur (ATR)', breakevenPips: 'break-even (pips)', breakevenAtr: 'break-even (ATR)', maxBars: 'durée max (bougies)', pauseLosses: 'pause après pertes', pauseBars: 'pause (bougies)', rolloverNeutral: 'mèche de minuit neutralisée (1 = oui)' };
   const verList = () => { try { const l = JSON.parse(localStorage.getItem(VER_KEY)); return Array.isArray(l) ? l : []; } catch (e) { return []; } };
   function logVersion(strat, note, at) {
     if (!strat || !strat.name || (!strat.longEntry && !strat.shortEntry)) return;

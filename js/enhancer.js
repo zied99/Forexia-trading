@@ -448,6 +448,11 @@
       add('Jours et heures', days.concat(hours).map((v) => ({ id: v.id, title: v.title, detail: v.detail,
         apply: S((s) => Object.assign({}, s, { longEntry: andWith(s.longEntry, v.cond), shortEntry: andWith(s.shortEntry, v.cond) })) })));
     }
+    if (!(Number(strat.rolloverNeutral) > 0) && bars.length > 1 && String(bars[bars.length - 1].date).length > 10 && /ADX|ATR|DMI|PDI|MDI|STOCH|WILLR|CCI|DON|KEL|ST_|SUPERTREND|PSAR|AROON|VI_|ICHI|CHOP|FISHER|SQZ|CHAN/.test(canon)) {
+      add('Robustesse', [{ id: 'roll-neutral', title: 'Neutraliser la mèche de minuit dans les indicateurs',
+        detail: 'Les indicateurs qui lisent les plus hauts / plus bas ignorent la mèche de la bougie de 00:00, qui change d\'un serveur à l\'autre. Rend la stratégie plus robuste ; l\'EA fait le même calcul.',
+        apply: S((s) => Object.assign({}, s, { rolloverNeutral: 1 })) }]);
+    }
     add('Pause après des pertes', [[2, 5], [3, 5], [3, 10]].map(([nl, nb]) => ({
       id: 'pz-' + nl + '-' + nb, title: 'Après ' + nl + ' pertes de suite, ne plus entrer pendant ' + nb + ' bougies',
       detail: 'Coupe les séries noires quand le marché ne convient plus à la stratégie.',

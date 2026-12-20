@@ -39,7 +39,7 @@ module.exports = function fxTools(ctx) {
   const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const dayOf = (b) => String(b.date).slice(0, 10);
   const strip = (t) => String(t == null ? '' : t).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
-  const TM = ['stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars'];
+  const TM = ['stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars', 'rolloverNeutral'];
   const median = FC.median, mean = FC.mean;
 
   /** Démarche Forexia (guide proposé) : mcp/guide-demarche.md, aussi affichée dans la page. */
@@ -66,10 +66,10 @@ module.exports = function fxTools(ctx) {
   }
 
   // ---------------------------------------------------------------- versions des stratégies (même format que la page)
-  const VER_TM = ['stopLossPips', 'takeProfitPips', 'stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars'];
+  const VER_TM = ['stopLossPips', 'takeProfitPips', 'stopAtr', 'takeAtr', 'atrPeriod', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars', 'pauseLosses', 'pauseBars', 'rolloverNeutral'];
   const VER_RULES = ['longEntry', 'longExit', 'shortEntry', 'shortExit'];
   const RULE_LABEL = { longEntry: 'Entrée achat', longExit: 'Sortie achat', shortEntry: 'Entrée vente', shortExit: 'Sortie vente' };
-  const TM_LABEL = { stopLossPips: 'stop-loss (pips)', takeProfitPips: 'objectif (pips)', stopAtr: 'stop (ATR)', takeAtr: 'objectif (ATR)', atrPeriod: 'période ATR', trailPips: 'stop suiveur (pips)', trailAtr: 'stop suiveur (ATR)', breakevenPips: 'break-even (pips)', breakevenAtr: 'break-even (ATR)', maxBars: 'durée max (bougies)', pauseLosses: 'pause après pertes', pauseBars: 'pause (bougies)' };
+  const TM_LABEL = { stopLossPips: 'stop-loss (pips)', takeProfitPips: 'objectif (pips)', stopAtr: 'stop (ATR)', takeAtr: 'objectif (ATR)', atrPeriod: 'période ATR', trailPips: 'stop suiveur (pips)', trailAtr: 'stop suiveur (ATR)', breakevenPips: 'break-even (pips)', breakevenAtr: 'break-even (ATR)', maxBars: 'durée max (bougies)', pauseLosses: 'pause après pertes', pauseBars: 'pause (bougies)', rolloverNeutral: 'mèche de minuit neutralisée (1 = oui)' };
   const verStore = S('stratVersions.json', []), deepStore = S('deepEvals.json', []);
   const verSig = (st) => [...VER_RULES.map((k) => st[k] || ''), ...VER_TM.map((k) => Number(st[k]) || 0)].join('|');
   function logVersion(strat, note, at) {
@@ -472,7 +472,7 @@ module.exports = function fxTools(ctx) {
 
   // Ce que l'utilisateur a mis en place dans la page et attend aussi de l'agent (rappelé par fx_method)
   const NOTIONS = [
-    'Source de référence : les simulations se jugent sur le serveur MT5 du compte réel (défaut « FxPro-MT5 », MT5 connecté en lecture seule avec le mot de passe investisseur) : démo et autres courtiers n\'ont pas les mêmes mèches au changement de jour (mesuré : ADX 19,8 en réel contre 27–31 en démo sur la même bougie). Chaque simulation garde son serveur (server). Celles faites ailleurs sont « à ajuster » : adjust_batch avant un FX, requalify_fx pour un FX déjà fait. Avant un FX, robustness sur le batch : une stratégie fragile aux mèches de minuit est à signaler.',
+    'Source de référence : les simulations se jugent sur le serveur MT5 du compte réel (défaut « FxPro-MT5 », MT5 connecté en lecture seule avec le mot de passe investisseur) : démo et autres courtiers n\'ont pas les mêmes mèches au changement de jour (mesuré : ADX 19,8 en réel contre 27–31 en démo sur la même bougie). Chaque simulation garde son serveur (server). Celles faites ailleurs sont « à ajuster » : adjust_batch avant un FX, requalify_fx pour un FX déjà fait. Avant un FX, robustness sur le batch : une stratégie fragile aux mèches de minuit est à signaler. Remède : rolloverNeutral = 1 sur la stratégie (update_strategy, set) : en H4/H1… les indicateurs ignorent la mèche de la bougie de 00:00 (l\'EA fait le même calcul), puis resimuler. Publication chez les clients : robustesse ≥ 80 % exigée (requalify_fx la mesure).',
     'Résultat actuel / d\'origine : une simulation modifiée (prolongée, raccourcie, capital changé, améliorée, resimulée) garde son résultat d\'origine (champ « extended », barre pleine dans la page) ; seul le RÉSULTAT ACTUEL compte partout (statistiques, FX, risque, confiance). Quand l\'utilisateur parle de « résultats », ce sont les résultats actuels.',
     'Versions de stratégie : chaque amélioration ajoutée crée une version (strategy_versions, journal partagé avec la page). Une amélioration se vérifie sur tout le batch (resimulate_batch) ; si elle n\'aide pas l\'ensemble : revert_strategy, et le noter.',
     'Avant un FX : si build_fx renvoie strategyOutdated (simulations faites avec une ancienne version), le dire à l\'utilisateur avec les changements, et ne mettre à jour (resimulate_batch replace=true) qu\'après son accord.',
@@ -965,7 +965,7 @@ module.exports = function fxTools(ctx) {
         add: { type: 'array', items: { type: 'object', properties: { rule: { type: 'string', enum: ['longEntry', 'longExit', 'shortEntry', 'shortExit', 'entries', 'exits'], description: 'entries = les deux entrées, exits = les deux sorties' }, condition: { type: 'string', description: 'ex. ADX(14) > 25, CLOSE > EMA(200)' }, shortCondition: { type: 'string', description: 'avec entries / exits : condition miroir pour les ventes (sinon la même)' }, join: { type: 'string', enum: ['AND', 'OR'] } } } },
         replace: { type: 'array', items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, rule: { type: 'string' } } } },
         remove: { type: 'array', items: { type: 'object', properties: { match: { type: 'string' }, rule: { type: 'string' }, path: { type: 'string' } } } },
-        set: { type: 'object', description: 'gestion des trades : stopLossPips, takeProfitPips, stopAtr, takeAtr, atrPeriod, trailPips, trailAtr, breakevenPips, breakevenAtr, maxBars, pauseLosses, pauseBars (0 = désactivé)' },
+        set: { type: 'object', description: 'gestion des trades : stopLossPips, takeProfitPips, stopAtr, takeAtr, atrPeriod, trailPips, trailAtr, breakevenPips, breakevenAtr, maxBars, pauseLosses, pauseBars, rolloverNeutral (1 = mèche de minuit neutralisée) (0 = désactivé)' },
         only: { type: 'string', enum: ['long', 'short'] }, style: { type: 'string', enum: ['none', 'scalping', 'short', 'medium', 'long'] }, name: { type: 'string' }, save: { type: 'boolean' },
       }, ['strategy']),
       handler: async (a) => {

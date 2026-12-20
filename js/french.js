@@ -313,6 +313,7 @@
     t = t.replace(new RegExp('\\b(?:take\\s*profit|tp|objectif)\\b\\s*(?:de|a|:|=)?\\s*' + num + '\\s*(?:x\\s*|fois\\s+l\'?\\s*)?atr(?:\\s*(\\d+))?', 'g'), (_, v, p) => { out.takeAtr = nv(v); atrP(p); return ' . '; });
     const BARS = '\\s*(?:bougies?|barres?|periodes?|jours?|seances?)';
     t = t.replace(new RegExp('\\b(?:(?:fermer|cloturer|sortir|couper)\\w*\\s+(?:de\\s+)?(?:la\\s+position\\s+|les\\s+positions\\s+)?(?:apres|au\\s+bout\\s+de)|duree\\s+max(?:imale)?\\s*(?:de|:)?)\\s*(\\d+)' + BARS, 'g'), (_, v) => { out.maxBars = +v; return ' . '; });
+    t = t.replace(/\bmeche\s+de\s+minuit\s+neutralisee\b/g, () => { out.rolloverNeutral = 1; return ' . '; });
     t = t.replace(new RegExp('\\bpause\\s+(?:de\\s+)?(\\d+)' + BARS + '\\s+(?:apres|au\\s+bout\\s+de)\\s+(\\d+)\\s+pertes?(?:\\s+(?:consecutives?|de\\s+suite|d\'affilee))?', 'g'), (_, b, l) => { out.pauseBars = +b; out.pauseLosses = +l; return ' . '; });
     t = t.replace(new RegExp('\\bapres\\s+(\\d+)\\s+pertes?(?:\\s+(?:consecutives?|de\\s+suite|d\'affilee))?\\s*,?\\s*(?:faire\\s+)?(?:une\\s+)?(?:pause\\s+(?:de\\s+)?|ne\\s+plus\\s+(?:entrer|trader|prendre\\s+de\\s+position)\\s+pendant\\s+)(\\d+)' + BARS, 'g'), (_, l, b) => { out.pauseBars = +b; out.pauseLosses = +l; return ' . '; });
     t = t.replace(sl, (_, v) => { out.stopLossPips = Number(v.replace(',', '.')); return ' . '; });
@@ -367,6 +368,7 @@
     if (out.trailPips || out.trailAtr) out.understood.push({ key: 'trail', label: 'Stop suiveur', rule: out.trailAtr ? fr(out.trailAtr) + atrTxt : out.trailPips + ' pips' });
     if (out.breakevenPips || out.breakevenAtr) out.understood.push({ key: 'be', label: 'Stop au prix d\'entrée après', rule: out.breakevenAtr ? fr(out.breakevenAtr) + atrTxt : out.breakevenPips + ' pips' });
     if (out.maxBars) out.understood.push({ key: 'mb', label: 'Durée maximale', rule: out.maxBars + ' bougies' });
+    if (out.rolloverNeutral) out.understood.push({ key: 'roll', label: 'Mèche de minuit', rule: 'neutralisée dans les indicateurs' });
     if (out.pauseLosses) out.understood.push({ key: 'pz', label: 'Pause', rule: out.pauseBars + ' bougies après ' + out.pauseLosses + ' pertes de suite' });
     if (!out.longEntry && !out.shortEntry) out.warnings.push('Aucune règle d\'entrée trouvée. Commencez une phrase par « Acheter quand… » ou « Vendre quand… ».');
     out.plots = derivePlots(out);
@@ -567,6 +569,7 @@
     if (strategy.breakevenAtr > 0) risk.push('stop au prix d\'entrée après ' + fr(strategy.breakevenAtr) + atr); else if (strategy.breakevenPips > 0) risk.push('stop au prix d\'entrée après ' + strategy.breakevenPips + ' pips');
     if (strategy.maxBars > 0) risk.push('fermer après ' + strategy.maxBars + ' bougies');
     if (strategy.pauseLosses > 0 && strategy.pauseBars > 0) risk.push('pause de ' + strategy.pauseBars + ' bougies après ' + strategy.pauseLosses + ' pertes de suite');
+    if (Number(strategy.rolloverNeutral) > 0) risk.push('mèche de minuit neutralisée');
     if (risk.length) lines.push(risk[0][0].toUpperCase() + risk.join(', ').slice(1) + '.');
     const text = lines.join('\n');
     const back = parse(text);
@@ -576,6 +579,7 @@
     const usesAtr = ['stopAtr', 'takeAtr', 'trailAtr', 'breakevenAtr'].some((k) => strategy[k] > 0);
     for (const k of ['stopAtr', 'takeAtr', 'trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr', 'maxBars']) if ((back[k] || 0) !== (strategy[k] || 0)) return null;
     if (strategy.pauseLosses > 0 && strategy.pauseBars > 0 && (back.pauseLosses !== strategy.pauseLosses || back.pauseBars !== strategy.pauseBars)) return null;
+    if ((back.rolloverNeutral || 0) !== (Number(strategy.rolloverNeutral) > 0 ? 1 : 0)) return null;
     if (usesAtr && (back.atrPeriod || 14) !== (strategy.atrPeriod || 14)) return null;
     return text;
   }

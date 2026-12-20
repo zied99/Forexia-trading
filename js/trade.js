@@ -7,7 +7,18 @@
 
   /** Vrai si la stratégie utilise l'ATR (stops, objectif, stop suiveur ou passage à l'équilibre). */
   function usesAtr(st) { return st.stopAtr > 0 || st.takeAtr > 0 || st.trailAtr > 0 || st.breakevenAtr > 0; }
-  function atrSeries(bars, st) { return usesAtr(st) ? F.indicators.atr(bars.map((b) => b.high), bars.map((b) => b.low), bars.map((b) => b.close), st.atrPeriod || 14) : null; }
+  const tOf = (b) => (b.t != null ? b.t : Date.parse(String(b.date).length > 10 ? String(b.date).slice(0, 10) + 'T' + String(b.date).slice(11, 16) + ':00Z' : String(b.date).slice(0, 10) + 'T00:00:00Z') / 1000);
+  /** Mèche de minuit neutralisée (stratégie rolloverNeutral) : en unité de temps inférieure au jour, la bougie qui
+   *  commence à 00:00 (heure du serveur) ne garde que son corps pour les indicateurs (plus haut = max(ouverture, clôture),
+   *  plus bas = min). Les stops et objectifs restent évalués sur les vrais prix. Identique dans l'EA (FxRollover). */
+  function neutralBars(bars, st) {
+    if (!st || !(Number(st.rolloverNeutral) > 0) || !bars || bars.length < 3) return bars;
+    let step = Infinity;
+    for (let i = 1; i < Math.min(bars.length, 60); i++) { const d = tOf(bars[i]) - tOf(bars[i - 1]); if (d > 0 && d < step) step = d; }
+    if (!(step < 86400)) return bars;
+    return bars.map((b) => (((tOf(b) % 86400) + 86400) % 86400 !== 0 ? b : Object.assign({}, b, { high: Math.max(b.open, b.close), low: Math.min(b.open, b.close) })));
+  }
+  function atrSeries(bars, st) { bars = neutralBars(bars, st); return usesAtr(st) ? F.indicators.atr(bars.map((b) => b.high), bars.map((b) => b.low), bars.map((b) => b.close), st.atrPeriod || 14) : null; }
 
   /** Distances (en prix) : multiple d'ATR si demandé et disponible, sinon pips ; 0 = aucune. */
   function distances(st, atrValue, pip) {
@@ -62,5 +73,5 @@
     return { active: !!times, closeMode: !!times && news.mode === 'close', hits: hits };
   }
 
-  F.trade = { usesAtr, atrSeries, distances, updateStops, makePause, makeNews };
+  F.trade = { usesAtr, atrSeries, neutralBars, distances, updateStops, makePause, makeNews };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -190,6 +190,13 @@ void FxBB(const double &c[], const int p, const double mult, double &up[], doubl
       lo[i] = mid[i] - mult * sd;
      }
   }
+// Mèche de minuit neutralisée : la bougie de 00:00 (heure du serveur) ne garde que son corps pour les indicateurs.
+void FxRollover(const bool on, const double &o[], double &h[], double &l[], const double &c[], const datetime &tm[], const int n, const int periodSec)
+  {
+   if(!on || periodSec >= 86400) return;
+   for(int i = 0; i < n; i++)
+      if(((long)tm[i]) % 86400 == 0) { h[i] = MathMax(o[i], c[i]); l[i] = MathMin(o[i], c[i]); }
+  }
 void FxATR(const double &h[], const double &l[], const double &c[], const int p, double &out[])
   {
    int n = ArraySize(c);
@@ -1218,6 +1225,7 @@ input double InpBreakevenAtr = ${strategy.breakevenAtr || 0}; // Idem en multipl
 input int InpMaxBars = ${strategy.maxBars || 0}; // Fermer après ce nombre de bougies (0 = jamais)
 input int InpPauseLosses = ${strategy.pauseLosses || 0}; // Pause après ce nombre de pertes consécutives (0 = non)
 input int InpPauseBars = ${strategy.pauseBars || 0}; // Durée de la pause en bougies
+input bool InpRolloverNeutral = ${Number(strategy.rolloverNeutral) > 0 ? 'true' : 'false'}; // Neutraliser la mèche de minuit (indicateurs)
 
 input group "Calendrier économique"
 input bool InpNewsFilter = ${news.enabled ? 'true' : 'false'}; // Éviter les annonces économiques
@@ -1693,6 +1701,7 @@ bool FxProcess()
       l[i] = r[i].low;
       c[i] = r[i].close;
      }
+   FxRollover(InpRolloverNeutral, o, h, l, c, tm, n, PeriodSeconds(InpTimeframe));
    if(g_pendDir != 0)
      {
       g_cntSpreadMissed++;
@@ -1862,6 +1871,7 @@ void OnTick()
       const v = num(n, 0);
       if (v && !(k === 'atrPeriod' && v === 14)) strategy[k] = v;
     }
+    if (input('InpRolloverNeutral') === 'true') strategy.rolloverNeutral = 1;
     if (input('InpAllowLong') === 'false') { strategy.longEntry = ''; strategy.longExit = ''; }
     if (input('InpAllowShort') === 'false') { strategy.shortEntry = ''; strategy.shortExit = ''; }
     const config = { leverage: num('InpLeverage', 10), exposurePct: num('InpExposurePct', 100) };
@@ -1968,6 +1978,7 @@ ${labels.map((l, i) => '   FileWriteString(fh, "#cond;c' + (i + 1) + ';" + ' + m
       ArrayResize(o, n); ArrayResize(h, n); ArrayResize(l, n); ArrayResize(c, n); ArrayResize(tm, n);
       for(int i = 0; i < n; i++) { tm[i] = r[start + i].time; o[i] = r[start + i].open; h[i] = r[start + i].high; l[i] = r[start + i].low; c[i] = r[start + i].close; }
       datetime tnext = (k + 1 < total) ? r[k + 1].time : iTime(_Symbol, InpTimeframe, 0);
+      FxRollover(${Number(strategy.rolloverNeutral) > 0 ? 'true' : 'false'}, o, h, l, c, tm, n, PeriodSeconds(InpTimeframe));
       bool le = false, lx = false, se = false, sx = false;
       FxSignals(o, h, l, c, tm, n, tnext, le, lx, se, sx);
       string row = TimeToString(r[k].time, TIME_DATE | TIME_MINUTES) + ";" + DoubleToString(r[k].open, _Digits) + ";" + DoubleToString(r[k].high, _Digits) + ";" +
