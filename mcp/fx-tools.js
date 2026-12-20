@@ -891,20 +891,21 @@ module.exports = function fxTools(ctx) {
     {
       name: 'archive_fx',
       description: 'Archive (met de côté, sans supprimer : onglet « 🗄 Archivés » de la page) ou désarchive un ou plusieurs FX. Ne change rien d\'autre au FX. Puis forexia_sync push pour que la page le voie.',
-      inputSchema: obj({ ids: { type: 'array', items: { type: 'string' }, description: 'ids (ou noms exacts) des FX' }, id: { type: 'string', description: 'un seul FX (à la place de ids)' }, archived: { type: 'boolean', description: 'true (défaut) : archiver ; false : remettre avec les FX actifs' } }),
+      inputSchema: obj({ ids: { type: 'array', items: { type: 'string' }, description: 'ids (ou noms exacts) des FX' }, id: { type: 'string', description: 'un seul FX (à la place de ids)' }, archived: { type: 'boolean', description: 'true (défaut) : archiver ; false : remettre avec les FX actifs' }, force: { type: 'boolean', description: 'archiver même un FX publié chez le client (à éviter)' } }),
       handler: async (a) => {
         const want = (a.ids && a.ids.length ? a.ids : a.id ? [a.id] : []).map(String);
         if (!want.length) fail('Donnez id ou ids.');
-        const on = a.archived !== false, now = new Date().toISOString(), l = fxs.get(), done = [], missing = [];
+        const on = a.archived !== false, now = new Date().toISOString(), l = fxs.get(), done = [], missing = [], refused = [];
         for (const w of want) {
           const f = l.find((x) => x.id === w) || l.find((x) => x.name === w);
           if (!f) { missing.push(w); continue; }
+          if (on && f.publicPlan && !a.force) { refused.push({ id: f.id, name: f.name, why: 'publié chez le client (⭐) : retirer d\'abord la mise en avant, ou force=true' }); continue; }
           if (!!f.archived !== on) { f.archived = on; if (on) f.archivedAt = now; else delete f.archivedAt; }
           f.editedAt = now; // cette copie l'emporte à la fusion avec la page
           done.push({ id: f.id, name: f.name, archived: on });
         }
         if (done.length) fxs.set(l);
-        return { changed: done, missing: missing, note: done.length ? 'Pour la page : forexia_sync (direction push).' : undefined };
+        return { changed: done, missing: missing, refused: refused.length ? refused : undefined, note: done.length ? 'Pour la page : forexia_sync (direction push).' : undefined };
       },
     },
     {

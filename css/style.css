@@ -1316,3 +1316,9 @@ div.fx-trk { display: block; }
 :root[data-theme="dark"] .fx-trk.alive { background: #123222; border-color: #2f7a4b; }
 :root[data-theme="dark"] .fx-trk.fragile { background: #3a2610; border-color: #8a5a20; }
 :root[data-theme="dark"] .fx-trk.dying { background: #3a1616; border-color: #8a3030; }
+.fx-idline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 6px; }
+.fx-idline small { color: var(--muted, #6b7280); font-family: ui-monospace, monospace; font-size: 0.78rem; }
+.fx-pubtag { font-size: 0.8rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: #fff3c4; color: #7a5a00; border: 1px solid #e8c95a; }
+.fx-pubtag.off { background: transparent; color: var(--muted, #6b7280); border-style: dashed; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .fx-pubtag:not(.off) { background: #3a3110; color: #f3d77a; border-color: #8a7420; } }
+:root[data-theme="dark"] .fx-pubtag:not(.off) { background: #3a3110; color: #f3d77a; border-color: #8a7420; }
