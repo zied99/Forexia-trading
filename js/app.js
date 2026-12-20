@@ -4125,7 +4125,14 @@
       '<label class="field">Retrait' + sel('wd', fxF.wd, [['', 'Tous'], ['none', 'Sans retrait'], ['excess', 'Excédent'], ['fixed', 'Somme fixe'], ['pct', '% du compte'], ['threshold', 'Au seuil']]) + '</label>' +
       '<label class="field">Trier par' + sel('sort', fxF.sort, [['new', 'Plus récents'], ['conf', 'Confiance'], ['back', 'Le plus souvent récupéré'], ['win', 'Chances de gain'], ['risk', 'Risque le plus faible']]) + '</label>' +
       '<button type="button" class="secondary small fx-freset" data-fx-freset' + (['q', 'strat', 'pair', 'risk', 'conf', 'wd'].some((k) => fxF[k]) ? '' : ' hidden') + '>Effacer les filtres</button>' +
-      '<button type="button" class="secondary small" data-fx-trk-all title="Lance le suiveur sur chaque FX affiché (simulation jusqu\'à aujourd\'hui) : d\'abord les FX mis en avant">🩺 Contrôler tous les FX</button></div></div><div id="fxGrid"></div>';
+      '<button type="button" class="secondary small" data-fx-trk-all title="Lance le suiveur sur chaque FX affiché (simulation jusqu\'à aujourd\'hui) : d\'abord les FX mis en avant">🩺 Contrôler tous les FX</button></div></div>' + fxTrkDueHtml() + '<div id="fxGrid"></div>';
+  }
+  /** FX mis en avant sans contrôle du suiveur (ou contrôle de plus de 7 jours) : l'admin ne voit pas leur état. */
+  const fxTrkDue = () => fxList().filter((x) => x.publicPlan && !x.archived && (!x.tracker || x.tracker.error || Date.now() - new Date(x.tracker.at).getTime() > 7 * 86400e3));
+  function fxTrkDueHtml() {
+    const l = fxTrkDue(); if (!l.length) return '';
+    return '<p class="fx-trk-due">⚠ ' + l.length + ' FX mis en avant ' + (l.length > 1 ? 'n\'ont' : 'n\'a') + ' pas de contrôle récent du suiveur : la page admin ne peut pas afficher l\'état de leur stratégie. ' +
+      '<button type="button" class="primary small" data-fx-trk-pub>🩺 Contrôler les FX mis en avant</button></p>';
   }
   function renderFxGrid() {
     const g = $('fxGrid'); if (!g) return;
@@ -4140,6 +4147,7 @@
   // ---------- Suiveur des FX : la stratégie d'un FX est-elle encore vivante ? ----------
   let fxTrackBusy = '';
   const TRK_CLS = { ok: 'ok', watch: 'watch', alert: 'alert', stop: 'stop' };
+  const TRK_MEANING = { ok: 'La stratégie se comporte comme dans son socle : rien à faire.', watch: 'La stratégie commence à s\'écarter de son socle : à surveiller, pas encore d\'action.', alert: 'Écart net avec le socle : envisager de retirer la mise en avant.', stop: 'La stratégie ne marche plus comme dans son socle : arrêt conseillé.' };
   function fxTrackHtml(fx) {
     const k = fx.tracker, busy = fxTrackBusy === fx.id;
     const btn = '<button type="button" class="ghost small" data-fx-trk="' + esc(fx.id) + '"' + (fxTrackBusy ? ' disabled' : '') + ' title="Lance le suiveur sur la stratégie de ce FX, jusqu\'à aujourd\'hui">' + (busy ? '⏳ contrôle…' : '🩺 ' + (k ? 'Recontrôler' : 'Contrôler')) + '</button>';
@@ -4147,8 +4155,11 @@
     if (k.error) return '<p class="fx-trk none"><span>🩺 Suiveur : contrôle impossible (' + esc(k.error) + ')</span>' + btn + '</p>';
     const old = Date.now() - Date.parse(k.at) > 30 * 864e5;
     const tip = (k.ready ? k.icon + ' ' + k.label + ' depuis ' + k.since + ' · indice ' + k.index + '/100' : 'Pas encore jugé') + '\nSocle : ' + (k.socleTxt || '') + (k.reasons && k.reasons.length ? '\n\n' + k.reasons.join('\n') : '') + '\n\nContrôlé le ' + new Date(k.at).toLocaleString('fr-FR') + ' (' + (k.data || '') + ')';
-    return '<p class="fx-trk ' + (k.ready ? TRK_CLS[k.level] : 'none') + '" title="' + esc(tip) + '"><span>' + (k.ready ? k.icon + ' Suiveur : <b>' + esc(k.label) + '</b> · indice ' + k.index + (k.level !== 'ok' ? ' · depuis ' + esc(k.since) : '') : '⚪ Suiveur : <b>pas encore jugé</b>') +
-      ' <small>· contrôlé le ' + new Date(k.at).toLocaleDateString('fr-FR') + (old ? ' (à refaire)' : '') + '</small></span>' + btn + '</p>';
+    const why = k.ready && k.level !== 'ok' ? (k.reasons || []).slice(0, 2) : [];
+    return '<div class="fx-trk ' + (k.ready ? TRK_CLS[k.level] : 'none') + '" title="' + esc(tip) + '"><div class="fx-trk-main"><span>' + (k.ready ? k.icon + ' Statut du suiveur : <b>' + esc(k.label) + '</b>' + (k.level !== 'ok' ? ' depuis ' + esc(k.since) : '') : '⚪ Statut du suiveur : <b>pas encore jugé</b>') + '</span>' + btn + '</div>' +
+      (k.ready ? '<div class="fx-trk-txt">' + esc(TRK_MEANING[k.level] || '') + '</div>' : '') +
+      (why.length ? '<ul class="fx-trk-why">' + why.map((r) => '<li>' + esc(r) + '</li>').join('') + '</ul>' : '') +
+      '<small>' + (k.ready ? 'indice ' + k.index + '/100 · ' : '') + 'socle ' + esc(k.socleTxt || '—') + ' · contrôlé le ' + new Date(k.at).toLocaleDateString('fr-FR') + (old ? ' (à refaire)' : '') + '</small></div>';
   }
   /** Socle d'un FX : époques ★ de l'utilisateur, sinon plages gagnantes de ses propres simulations (socle automatique). */
   function fxSocle(fx) {
@@ -4213,19 +4224,24 @@
       if (!fx.publicPlan || !fx.tracker || !fx.tracker.at || fx.tracker.error) continue;
       const prev = sent[fx.id];
       if (prev && prev.at >= fx.tracker.at) continue;
-      fxTrackToPlan(fx, prev); sent[fx.id] = { at: fx.tracker.at, level: fx.tracker.level }; ch = true;
+      const memo = { at: fx.tracker.at, level: fx.tracker.level };
+      // mémorisé seulement si l'envoi a réussi (sinon renvoyé à la prochaine synchronisation, ex. après schema.sql)
+      fxTrackToPlan(fx, prev).then(() => {
+        let m = {}; try { m = JSON.parse(localStorage.getItem(TRK_SENT)) || {}; } catch (e) { /* ignoré */ }
+        m[fx.id] = memo; try { localStorage.setItem(TRK_SENT, JSON.stringify(m)); } catch (e) { /* ignoré */ }
+      }).catch((e) => console.warn('Suiveur → admin : ' + e.message));
     }
-    if (ch) try { localStorage.setItem(TRK_SENT, JSON.stringify(sent)); } catch (e) { /* ignoré */ }
   }
   function fxTrackToPlan(fx, before) {
     const k = fx.tracker;
-    C.putPlanStatus(fx.id, k).catch((e) => console.warn('Suiveur → admin : ' + e.message));
+    const put = C.putPlanStatus(fx.id, k);
     if (k && k.ready && (k.level === 'alert' || k.level === 'stop') && !(before && before.level === k.level)) {
       C.addAlert({ key: 'tracker:' + fx.id + ':' + k.level + ':' + k.since, kind: 'tracker', level: k.level === 'stop' ? 'bad' : 'warn',
         title: k.icon + ' Suiveur : ' + k.label + ' sur le plan « ' + String((fx.publicPlan && fx.publicPlan.name) || fx.name).slice(0, 120) + ' »',
         body: ('Indice ' + k.index + '/100, ' + k.label.toLowerCase() + ' depuis ' + k.since + '. ' + (k.reasons || []).join(' · ') + ' Socle : ' + k.socleTxt + '. Dans l\'admin : retirer la mise en avant, arrêter les plans en cours ou supprimer le plan.').slice(0, 1990) })
         .catch((e) => { if (!/duplicate|23505|409/.test(e.message)) console.warn('Alerte du suiveur : ' + e.message); });
     }
+    return put;
   }
   function openFx() {
     $('fxBody').innerHTML = fxFiltersHtml();
@@ -4263,6 +4279,7 @@
     if (pb) return openPub(pb.dataset.fxPub);
     const tk = t.closest('[data-fx-trk]');
     if (tk) { const fx = fxList().find((x) => x.id === tk.dataset.fxTrk); if (fx) trackFxs([fx]); return; }
+    if (t.closest('[data-fx-trk-pub]')) { const l = fxTrkDue(); if (l.length) trackFxs(l); return; }
     if (t.closest('[data-fx-trk-all]')) { const l = fxShown().slice().sort((a, b) => (b.publicPlan ? 1 : 0) - (a.publicPlan ? 1 : 0)); if (l.length && confirm('Contrôler les ' + l.length + ' FX affichés avec le suiveur ? Chaque contrôle simule la stratégie jusqu\'à aujourd\'hui (quelques secondes à une minute par FX).')) trackFxs(l); return; }
     const del = t.closest('[data-fx-del]');
     if (del) { const fx = fxList().find((x) => x.id === del.dataset.fxDel); if (fx && confirm('Supprimer le FX « ' + fx.name + ' » ?')) { setFxList(fxList().filter((x) => x.id !== fx.id)); openFx(); } return; }

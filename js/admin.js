@@ -306,9 +306,10 @@
   }
 
   // ---------- plans publiés sur la page client ----------
-  let myPlans = null, planEas = [], plansErr = '', planStatus = {};
+  let myPlans = null, planEas = [], plansErr = '', planStatus = {}, planStatusErr = '';
   async function loadPlanStatus() {
-    try { planStatus = Object.fromEntries((await C.listPlanStatus()).map((r) => [r.plan_id, r.tracker])); } catch (e) { /* table absente : schema.sql à relancer */ }
+    try { planStatus = Object.fromEntries((await C.listPlanStatus()).map((r) => [r.plan_id, r.tracker])); planStatusErr = ''; }
+    catch (e) { if (e.code === 'auth') throw e; planStatusErr = /plan_status|PGRST|404|relation/i.test(e.message) ? 'La table du suiveur n\'existe pas encore dans Supabase : relancez supabase/schema.sql (SQL Editor, Run), puis contrôlez les FX dans Forexia.' : e.message; }
   }
   async function loadPlans() {
     try { [myPlans, planEas] = await Promise.all([C.listMyPlans(), C.listPlanEas().catch(() => []), loadPlanStatus()]); plansErr = ''; }
@@ -321,13 +322,16 @@
     return Object.entries(planStatus).filter(([id, k]) => k && k.ready && (k.level === 'alert' || k.level === 'stop'))
       .filter(([id]) => { const r = (myPlans || []).find((x) => x.id === id); return !myPlans || (r && r.published) || liveOf(id).length; });
   }
+  const TRK_MEANING = { ok: 'La stratégie se comporte comme dans son socle : rien à faire.', watch: 'La stratégie commence à s\'écarter de son socle : à surveiller, pas encore d\'action.', alert: 'Écart net avec le socle : envisager de retirer la mise en avant.', stop: 'La stratégie ne marche plus comme dans son socle : arrêt conseillé.' };
   function trackerBadge(k) {
-    if (!k) return '<span class="ad-badge">jamais contrôlé</span><small>« 🩺 Contrôler » sur le FX dans Forexia</small>';
+    if (!k) return '<span class="ad-badge">⚪ Non contrôlé</span><small>État inconnu : dans Forexia, fenêtre FX, « 🩺 Contrôler les FX mis en avant » (MT5 ouvert)</small>';
     if (k.error) return '<span class="ad-badge warn">contrôle impossible</span><small>' + esc(k.error) + '</small>';
     if (!k.ready) return '<span class="ad-badge">pas encore jugé</span>';
     const cls = { ok: 'ok', watch: 'warn', alert: 'warn', stop: 'bad' }[k.level] || '';
     const tip = (k.reasons || []).join('\n') + (k.socleTxt ? '\nSocle : ' + k.socleTxt : '');
-    return '<span class="ad-badge ' + cls + '" title="' + esc(tip) + '">' + esc(k.icon + ' ' + k.label) + '</span><small>indice ' + k.index + (k.level !== 'ok' ? ' · depuis ' + esc(k.since) : '') + ' · contrôlé le ' + fdate(k.at) + (k.by === 'agent' ? ' par l\'agent' : '') + '</small>';
+    const old = Date.now() - new Date(k.at).getTime() > 7 * 86400e3;
+    return '<span class="ad-badge ' + cls + '" title="' + esc(tip) + '">' + esc(k.icon + ' ' + k.label + ' · ' + k.index + '/100') + '</span>' +
+      '<small>' + esc(TRK_MEANING[k.level] || '') + '</small>' + ((k.reasons || []).length && k.level !== 'ok' ? '<small class="ad-trk-why">' + esc(k.reasons[0]) + '</small>' : '') + (old ? '<small><b>contrôle de plus de 7 jours : à refaire</b></small>' : '') + '<small>indice ' + k.index + (k.level !== 'ok' ? ' · depuis ' + esc(k.since) : '') + ' · contrôlé le ' + fdate(k.at) + (k.by === 'agent' ? ' par l\'agent' : '') + '</small>';
   }
   /** Les trois décisions de l'administrateur sur un plan. */
   function planActsHtml(id, compact) {
@@ -360,9 +364,10 @@
     let h = '<div class="cl-intro"><h1>Plans publiés</h1><p>Les FX mis en avant (⭐) dans Forexia et visibles sur la page client. Colonne <b>Suiveur</b> : la stratégie du plan est-elle encore vivante (contrôle « 🩺 » du FX dans Forexia, ou par l\'agent) ? ' +
       'Décisions : <b>Retirer la mise en avant</b> (plus proposé aux clients, les plans en cours continuent), <b>Arrêter les plans en cours</b> (EA retiré, positions fermées), <b>Supprimer</b> (plan et EA effacés ; pour le remettre, republiez le FX avec ⭐).</p></div>';
     if (plansErr) h += '<p class="cl-warn">' + esc(plansErr) + '</p>';
+    if (planStatusErr) h += '<p class="cl-warn">Suiveur : ' + esc(planStatusErr) + '</p>';
     if (!myPlans.length) return void ($('adPlans').innerHTML = h + '<p class="ad-empty">Aucun plan publié.</p>');
     h += '<div class="ad-sub"><h3>' + myPlans.length + ' plan(s)</h3><button type="button" class="cl-ghost small ad-danger" id="adPlansAll">Tout retirer</button></div>';
-    h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan</th><th>Publié le</th><th class="l">EA pour l\'agent</th><th>Dès</th><th>Plans activés</th><th class="l">Suiveur</th><th></th></tr></thead><tbody>' +
+    h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan</th><th>Publié le</th><th class="l">EA pour l\'agent</th><th>Dès</th><th>Plans activés</th><th class="l">État de la stratégie (suiveur)</th><th></th></tr></thead><tbody>' +
       myPlans.map((r) => {
         const d = r.data || {}, ea = planEas.find((x) => x.plan_id === r.id), n = live(r.id).length;
         return '<tr><td class="l"><b>' + esc(d.title || r.id) + '</b><small>' + esc(r.id) + (r.published ? '' : ' · <b>plus mis en avant</b>') + '</small></td><td>' + fdate(r.updated_at) + '</td>' +
