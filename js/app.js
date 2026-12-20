@@ -4109,6 +4109,7 @@
     // un FX publié chez le client ne reste pas dans les archives
     const l = fxList(), now = new Date().toISOString(), back = l.filter((x) => x.archived && fxIsPub(x));
     if (back.length) { back.forEach((x) => { x.archived = false; delete x.archivedAt; x.editedAt = now; }); setFxList(l); toast(back.length + ' FX publié' + (back.length > 1 ? 's' : '') + ' chez le client remis dans les FX actifs : ' + back.map((x) => x.name).join(', '), false); }
+    fxTrackSyncPlans();
     if (!$('fxModal').hidden) { $('fxBody').innerHTML = fxFiltersHtml(); renderFxGrid(); }
   }
   /** Statut du suiveur d'un FX pour le filtre : alive / fragile / dying, none (jamais contrôlé ou contrôle impossible), wait (pas encore jugé). */
@@ -4146,7 +4147,7 @@
       '<button type="button" class="secondary small" data-fx-trk-all title="Lance le suiveur sur chaque FX affiché (simulation jusqu\'à aujourd\'hui) : d\'abord les FX mis en avant">🩺 Contrôler tous les FX</button></div></div>' + fxTrkDueHtml() + '<div id="fxGrid"></div>';
   }
   /** FX mis en avant sans contrôle du suiveur (ou contrôle de plus de 7 jours) : l'admin ne voit pas leur état. */
-  const fxTrkDue = () => fxList().filter((x) => x.publicPlan && !x.archived && (!x.tracker || x.tracker.error || Date.now() - new Date(x.tracker.at).getTime() > 7 * 86400e3));
+  const fxTrkDue = () => fxList().filter((x) => fxIsPub(x) && (!x.tracker || x.tracker.error || Date.now() - new Date(x.tracker.at).getTime() > 7 * 86400e3));
   function fxTrkDueHtml() {
     const l = fxTrkDue(); if (!l.length) return '';
     return '<p class="fx-trk-due">⚠ ' + l.length + ' FX mis en avant ' + (l.length > 1 ? 'n\'ont' : 'n\'a') + ' pas de contrôle récent du suiveur : la page admin ne peut pas afficher l\'état de leur stratégie. ' +
@@ -4249,7 +4250,7 @@
     let sent = {}; try { sent = JSON.parse(localStorage.getItem(TRK_SENT)) || {}; } catch (e) { /* ignoré */ }
     let ch = false;
     for (const fx of fxList()) {
-      if (!fx.publicPlan || !fx.tracker || !fx.tracker.at || fx.tracker.error) continue;
+      if (!fxIsPub(fx) || !fx.tracker || !fx.tracker.at) continue; // contrôle impossible envoyé aussi : l'admin en voit la raison
       const prev = sent[fx.id];
       if (prev && prev.at >= fx.tracker.at) continue;
       const memo = { at: fx.tracker.at, level: fx.tracker.level };
@@ -4310,7 +4311,7 @@
     const tk = t.closest('[data-fx-trk]');
     if (tk) { const fx = fxList().find((x) => x.id === tk.dataset.fxTrk); if (fx) trackFxs([fx]); return; }
     if (t.closest('[data-fx-trk-pub]')) { const l = fxTrkDue(); if (l.length) trackFxs(l); return; }
-    if (t.closest('[data-fx-trk-all]')) { const l = fxShown().slice().sort((a, b) => (b.publicPlan ? 1 : 0) - (a.publicPlan ? 1 : 0)); if (l.length && confirm('Contrôler les ' + l.length + ' FX affichés avec le suiveur ? Chaque contrôle simule la stratégie jusqu\'à aujourd\'hui (quelques secondes à une minute par FX).')) trackFxs(l); return; }
+    if (t.closest('[data-fx-trk-all]')) { const l = fxShown().slice().sort((a, b) => (fxIsPub(b) ? 1 : 0) - (fxIsPub(a) ? 1 : 0)); if (l.length && confirm('Contrôler les ' + l.length + ' FX affichés avec le suiveur ? Chaque contrôle simule la stratégie jusqu\'à aujourd\'hui (quelques secondes à une minute par FX).')) trackFxs(l); return; }
     const del = t.closest('[data-fx-del]');
     if (del) { const fx = fxList().find((x) => x.id === del.dataset.fxDel); if (fx && confirm('Supprimer le FX « ' + fx.name + ' » ?')) { setFxList(fxList().filter((x) => x.id !== fx.id)); openFx(); } return; }
     const ld = t.closest('[data-fx-load]');
