@@ -30,7 +30,7 @@ d'investissement), même sans taper `/fx` :
      socle = les époques que l'utilisateur a cochées « Socle du suiveur » (`get_eras`) ; sans socle choisi, `auto_socle`
      propose les plages gagnantes comme socle.
    - **source de référence** : on simule sur le serveur MT5 du compte réel (« FxPro-MT5 », en lecture seule) ; une simulation
-     faite ailleurs (démo, autre courtier) est « à ajuster » (`adjust_batch`) ; avant un FX, tester `robustness` (mèches de
+     faite ailleurs (démo, autre courtier) est « à ajuster » (`adjust_batch`), un FX existant se requalifie (`requalify_fx`) ; avant un FX, tester `robustness` (mèches de
      minuit) et signaler une stratégie fragile.
    - **suiveur des FX** : `fx_tracker` contrôle un FX (ou tous les FX mis en avant, `published: true`) et enregistre son état
      sur le FX ; la page l'envoie à l'admin, qui décide (retirer la mise en avant, arrêter les plans, supprimer).

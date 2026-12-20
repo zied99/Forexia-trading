@@ -472,7 +472,7 @@ module.exports = function fxTools(ctx) {
 
   // Ce que l'utilisateur a mis en place dans la page et attend aussi de l'agent (rappelé par fx_method)
   const NOTIONS = [
-    'Source de référence : les simulations se jugent sur le serveur MT5 du compte réel (défaut « FxPro-MT5 », MT5 connecté en lecture seule avec le mot de passe investisseur) : démo et autres courtiers n\'ont pas les mêmes mèches au changement de jour (mesuré : ADX 19,8 en réel contre 27–31 en démo sur la même bougie). Chaque simulation garde son serveur (server). Celles faites ailleurs sont « à ajuster » : adjust_batch avant un FX. Avant un FX, robustness sur le batch : une stratégie fragile aux mèches de minuit est à signaler.',
+    'Source de référence : les simulations se jugent sur le serveur MT5 du compte réel (défaut « FxPro-MT5 », MT5 connecté en lecture seule avec le mot de passe investisseur) : démo et autres courtiers n\'ont pas les mêmes mèches au changement de jour (mesuré : ADX 19,8 en réel contre 27–31 en démo sur la même bougie). Chaque simulation garde son serveur (server). Celles faites ailleurs sont « à ajuster » : adjust_batch avant un FX, requalify_fx pour un FX déjà fait. Avant un FX, robustness sur le batch : une stratégie fragile aux mèches de minuit est à signaler.',
     'Résultat actuel / d\'origine : une simulation modifiée (prolongée, raccourcie, capital changé, améliorée, resimulée) garde son résultat d\'origine (champ « extended », barre pleine dans la page) ; seul le RÉSULTAT ACTUEL compte partout (statistiques, FX, risque, confiance). Quand l\'utilisateur parle de « résultats », ce sont les résultats actuels.',
     'Versions de stratégie : chaque amélioration ajoutée crée une version (strategy_versions, journal partagé avec la page). Une amélioration se vérifie sur tout le batch (resimulate_batch) ; si elle n\'aide pas l\'ensemble : revert_strategy, et le noter.',
     'Avant un FX : si build_fx renvoie strategyOutdated (simulations faites avec une ancienne version), le dire à l\'utilisateur avec les changements, et ne mettre à jour (resimulate_batch replace=true) qu\'après son accord.',
@@ -531,7 +531,7 @@ module.exports = function fxTools(ctx) {
             'Levier au-delà de 1:30 : hors limite européenne pour les particuliers.',
           ],
           tools: ['modify_strategy', 'run_batch', 'vary_batch', 'improve_batch', 'subset_batch', 'list_batches', 'get_batch', 'compare_batches', 'time_analysis', 'get_eras', 'set_eras', 'auto_socle', 'fx_tracker', 'market_events', 'analyze_simulation', 'apply_proposal', 'era_analysis',
-            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'fx_tracker', 'archive_fx', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'adjust_batch', 'robustness', 'restore_batch', 'strategy_versions', 'revert_strategy'],
+            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'fx_tracker', 'archive_fx', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'adjust_batch', 'robustness', 'requalify_fx', 'restore_batch', 'strategy_versions', 'revert_strategy'],
           currentEras: erasNow(),
         };
       },
@@ -1241,6 +1241,42 @@ module.exports = function fxTools(ctx) {
         return { batch: x.name, server: ref, adjusted: out.size, failed, medianBefore: r2(median(bef)), medianAfter: r2(median(aft)), winsBefore: bef.filter((v) => v > 0).length, winsAfter: aft.filter((v) => v > 0).length,
           signChanged: B.filter((e) => Math.sign(e.returnPct) !== Math.sign(out.get(e.key).returnPct)).length, fx: fxImpact,
           hint: 'restore_batch pour revenir aux résultats d\'avant. FX dégradés : à refaire (build_fx sur ce batch) ou à recontrôler (fx_tracker) ; ne rien retirer sans l\'accord de l\'utilisateur.' };
+      },
+    },
+    {
+      name: 'requalify_fx',
+      description: '« 🎯 Requalifier » un FX : retrouve ses simulations (son batch ou ses clés), refait sur la source de référence (serveur du compte réel, défaut FxPro-MT5, MT5 en lecture seule) celles faites ailleurs (adjust_batch), teste leur robustesse aux mèches de minuit (robustness), puis recalcule le FX avec sa mécanique de retrait. Le FX garde son id, son nom, sa mise en avant et son suiveur ; avant / après dans requal. Un FX publié n\'est pas renvoyé au client (l\'utilisateur republie depuis la page) ; relancer fx_tracker ensuite.',
+      inputSchema: obj({ id: { type: 'string' }, server: { type: 'string', description: 'serveur de référence (défaut FxPro-MT5)' } }, ['id']),
+      handler: async (a) => {
+        const ref = a.server || 'FxPro-MT5', fx0 = getFx(a.id);
+        if (!fx0.strategy || !fx0.strategy.data) fail('Ce FX n\'a pas gardé sa stratégie.');
+        let b = fx0.batch && batches.get().find((x) => x.id === fx0.batch);
+        if (!b) {
+          const pool = new Map(store.evaluations().concat(batches.get().flatMap((x) => x.entries)).map((e) => [e.key, e])), L = (fx0.keys || []).map((k) => pool.get(k)).filter(Boolean);
+          if (L.length < 3) fail('Simulations de ce FX introuvables (ni batch ni clés) : « Voir les simulations » dans la page, puis requalifier.');
+          b = { id: 'b' + Date.now().toString(36), name: '💼 ' + fx0.name, at: new Date().toISOString(), entries: L.map((e) => Object.assign({}, e)) };
+          batches.set(batches.get().concat(b));
+        }
+        const keys = new Set(fx0.keys && fx0.keys.length ? fx0.keys : b.entries.map((e) => e.key)), idxs = b.entries.map((e, i) => (keys.has(e.key) ? i : -1)).filter((i) => i >= 0);
+        const adj = await callTool('adjust_batch', { id: b.id, server: ref, indexes: idxs });
+        const rob = await callTool('robustness', { id: b.id, indexes: idxs.slice(-40) });
+        const L = getBatch(b.id).entries.filter((e) => keys.has(e.key));
+        const w0 = fx0.income && fx0.income.w, w = !w0 || w0.on === false || w0.mode === 'none' || w0.type === 'none' ? null : w0;
+        let R = await wdRows(L, w);
+        if (!w) { const byE = new Map(L.map((e) => [e.key, e])); R = R.map((r) => FC.fxRowFromRecord(r, byE.get(r.key))); }
+        if (R.length < 3) fail('Moins de 3 simulations relancées.');
+        const e0 = L[0], sum = (f) => { let conf = null; try { conf = FC.fxConfidence(f).score; } catch (e) { /* ignoré */ } return { conf, win: r2(f.winRate), med: f.scenarios ? r2(f.scenarios.med) : null, risk: f.riskNote }; };
+        const nfx = FC.fxFromRows(R, { name: fx0.strategy.name, strategy: fx0.strategy.data, config: e0.config, pair: fx0.strategy.pair || e0.pair, leverage: fx0.strategy.leverage || e0.leverage, dataLabel: e0.data, synthetic: false,
+          mech: { name: (fx0.income && fx0.income.name) || 'Sans retrait', w: w || { on: false, mode: 'periodic', type: 'none', value: 0 } }, other: { name: (fx0.income && fx0.income.other) || '—' }, trials: fx0.trials, eras: eraStore.get().length ? eraStore.get() : undefined, keys: R.map((r) => r.key) });
+        if (!w) nfx.income = Object.assign(nfx.income, { desc: 'pas de retrait partiel durant la période de trading', perMonthPct: 0, fixedPct: null });
+        for (const k of ['id', 'name', 'createdAt', 'by', 'archived', 'publicPlan', 'publishOpt', 'tracker', 'deepRef', 'editedAt', 'trials']) if (fx0[k] !== undefined) nfx[k] = fx0[k];
+        nfx.batch = b.id;
+        const now = new Date().toISOString(), lvl = { robuste: 'ok', 'moyennement robuste': 'watch', fragile: 'ko' }[rob.verdict] || 'none';
+        nfx.requal = { at: now, server: ref, n: L.length, adjusted: adj.adjusted || 0, failed: (adj.failed || []).length, before: sum(fx0), after: sum(nfx), robust: { score: rob.score, level: lvl, n: rob.simulations, flips: rob.signFlips, medWorst: rob.medianWorstPct } };
+        nfx.adjust = { at: now, server: ref };
+        const l = fxs.get(), i = l.findIndex((x) => x.id === fx0.id); l[i] = nfx; fxs.set(l);
+        return { fx: nfx.name, id: nfx.id, server: ref, adjusted: adj.adjusted || 0, before: nfx.requal.before, after: nfx.requal.after, robustness: { score: rob.score, verdict: rob.verdict, signFlips: rob.signFlips, fragile: rob.fragile.slice(0, 5) },
+          published: !!fx0.publicPlan, hint: (fx0.publicPlan ? 'FX publié : sa fiche client garde les anciens chiffres tant que l\'utilisateur ne republie pas. ' : '') + 'Relancer fx_tracker sur ce FX. forexia_sync pour l\'envoyer à la page.' };
       },
     },
     {

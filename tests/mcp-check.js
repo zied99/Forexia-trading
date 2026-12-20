@@ -373,6 +373,13 @@ const SYN = { pair: 'EUR/USD', source: 'synthetic', dateFrom: '2019-01-01', date
     const r = await call('robustness', { id: b.batch.id, runs: 3 });
     ok(r.simulations === 6 && r.score >= 0 && r.score <= 100 && ['robuste', 'moyennement robuste', 'fragile'].includes(r.verdict) && Array.isArray(r.fragile), JSON.stringify(r).slice(0, 300));
   });
+  await test('requalify_fx sans passerelle : message clair, FX intact', async () => {
+    const b = (await call('list_batches', {})).find((x) => x.name === 'robustesse');
+    const fx = await call('build_fx', { id: b.id, mechanic: 'none', save: true, name: 'FX à requalifier' });
+    const r = await rpc('tools/call', { name: 'requalify_fx', arguments: { id: fx.id } });
+    ok(r.result.isError && /FOREXIA_BRIDGE_TOKEN|passerelle/i.test(r.result.content[0].text), r.result.content[0].text.slice(0, 200));
+    ok((await call('list_fx', {})).some((x) => x.id === fx.id && x.name === 'FX à requalifier'));
+  });
   await test('adjust_batch : déjà sur la référence / sans passerelle', async () => {
     const b = (await call('list_batches', {})).find((x) => x.name === 'robustesse');
     const r = await rpc('tools/call', { name: 'adjust_batch', arguments: { id: b.id } });

@@ -3920,6 +3920,7 @@
       '<footer><span class="hint">' + fx.n + ' simulations · ' + fx.years[0] + '–' + fx.years[1] + ' · ' + esc(fx.strategy.dataLabel || '') + ' · créé le ' + new Date(fx.createdAt).toLocaleDateString('fr-FR') + '</span>' +
       '<span class="fx-acts">' + (fx.strategy.data ? '<button type="button" class="secondary small" data-fx-load="' + esc(fx.id) + '" title="Charger la stratégie et ouvrir les simulations de ce FX dans l\'évaluation (recalculées si besoin)">📂 Voir les simulations</button>' +
         '<button type="button" class="secondary small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'Expert Advisor MetaTrader 5 de ce FX (stratégie, paire, levier, capital)">⬇ EA (.mq5)</button>' +
+        '<button type="button" class="secondary small fx-rq-btn" data-fx-rq="' + esc(fx.id) + '" title="Refaire les simulations de ce FX sur la source de référence (compte réel FxPro), tester leur robustesse, puis recalculer ses indices">🎯 Requalifier</button>' +
         '<button type="button" class="secondary small" data-fx-cmp="' + esc(fx.id) + '" title="Comparer les signaux de ce FX chez deux courtiers (script MT5 + rapport)">🔬 Comparer courtiers</button>' : '') +
       '<button type="button" class="ghost small fx-arch-btn" data-fx-arch="' + esc(fx.id) + '" title="' + (fx.archived ? 'Remettre ce FX avec les autres' : 'Mettre ce FX de côté (archives) sans le supprimer') + '">' + (fx.archived ? '📤 Désarchiver' : '🗄 Archiver') + '</button>' +
       '<button type="button" class="ghost small" data-fx-del="' + esc(fx.id) + '" title="Supprimer ce FX" aria-label="Supprimer">🗑</button></span></footer></article>';
@@ -4097,7 +4098,7 @@
       '<header><textarea class="fx-name" rows="2" data-fx-name="' + esc(fx.id) + '" aria-label="Nom du FX" title="Cliquez pour modifier le nom" spellcheck="false">' + esc(fx.name) + '</textarea><span class="fx-badge">FX</span></header>' +
       '<p class="fx-idline">' + (fxIsPub(fx) ? '<span class="fx-pubtag" title="Visible sur la page client (admin : Plans publiés)">⭐ Publié chez le client</span>' : fx.publicPlan ? '<span class="fx-pubtag off" title="Mis en avant ici, mais retiré ou plus proposé sur la page client">⭐ plus proposé au client</span>' : '') + '<small>id ' + esc(fx.id) + '</small></p>' +
       (sol.synthetic ? '<p class="fx-warn">⚠ Construit sur des données simulées : à refaire avec les cours réels (MT5) avant de le présenter à un client.</p>' : '') +
-      '<p class="fx-principle"><b>Le principe :</b> ' + esc(fx.principle) + ' <small>(' + esc(fx.strategy.name) + ' · ' + esc(fx.strategy.pair) + ')</small></p>' + fxTrackHtml(fx) +
+      '<p class="fx-principle"><b>Le principe :</b> ' + esc(fx.principle) + ' <small>(' + esc(fx.strategy.name) + ' · ' + esc(fx.strategy.pair) + ')</small></p>' + fxRqLine(fx) + fxTrackHtml(fx) +
       '<div class="fx-kfs">' + '<div class="fx-kf fx-invest"><span>Capital investi</span><label class="fx-inv"><input type="number" inputmode="numeric" data-fx-invest="' + esc(fx.id) + '" min="' + Math.ceil(fx.capital) + '" step="' + fxStep(fx.capital) + '" value="' + Math.round(FX_BASE) + '" aria-label="Capital investi (minimum ' + money0.format(fx.capital) + ')"><b>€</b></label><small>minimum ' + money0.format(fx.capital) + ' · modifiable</small></div>' + kf('Durée recommandée', durTxt2(fx.duration.reco), 'testé de ' + durTxt2(fx.duration.min) + ' à ' + durTxt2(fx.duration.max)) +
         (noWd ? kf('Capital au bout d\'un an', fxY1Html(pt0), '', 'y1') + kf('Revenu régulier', 'Aucun', 'pas de retrait partiel : tout reste sur le compte jusqu\'à la fin') :
         kf('Capital au bout d\'un an, avec retrait', fxY1Html(pt0), fxY1Sub(pt0), 'y1') +
@@ -4114,6 +4115,7 @@
       fxDeepRefHtml(fx) + '<p class="fx-disclaimer">Résultats de simulations passées, sans garantie pour l\'avenir. Vous pouvez perdre tout ou partie du capital investi.</p>' +
       '<footer><span class="hint">créé le ' + new Date(fx.createdAt).toLocaleDateString('fr-FR') + '</span><span class="fx-acts">' + (fx.strategy.data ? '<button type="button" class="secondary small" data-fx-load="' + esc(fx.id) + '" title="Charger la stratégie et ouvrir les simulations de ce FX dans l\'évaluation (recalculées si besoin)">📂 Voir les simulations</button>' +
         '<button type="button" class="secondary small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'Expert Advisor MetaTrader 5 de ce FX (stratégie, paire, levier, capital)">⬇ EA (.mq5)</button>' +
+        '<button type="button" class="secondary small fx-rq-btn" data-fx-rq="' + esc(fx.id) + '" title="Refaire les simulations de ce FX sur la source de référence (compte réel FxPro), tester leur robustesse, puis recalculer ses indices">🎯 Requalifier</button>' +
         '<button type="button" class="secondary small" data-fx-cmp="' + esc(fx.id) + '" title="Comparer les signaux de ce FX chez deux courtiers (script MT5 + rapport)">🔬 Comparer courtiers</button>' : '') +
       '<button type="button" class="' + (fx.publicPlan ? 'primary' : 'secondary') + ' small fx-pub-btn" data-fx-pub="' + esc(fx.id) + '" title="' + (fx.publicPlan ? 'Publié sur la page client : modifier ou retirer' : 'Publier ce FX comme plan d\'investissement sur la page client') + '">' + (fx.publicPlan ? '⭐ En avant' : '⭐ Mettre en avant') + '</button>' +
       '<button type="button" class="ghost small fx-arch-btn" data-fx-arch="' + esc(fx.id) + '" title="' + (fx.archived ? 'Remettre ce FX avec les autres' : 'Mettre ce FX de côté (archives) sans le supprimer') + '">' + (fx.archived ? '📤 Désarchiver' : '🗄 Archiver') + '</button>' +
@@ -4216,7 +4218,7 @@
       '<label class="field">Suiveur' + sel('trk', fxF.trk, [['', 'Tous'], ['alive', '🟢 Vivante'], ['fragile', '🟠 Fragile'], ['dying', '🔴 En train de mourir'], ['wait', '⚪ Pas encore jugée'], ['none', '⚪ Non contrôlée']]) + '</label>' +
       '<label class="field">Trier par' + sel('sort', fxF.sort, [['new', 'Plus récents'], ['conf', 'Confiance'], ['back', 'Le plus souvent récupéré'], ['win', 'Chances de gain'], ['risk', 'Risque le plus faible']]) + '</label>' +
       '<button type="button" class="secondary small fx-freset" data-fx-freset' + (['q', 'strat', 'pair', 'risk', 'conf', 'wd', 'trk'].some((k) => fxF[k]) ? '' : ' hidden') + '>Effacer les filtres</button>' +
-      '<button type="button" class="secondary small" data-fx-trk-all title="Lance le suiveur sur chaque FX affiché (simulation jusqu\'à aujourd\'hui) : d\'abord les FX mis en avant">🩺 Contrôler tous les FX</button></div></div>' + fxTrkDueHtml() + '<div id="fxGrid"></div>';
+      '<button type="button" class="secondary small" data-fx-trk-all title="Lance le suiveur sur chaque FX affiché (simulation jusqu\'à aujourd\'hui) : d\'abord les FX mis en avant">🩺 Contrôler tous les FX</button></div></div>' + fxRqHtml() + fxTrkDueHtml() + '<div id="fxGrid"></div>';
   }
   /** FX mis en avant sans contrôle du suiveur (ou contrôle de plus de 7 jours) : l'admin ne voit pas leur état. */
   const fxTrkDue = () => fxList().filter((x) => fxIsPub(x) && (!x.tracker || x.tracker.error || Date.now() - new Date(x.tracker.at).getTime() > 7 * 86400e3 || (x.adjust && x.adjust.at > (x.tracker.at || ''))));
@@ -4390,9 +4392,110 @@
     if (ld) { const fx = fxFind(ld.dataset.fxLoad); if (fx) openFxSims(fx); return; }
     const ea = t.closest('[data-fx-ea]');
     if (ea) { const fx = fxFind(ea.dataset.fxEa); if (fx) downloadFxEa(fx); return; }
+    const rqb = t.closest('[data-fx-rq]');
+    if (rqb) { const fx = fxFind(rqb.dataset.fxRq); if (fx) requalifyFx(fx); return; }
+    if (t.id === 'fxRqClose') { fxRq = null; return openFx(); }
     const cmp = t.closest('[data-fx-cmp]');
     if (cmp) { const fx = fxFind(cmp.dataset.fxCmp); if (fx) openFxCompare(fx); }
   });
+  // ---------- « 🎯 Requalifier » un FX sur la source de référence ----------
+  /* Retrouve les simulations d'où vient le FX, refait sur FxPro réel celles qui ont été faites ailleurs, teste leur
+   * robustesse aux mèches de minuit, puis recalcule le FX (rendement, risque, confiance…) avec sa mécanique de retrait.
+   * Le FX garde son identité (nom, mise en avant, suiveur, deep évaluation) ; avant / après est gardé dans fx.requal.
+   * Un FX publié n'est pas renvoyé au client : « Mettre en avant » > Publier pour mettre sa fiche à jour. */
+  let fxRq = null, fxRqMap = null; // { id, name, step, k, n, status, msg, res }
+  const fxSum = (fx) => { let conf = null; try { conf = fxConfidence(fx).score; } catch (e) { /* ignoré */ } return { conf, win: fx.winRate, med: fx.scenarios ? fx.scenarios.med : null, p10: fx.scenarios ? fx.scenarios.p10 : null, risk: fx.riskNote, dd: fx.drawdown ? fx.drawdown.med : null }; };
+  function fxRqHtml() {
+    const r = fxRq; if (!r) return '';
+    if (r.status === 'run') return '<div class="banner info fx-rq-banner"><span><span class="spinner"></span> Requalification de « ' + esc(r.name) + ' » : ' + esc(r.step) + (r.n ? ' ' + (r.k + 1) + ' / ' + r.n : '') + '…</span></div>';
+    if (r.status === 'err') return '<div class="banner warn fx-rq-banner"><div><b>🎯 Requalification de « ' + esc(r.name) + ' » impossible :</b> ' + esc(r.msg) + '</div><button type="button" class="secondary small" id="fxRqClose">Fermer</button></div>';
+    const q = r.res, b = q.before, a = q.after, L = ROB_LEVEL[q.robust.level] || ROB_LEVEL.none;
+    const arrow = (x, y, f, up) => { const cl = !Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x - y) < 1e-9 ? '' : (up ? y > x : y < x) ? 'pos' : 'neg'; return f(x) + ' → <b class="' + cl + '">' + f(y) + '</b>'; };
+    const pct = (v) => (Number.isFinite(v) ? num1.format(v) + ' %' : '—'), n0 = (v) => (Number.isFinite(v) ? String(Math.round(v)) : '—');
+    const worse = (Number.isFinite(b.conf) && a.conf < b.conf - 5) || a.risk > b.risk || a.med < b.med - 2;
+    return '<div class="banner ' + (worse || q.robust.level !== 'ok' ? 'warn' : 'ok') + ' fx-rq-banner"><div><b>🎯 « ' + esc(r.name) + ' » requalifié sur ' + esc(q.server) + '</b> — ' + q.adjusted + ' simulation(s) refaite(s) sur ' + q.n + (q.failed ? ', ' + q.failed + ' impossible(s)' : '') + '.' +
+      '<table class="eval adj-table"><tbody>' +
+      '<tr><td class="l">Score de confiance</td><td>' + arrow(b.conf, a.conf, n0, true) + ' /100</td></tr>' +
+      '<tr><td class="l">Ce qu\'on récupère le plus souvent</td><td>' + arrow(b.med, a.med, pct, true) + '</td></tr>' +
+      '<tr><td class="l">Chances de gain</td><td>' + arrow(b.win, a.win, pct, true) + '</td></tr>' +
+      '<tr><td class="l">Risque</td><td>' + arrow(b.risk, a.risk, (v) => n0(v) + '/7', false) + '</td></tr>' +
+      '<tr><td class="l">Robustesse (mèches de minuit)</td><td>' + L[0] + ' <b>' + L[1] + '</b>' + (q.robust.score != null ? ' · ' + q.robust.score + ' % des simulations tiennent' : '') + (q.robust.flips ? ' · ' + q.robust.flips + ' changent de signe' : '') + '</td></tr>' +
+      '</tbody></table>' + (q.pub ? '<p class="hint">⭐ Ce FX est publié chez le client : sa fiche garde les anciens chiffres. « Mettre en avant » puis « Publier » pour la mettre à jour. Lancez aussi 🩺 le suiveur.</p>' : '<p class="hint">Lancez 🩺 le suiveur sur ce FX pour mettre à jour son état.</p>') +
+      '</div><button type="button" class="secondary small" id="fxRqClose">Fermer</button></div>';
+  }
+  function fxRqLine(fx) {
+    const q = fx.requal;
+    if (!q) {
+      if (!fxRqMap || Date.now() - fxRqMap.t > 3000) fxRqMap = { t: Date.now(), m: new Map(evalList().map((e) => [e.key, e])) };
+      const L = (fx.keys || []).map((k) => fxRqMap.m.get(k)).filter(Boolean), off = L.filter((e) => !onRef(e));
+      const where = off.length ? [...new Set(off.map((e) => serverOf(e) || e.data))].slice(0, 2).join(', ') : !L.length && fx.strategy && fx.strategy.dataLabel && fx.strategy.dataLabel.indexOf(refServer()) < 0 ? fx.strategy.dataLabel : '';
+      return where ? '<p class="fx-rq-line warn">⚠ Construit sur « ' + esc(where) + ' », pas sur ' + esc(refServer()) + ' : 🎯 Requalifier.</p>' : '';
+    }
+    const L = ROB_LEVEL[q.robust.level] || ROB_LEVEL.none;
+    return '<p class="fx-rq-line ' + (q.robust.level === 'ok' ? 'ok' : 'warn') + '">🎯 Requalifié sur ' + esc(q.server) + ' le ' + new Date(q.at).toLocaleDateString('fr-FR') + ' · robustesse ' + L[0] + ' ' + L[1].toLowerCase() + (q.robust.score != null ? ' (' + q.robust.score + ' %)' : '') +
+      (Number.isFinite(q.before.conf) ? ' · confiance ' + Math.round(q.before.conf) + ' → ' + Math.round(q.after.conf) : '') + '</p>';
+  }
+  async function requalifyFx(fx0) {
+    if (checkRunning || batchRunning || (fxRq && fxRq.status === 'run')) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
+    if (!bridgeToken) return toast('Connectez la passerelle MT5 (section Données) : la requalification simule sur MT5.', false);
+    if (!fx0.strategy || !fx0.strategy.data) return toast('Ce FX n\'a pas gardé sa stratégie : impossible de le requalifier.', false);
+    const found = fxExistingSims(fx0);
+    if (!found) return toast('Simulations de ce FX introuvables dans l\'historique : cliquez d\'abord « Voir les simulations » (elles sont recalculées), puis « Requalifier ».', false);
+    let T = (found.batch ? found.batch.entries : found.entries).filter((e) => e.strategy && e.config && !e.tag);
+    if (T.length < 3) return toast('Il faut au moins 3 simulations pour refaire le FX.', false);
+    const Ta = T.filter((e) => !onRef(e));
+    if (!confirm('Requalifier « ' + fx0.name + ' » sur « ' + refServer() + ' » ?\n\n1. ' + (Ta.length ? Ta.length + ' simulation(s) sur ' + T.length + ' refaites sur ' + refServer() : 'les ' + T.length + ' simulations sont déjà sur ' + refServer()) + '\n2. test de robustesse (mèches de minuit)\n3. FX recalculé (rendement, risque, confiance)\n\nMT5 doit être connecté au compte réel (lecture seule). Cela peut prendre du temps ; « ■ Arrêter » en bas du formulaire.')) return;
+    const have = new Set(evalList().map((e) => e.key)), missing = T.filter((e) => !have.has(e.key));
+    if (missing.length) evalSave(evalList().concat(missing.map((e) => Object.assign({}, e))));
+    const show = () => { const box = $('fxBody') && $('fxBody').querySelector('.fx-rq-banner'); if (box) box.outerHTML = fxRqHtml(); else if (!$('fxModal').hidden) openFx(); };
+    fxRq = { id: fx0.id, name: fx0.name, step: 'ajustement', k: 0, n: Ta.length, status: 'run' };
+    show();
+    const fail = (msg) => { fxRq = Object.assign(fxRq, { status: 'err', msg }); if (!$('fxModal').hidden) openFx(); };
+    try {
+      // 1. ajustement
+      const actx = { keys: Ta.map((e) => e.key), before: new Map(Ta.map((e) => [e.key, { r: e.returnPct, dd: e.maxDrawdownPct }])), done: 0, failed: [], wrong: '' };
+      if (Ta.length) {
+        pushUndo('Requalification de « ' + fx0.name + ' »');
+        if (!(await adjustRun(Ta, actx, (k, n) => { fxRq.k = k; fxRq.n = n; show(); }))) return fail('MT5 n\'est pas connecté à « ' + refServer() + ' ».');
+        if (actx.wrong) return fail('MT5 est connecté à « ' + actx.wrong + ' » : connectez-le au compte réel (mot de passe investisseur).');
+        if (checkStop) return fail('arrêtée pendant l\'ajustement (les simulations déjà refaites sont gardées).');
+        adjustBatches(actx);
+      }
+      const byKey = new Map(evalList().map((e) => [e.key, e]));
+      T = T.map((e) => byKey.get(e.key) || e).filter((e) => onRef(e));
+      if (T.length < 3) return fail('moins de 3 simulations sur ' + refServer() + ' (historique indisponible ?).');
+      // 2. robustesse
+      Object.assign(fxRq, { step: 'robustesse', k: 0, n: Math.min(40, T.length) }); show();
+      const rctx = { runs: 6, maxPips: 8, rows: [], k: 0 };
+      await robustRun(T.slice(-40), rctx, (k, n) => { fxRq.k = k; fxRq.n = n; show(); });
+      if (checkStop) return fail('arrêtée pendant le test de robustesse.');
+      const rv = F.broker.robustVerdict(rctx.rows);
+      // 3. FX recalculé avec sa mécanique de retrait
+      Object.assign(fxRq, { step: 'calcul du FX', k: 0, n: T.length }); show();
+      const none = { on: false, mode: 'none' }, w = fx0.v === 2 && fx0.income && fx0.income.w ? fx0.income.w : none, mech = { name: (fx0.income && fx0.income.name) || 'Sans retrait', w };
+      let R = await wdCompute(w, T, (i, n) => { fxRq.k = i; fxRq.n = n; show(); });
+      if (checkStop) return fail('arrêtée pendant le calcul du FX.');
+      const tk = new Map(T.map((e) => [e.key, e]));
+      R = R.map((r) => fxRowFromTable(r, tk.get(r.key)));
+      if (R.length < 3) return fail('simulations impossibles à relancer : ' + ($('formError').textContent || 'données indisponibles') + '.');
+      const first = T[0];
+      const nfx = fxFromRows(R, { name: fx0.strategy.name, strategy: fx0.strategy.data, config: first.config, pair: fx0.strategy.pair || first.pair, leverage: fx0.strategy.leverage || first.leverage, dataLabel: first.data,
+        synthetic: false, mech, other: fx0.income && fx0.income.other && fx0.income.other !== '—' ? { name: fx0.income.other } : null, keys: R.map((r) => r.key), trials: fx0.trials });
+      if (wdNone(w)) nfx.income = Object.assign(nfx.income, { desc: NO_WD, perMonthPct: 0, fixedPct: null, other: (fx0.income && fx0.income.other) || null });
+      const l = fxList(), i = l.findIndex((x) => x.id === fx0.id); if (i < 0) return fail('le FX a été supprimé entre-temps.');
+      const old = l[i], keep = {};
+      for (const k of ['id', 'name', 'createdAt', 'by', 'archived', 'publicPlan', 'publishOpt', 'tracker', 'deepRef', 'batch', 'editedAt', 'trials']) if (old[k] !== undefined) keep[k] = old[k];
+      const now = new Date().toISOString(), merged = Object.assign(nfx, keep);
+      merged.strategy.dataLabel = first.data;
+      merged.requal = { at: now, server: refServer(), n: T.length, adjusted: actx.done, failed: actx.failed.length, before: fxSum(old), after: fxSum(merged),
+        robust: { score: rv.score, level: rv.level, n: rv.n, flips: rv.flips, medWorst: rv.medWorst } };
+      merged.adjust = { at: now, server: refServer() };
+      l[i] = merged; setFxList(l);
+      logEvent('fx.requal', 'FX « ' + merged.name + ' » requalifié sur ' + refServer() + ' : confiance ' + merged.requal.before.conf + ' → ' + merged.requal.after.conf + ', robustesse ' + (rv.score == null ? '—' : rv.score + ' %'), { id: merged.id });
+      fxRq = Object.assign(fxRq, { status: 'done', res: Object.assign({ pub: fxIsPub(merged) }, merged.requal) });
+      if (!$('fxModal').hidden) openFx();
+    } catch (e) { fail(e.message || String(e)); }
+  }
   /** Comparaison entre courtiers : script MT5 qui écrit les signaux bougie par bougie, puis rapport (js/compare.js). */
   function openFxCompare(fx) {
     const c = fx.strategy.config || {}, br = c.broker || {}, tf = br.tf || 'D1';
@@ -6449,15 +6552,24 @@
     pushUndo('Ajustement de ' + T.length + ' simulation' + (T.length > 1 ? 's' : '') + ' sur ' + refServer());
     adjCtx = { keys: T.map((e) => e.key), before: new Map(T.map((e) => [e.key, { r: e.returnPct, dd: e.maxDrawdownPct, server: serverOf(e) || e.data }])), status: 'run', done: 0, failed: [], wrong: '' };
     renderEvaluation();
+    if (!(await adjustRun(T, adjCtx))) { adjCtx = null; renderEvaluation(); return; }
+    adjCtx.batches = adjustBatches(adjCtx);
+    adjCtx.fx = adjustFxReport(adjCtx);
+    adjCtx.status = checkStop ? 'stopped' : 'done';
+    logEvent('adjust', 'Ajustement sur ' + refServer() + ' : ' + adjCtx.done + ' simulation(s), ' + adjCtx.batches + ' batch(s), ' + adjCtx.fx.length + ' FX concernés', {});
+    renderEvaluation();
+  }
+  /** Relance T sur la source de référence (ctx : {done, failed, wrong}). false si MT5 n'est pas sur la référence. */
+  async function adjustRun(T, ctx, onStep) {
     brokerCache.clear(); brokerPlan = null; // bougies gardées en mémoire : elles peuvent venir d'un autre serveur
     await pickTerminal(true);
-    if (bridgeAcct && bridgeAcct.server !== refServer()) { adjCtx = null; renderEvaluation(); return toast('MT5 est connecté à « ' + bridgeAcct.server + ' », pas à « ' + refServer() + ' » : connectez-le au compte réel (mot de passe investisseur), puis relancez.', false); }
+    if (bridgeAcct && bridgeAcct.server !== refServer()) { toast('MT5 est connecté à « ' + bridgeAcct.server + ' », pas à « ' + refServer() + ' » : connectez-le au compte réel (mot de passe investisseur), puis relancez.', false); return false; }
     const saved = captureForm();
     checkRunning = 'adj'; checkStop = false;
     try {
       for (let k = 0; k < T.length && !checkStop; k++) {
         const e = evalList().find((x) => x.key === T[k].key); if (!e) continue;
-        checkCurrentKey = e.key; setRunLabel('Ajustement ' + (k + 1) + ' / ' + T.length);
+        checkCurrentKey = e.key; setRunLabel('Ajustement ' + (k + 1) + ' / ' + T.length); if (onStep) onStep(k, T.length);
         const c = e.config || {}, b = c.broker || {};
         const extra = { source: 'broker', broker: Object.assign({ symbol: '', tf: 'D1', sizing: c.sizing || 'backtest', lots: c.fixedLots || 0.01, risk: c.riskPct || 1, maxLots: c.maxLots || 10, maxSpread: c.maxSpreadPips != null ? c.maxSpreadPips : 5, intrabar: true }, b) };
         // nom du symbole chez le courtier de référence (il peut avoir un suffixe différent)
@@ -6466,9 +6578,10 @@
         const d = datesOf(e);
         evalAdjusting = true;
         try { await rerunEntry(e, d.from, d.to, '', true, extra); } finally { evalAdjusting = false; }
+        dropWdCache(e.key);
         const n = evalList().find((x) => x.key === e.key);
-        if (n && onRef(n)) adjCtx.done++;
-        else { adjCtx.failed.push(e.key); if (n && serverOf(n) && serverOf(n) !== refServer()) { adjCtx.wrong = serverOf(n); break; } }
+        if (n && onRef(n)) ctx.done++;
+        else { ctx.failed.push(e.key); if (n && serverOf(n) && serverOf(n) !== refServer()) { ctx.wrong = serverOf(n); break; } }
         if (!$('evalModal').hidden) renderEvaluation();
         await new Promise((res) => setTimeout(res, 80));
       }
@@ -6478,12 +6591,10 @@
       try { loadStrategy(saved.strat); applyConfig(saved.config); $('style').value = saved.style; $('preset').value = [...$('preset').options].some((o) => o.value === saved.preset) ? saved.preset : 'mine'; $('presetDesc').textContent = saved.desc; updateWithdrawUI(); syncFormState(); }
       finally { restoring = false; }
     }
-    adjCtx.batches = adjustBatches(adjCtx);
-    adjCtx.fx = adjustFxReport(adjCtx);
-    adjCtx.status = checkStop ? 'stopped' : 'done';
-    logEvent('adjust', 'Ajustement sur ' + refServer() + ' : ' + adjCtx.done + ' simulation(s), ' + adjCtx.batches + ' batch(s), ' + adjCtx.fx.length + ' FX concernés', {});
-    renderEvaluation();
+    return true;
   }
+  /** Résultats de retrait gardés en mémoire pour une simulation : à recalculer quand elle change. */
+  function dropWdCache(key) { const c = wdResStore.get(); let n = 0; for (const k of Object.keys(c)) if (k.endsWith('#' + key)) { delete c[k]; n++; } if (n) wdResStore.set(c); }
   /** Les batchs gardent des copies des simulations : on y remet les résultats ajustés (version d'avant gardée). */
   function adjustBatches(ctx) {
     const byKey = new Map(evalList().filter((e) => ctx.keys.includes(e.key) && onRef(e)).map((e) => [e.key, e]));
@@ -6546,18 +6657,26 @@
     const runs = 6, maxPips = 8;
     robCtx = { status: 'run', k: 0, n: T.length, rows: [], runs, maxPips, v: null };
     renderEvaluation();
+    await robustRun(T, robCtx);
+    robCtx.v = F.broker.robustVerdict(robCtx.rows);
+    robCtx.status = checkStop ? 'stopped' : 'done';
+    logEvent('robust', 'Robustesse : ' + (robCtx.v.score == null ? '—' : robCtx.v.score + ' %') + ' des simulations tiennent (' + robCtx.v.n + ')', {});
+    renderEvaluation();
+  }
+  /** Rejoue T avec d'autres mèches de minuit (ctx : {runs, maxPips, rows, k}). */
+  async function robustRun(T, ctx, onStep) {
     const saved = captureForm();
     checkRunning = 'rob'; checkStop = false;
     try {
       for (let k = 0; k < T.length && !checkStop; k++) {
-        robCtx.k = k + 1; setRunLabel('Robustesse ' + (k + 1) + ' / ' + T.length);
-        if (!$('evalModal').hidden) renderEvaluation();
+        ctx.k = k + 1; setRunLabel('Robustesse ' + (k + 1) + ' / ' + T.length);
+        if (!$('evalModal').hidden) renderEvaluation(); if (onStep) onStep(k, T.length);
         const c = await ctxOf(T[k]); if (!c) continue;
         const pip = c.settings.pipSize || (c.settings.broker && c.settings.broker.spec ? F.broker.pipOf(c.settings.broker.spec) : F.backtest.pipSizeFor(c.settings.pair || ''));
         const run = (bars) => { try { const r = c.settings.broker ? F.broker.runBrokerBacktest(bars, c.strat, c.settings, c.settings.broker) : F.backtest.runBacktest(bars, c.strat, c.settings); return r.stats.returnPct; } catch (err) { return NaN; } };
         const base = run(c.bars), variants = [];
-        for (let j = 1; j <= runs; j++) { variants.push(run(F.broker.perturbRollover(c.bars, { pip, maxPips, seed: j * 7919 + k }))); if (j % 2 === 0) await new Promise((r) => setTimeout(r, 0)); }
-        robCtx.rows.push({ key: T[k].key, name: T[k].name, from: T[k].from, to: T[k].to, base, variants });
+        for (let j = 1; j <= ctx.runs; j++) { variants.push(run(F.broker.perturbRollover(c.bars, { pip, maxPips: ctx.maxPips, seed: j * 7919 + k }))); if (j % 2 === 0) await new Promise((r) => setTimeout(r, 0)); }
+        ctx.rows.push({ key: T[k].key, name: T[k].name, from: T[k].from, to: T[k].to, base, variants });
       }
     } finally {
       checkRunning = ''; setRunLabel('');
@@ -6565,10 +6684,6 @@
       try { loadStrategy(saved.strat); applyConfig(saved.config); $('style').value = saved.style; $('preset').value = [...$('preset').options].some((o) => o.value === saved.preset) ? saved.preset : 'mine'; $('presetDesc').textContent = saved.desc; updateWithdrawUI(); syncFormState(); }
       finally { restoring = false; }
     }
-    robCtx.v = F.broker.robustVerdict(robCtx.rows);
-    robCtx.status = checkStop ? 'stopped' : 'done';
-    logEvent('robust', 'Robustesse : ' + (robCtx.v.score == null ? '—' : robCtx.v.score + ' %') + ' des simulations tiennent (' + robCtx.v.n + ')', {});
-    renderEvaluation();
   }
   const ROB_LEVEL = { ok: ['✅', 'Robuste', 'ok'], watch: ['🟠', 'Moyennement robuste', 'warn'], ko: ['🔴', 'Fragile', 'warn'], none: ['—', 'Pas de résultat', 'info'] };
   function robBanner() {

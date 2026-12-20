@@ -112,6 +112,7 @@ comprendre les pertes, choisir la manière de retirer, le capital et la durée. 
 | `subset_batch` | Batch extrait d'un autre (époque, années, périodes perdantes…). |
 | `import_ea` | Relit un EA Forexia (.mq5) : stratégie et réglages. |
 | `adjust_batch` | « 🎯 Ajuster » : relance sur la source de référence (serveur MT5 du compte réel, défaut `FxPro-MT5`, MT5 en lecture seule) les simulations faites ailleurs ; ancien résultat gardé (`adjusted`), FX concernés avant / après. |
+| `requalify_fx` | « 🎯 Requalifier » un FX : ses simulations ajustées sur la référence, robustesse, FX recalculé (identité, mise en avant et suiveur gardés ; avant / après dans `requal`). |
 | `robustness` | « 🧪 Robustesse » : simulations rejouées avec d'autres mèches de minuit (rollover) ; score = part qui tient (≥ 80 robuste). |
 | `resimulate_batch` / `restore_batch` | « 🔄 Resimuler » : un batch relancé avec la stratégie mise à jour (mêmes dates), comparé avant / après ; `replace` = « Garder », `restore_batch` = revenir aux résultats d'avant. |
 | `strategy_versions` / `revert_strategy` | « 🧬 Versions » : ajouts et ajustements successifs d'une stratégie (+ / − / ~, simulations de chaque version) ; retour à une version. Journal partagé avec la page. |
@@ -206,7 +207,7 @@ Le dossier [`agent/`](../agent/README.md) contient un projet complet pour un age
 | Chercheur de FX | `mine_fx`, `save_fx` |
 | Tester sur d'autres paires | `test_other_pairs`, `vary_batch` `pair` |
 | EA MT5 : générer, déployer, tester, calendrier | `generate_ea`, `mt5_deploy_ea`, `mt5_run_test`, `mt5_status`, `mt5_export_calendar` |
-| 🎯 Ajuster, 🧪 Robustesse | `adjust_batch`, `robustness` |
+| 🎯 Ajuster, 🧪 Robustesse, 🎯 Requalifier (FX) | `adjust_batch`, `robustness`, `requalify_fx` |
 | 🔄 Resimuler, Garder / Revenir / Retirer l'amélioration | `resimulate_batch`, `restore_batch`, `revert_strategy` |
 | 🧬 Versions de la stratégie | `strategy_versions`, `revert_strategy` |
 | 📅 Analyse temporelle (batchs dans le temps), écart entre simulations | `batches_by_era`, `time_analysis`, chiffres des batchs (`gapBetweenSimulations`) |

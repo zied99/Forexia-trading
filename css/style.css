@@ -1360,3 +1360,8 @@ div.fx-trk { display: block; }
 .broker-acct select { font-size: 12px; max-width: 100%; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .broker-acct.ko { color: #fbbf24; } }
 :root[data-theme="dark"] .broker-acct.ko { color: #fbbf24; }
+.fx-rq-line { font-size: 12.5px; margin: 4px 0; padding: 4px 8px; border-radius: 6px; }
+.fx-rq-line.ok { background: rgba(16,185,129,.1); }
+.fx-rq-line.warn { background: rgba(245,158,11,.12); }
+.fx-rq-banner { margin: 8px 0; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+.fx-rq-banner table { max-width: 520px; }
