@@ -4156,8 +4156,22 @@
       try {
         if (!fx.strategy.data) throw new Error('ce FX n\'a pas gardé sa stratégie');
         const ea = fxEaBuild(fx, latestStrategyOf(fx.strategy.name) || fx.strategy.data);
-        await C.putPlanEa(fx.id, ea);
-        eaNote = ' EA du plan envoyé à l\'agent (' + ea.fileName + ').';
+        // vérification : l'EA déjà chez l'agent est-il le même ?
+        let cur = null;
+        try { cur = await C.getPlanEa(fx.id); } catch (e) { cur = null; }
+        const oldCode = cur && cur.ea && cur.ea.code;
+        let send = true;
+        if (oldCode) {
+          const cmp = eaCompare(oldCode, ea.code);
+          if (cmp.same) { send = false; eaNote = ' EA identique à celui déjà chez l\'agent : rien à changer.'; }
+          else {
+            send = confirm('Vérification de l\'EA avant publication\n\nUn EA est déjà chez l\'agent pour ce plan (envoyé le ' + new Date(cur.updated_at || cur.ea.at).toLocaleString('fr-FR') + ').\n\n' + eaCompareText(cmp) +
+              '\n\nOK = envoyer le nouvel EA (les plans en cours le signalent ; un plan déjà lancé garde l\'ancien jusqu\'à son arrêt).\nAnnuler = garder l\'EA actuel (seule la fiche client est mise à jour).');
+            if (!send) eaNote = ' EA actuel gardé chez l\'agent (' + (cmp.rules ? 'règles' : 'réglages') + ' différents non envoyés).';
+            else eaNote = ' Nouvel EA envoyé à l\'agent (' + (cmp.rules ? 'règles modifiées' : cmp.inputs.length + ' réglage(s) modifié(s)') + ').';
+          }
+        }
+        if (send) { await C.putPlanEa(fx.id, ea); if (!oldCode) eaNote = ' EA du plan envoyé à l\'agent (' + ea.fileName + ').'; }
       } catch (e) { eaNote = ' Attention : EA du plan non envoyé (' + e.message + '), le plan ne pourra pas être lancé par l\'agent.'; }
     }
     logEvent('fx.published', 'FX « ' + fx.name + ' » mis en avant (' + where + ')' + eaNote, { fx: fx.id });
@@ -4593,6 +4607,39 @@
     } catch (e) { toast('EA impossible à générer : ' + e.message, false); }
   }
   /** Code MQL5 de l'EA d'un FX (stratégie strat, sinon celle du FX), avec ce qu'il faut à l'agent Forexia pour le lancer. */
+  /** Code de l'EA sans la ligne de date (pour comparer deux EA). */
+  const eaNorm = (code) => String(code || '').replace(/\r/g, '').split('\n').filter((l) => !/^\/\/\| Expert Advisor généré par Forexia le /.test(l)).join('\n');
+  /** Réglages « input … Inp… = valeur; » d'un EA. */
+  function eaInputs(code) {
+    const m = new Map();
+    for (const l of eaNorm(code).split('\n')) { const r = /^input\s+\w+\s+(Inp\w+)\s*=\s*([^;]*);\s*(?:\/\/\s*(.*))?$/.exec(l.trim()); if (r) m.set(r[1], { v: r[2].trim(), label: (r[3] || r[1]).trim() }); }
+    return m;
+  }
+  /** Compare l'EA envoyé à l'agent (old) et le nouveau (neu) : même EA, seulement des réglages, ou des règles différentes. */
+  function eaCompare(oldCode, newCode) {
+    const a = eaNorm(oldCode), b = eaNorm(newCode);
+    if (a === b) return { same: true };
+    const ia = eaInputs(a), ib = eaInputs(b), inputs = [];
+    for (const [k, x] of ib) { const y = ia.get(k); if (!y) inputs.push({ k, label: x.label, from: '(absent)', to: x.v }); else if (y.v !== x.v) inputs.push({ k, label: x.label, from: y.v, to: x.v }); }
+    for (const [k, y] of ia) if (!ib.has(k)) inputs.push({ k, label: y.label, from: y.v, to: '(retiré)' });
+    const body = (c) => c.split('\n').filter((l) => !/^\s*input\s/.test(l) && !/^\s*\/\//.test(l)).join('\n');
+    const rules = body(a) !== body(b);
+    // la description en français des règles (commentaires « //   … » de l'en-tête) pour montrer ce qui change
+    const desc = (c) => c.split('\n').filter((l) => /^\/\/ {3}\S/.test(l)).map((l) => l.slice(5).trim());
+    const da = desc(a), db = desc(b), removed = da.filter((l) => !db.includes(l)), added = db.filter((l) => !da.includes(l));
+    return { same: false, inputs, rules, removed, added };
+  }
+  function eaCompareText(cmp) {
+    if (cmp.same) return 'EA identique à celui de l\'agent.';
+    const out = [];
+    if (cmp.rules) {
+      out.push('⚠ LES RÈGLES DE L\'EA CHANGENT (entrées / sorties).');
+      if (cmp.removed.length) out.push('Avant :\n' + cmp.removed.slice(0, 6).map((l) => '  − ' + l).join('\n'));
+      if (cmp.added.length) out.push('Après :\n' + cmp.added.slice(0, 6).map((l) => '  + ' + l).join('\n'));
+    } else out.push('Mêmes règles d\'entrée et de sortie : seuls des réglages changent.');
+    if (cmp.inputs.length) out.push('Réglages :\n' + cmp.inputs.slice(0, 12).map((x) => '  • ' + x.label + ' : ' + x.from + ' → ' + x.to).join('\n'));
+    return out.join('\n\n');
+  }
   function fxEaBuild(fx, strat) {
     strat = strat || fx.strategy.data;
     const c = fx.strategy.config || {}, br = c.broker || {};
@@ -4603,7 +4650,9 @@
         maxLots: Number(br.maxLots) || 10, maxSpreadPips: br.maxSpread != null && br.maxSpread !== '' ? Number(br.maxSpread) : 5,
         news: { enabled: !!(c.news && c.news.on), mode: (c.news && c.news.mode) || 'block', before: (c.news && c.news.before) || 0, after: (c.news && c.news.after) || 0, impact: (c.news && c.news.impact) || 'high' },
       });
-      let h = 2166136261; for (let k = 0; k < ea.code.length; k++) { h ^= ea.code.charCodeAt(k); h = Math.imul(h, 16777619); }
+      // empreinte sans la date de génération : le même EA regénéré un autre jour garde la même empreinte
+      const norm = eaNorm(ea.code);
+      let h = 2166136261; for (let k = 0; k < norm.length; k++) { h ^= norm.charCodeAt(k); h = Math.imul(h, 16777619); }
       const tf = (/input ENUM_TIMEFRAMES InpTimeframe = (PERIOD_\w+)/.exec(ea.code) || [])[1] || 'PERIOD_D1';
       return { fileName: ea.fileName, code: ea.code, hash: (h >>> 0).toString(16).padStart(8, '0'), pair: fx.strategy.pair || c.pair || 'EUR/USD', timeframe: tf,
         strategy: fx.strategy.name, fxId: fx.id, leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, at: new Date().toISOString() };

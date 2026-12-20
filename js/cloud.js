@@ -194,6 +194,7 @@
     async putPlanStatus(planId, tracker) { await rest('POST', 'plan_status?on_conflict=plan_id', [{ plan_id: planId, tracker: tracker, updated_at: now() }], 'resolution=merge-duplicates,return=minimal'); },
     async listPlanStatus() { return rest('GET', 'plan_status?select=plan_id,tracker,updated_at'); },
     async setPlanPublished(id, on) { await rest('PATCH', 'plans?id=eq.' + enc(id), { published: !!on, updated_at: now() }, 'return=minimal'); },
+    async getPlanEa(planId) { const r = await rest('GET', 'plan_eas?select=ea,updated_at&plan_id=eq.' + enc(planId)); return (r && r[0]) || null; },
     async listPlanEas() { return rest('GET', 'plan_eas?select=plan_id,updated_at,ea->>hash,ea->>fileName,ea->>pair,ea->>timeframe,ea->>leverage,ea->>exposurePct'); },
     async listOpsByMagic(machineId, magics) {
       if (!magics.length) return [];
