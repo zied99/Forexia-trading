@@ -1036,6 +1036,22 @@ void FxChandelier(const double &h[], const double &l[], const double &c[], const
     }
 
     return {
+      /** Diagnostic : chaque condition (découpée sur ET / OU) avec sa valeur de vérité et ses deux opérandes sur la
+       * dernière bougie. Ajoute au texte row « ;vrai;gauche;droite » par condition, et renvoie les libellés. */
+      diag(text, tag) {
+        if (!text || !text.trim()) return [];
+        const R = root.Forexia.rules, conds = [];
+        (function flat(nd) { if (nd.k === 'bin' && (nd.op === 'AND' || nd.op === 'OR')) { flat(nd.a); flat(nd.b); } else conds.push(nd); })(R.parse(text));
+        const v = (r) => (r.s ? r.s + '[n - 1]' : '(' + r.k + ')');
+        return conds.map((nd) => {
+          const t = gen(nd);
+          let a = null, b = null;
+          if (nd.k === 'bin' && OPS[nd.op] >= 4 && OPS[nd.op] <= 9) { a = gen(nd.a); b = gen(nd.b); }
+          else if (nd.k === 'call' && (nd.name === 'CROSS_UP' || nd.name === 'CROSS_DOWN')) { a = gen(nd.args[0]); b = gen(nd.args[1]); }
+          lines.push('   row += ";" + (FxTruthy(' + v(t) + ') ? "1" : "0") + ";" + FxNum(' + (a ? v(a) : 'EMPTY_VALUE') + ') + ";" + FxNum(' + (b ? v(b) : 'EMPTY_VALUE') + ');');
+          return tag + ' : ' + R.stringify(nd);
+        });
+      },
       rule(text, outVar) {
         if (!text || !text.trim()) { lines.push('   ' + outVar + ' = false;'); return; }
         lines.push('   // ' + text.replace(/\s+/g, ' '));
@@ -1880,5 +1896,91 @@ void OnTick()
     return { strategy: strategy, config: config };
   }
 
-  F.mql5 = { generate, signalsFunction, CALC_LIB, TIMEFRAMES, parseEA };
+  /**
+   * Script MT5 de comparaison entre courtiers : pour les dernières bougies closes, écrit dans
+   * Common\Files\Forexia\Compare_<compte>_<symbole>_<unité>.csv les prix, les 4 signaux de l'EA et chaque condition
+   * (vrai / faux et ses deux valeurs), calculés exactement comme l'EA (même fenêtre de InpHistoryBars bougies).
+   */
+  function generateComparer(strategy, o) {
+    const comp = Compiler(), labels = [];
+    for (const [k, tag] of [['longEntry', 'Entrée achat'], ['longExit', 'Sortie achat'], ['shortEntry', 'Entrée vente'], ['shortExit', 'Sortie vente']]) labels.push(...comp.diag(strategy[k], tag));
+    const tf = TIMEFRAMES.includes(o.timeframe) ? o.timeframe : 'PERIOD_D1';
+    const name = strategy.name || 'Stratégie Forexia';
+    const cols = ['time', 'open', 'high', 'low', 'close', 'le', 'lx', 'se', 'sx'].concat(labels.flatMap((l, i) => ['c' + (i + 1), 'c' + (i + 1) + 'a', 'c' + (i + 1) + 'b']));
+    const code = `//+------------------------------------------------------------------+
+//| ForexiaComparer : ${name}
+//| Script de diagnostic généré par Forexia le ${new Date().toISOString().slice(0, 10)}
+//| À lancer une fois sur chaque MT5 (graphique de la paire du plan), puis comparer les deux
+//| fichiers dans Forexia (FX > « 🔬 Comparer deux courtiers »).
+//+------------------------------------------------------------------+
+#property copyright "Forexia"
+#property version   "1.00"
+#property script_show_inputs
+#property description ${mqlString(('Comparaison entre courtiers : ' + name).slice(0, 200))}
+
+input ENUM_TIMEFRAMES InpTimeframe = ${tf}; // Unité de temps de l'EA
+input int InpBars = 500; // Nombre de bougies closes à écrire
+input int InpHistoryBars = 1000; // Bougies utilisées pour les indicateurs (comme l'EA)
+
+//--- FX-CALC-BEGIN
+${CALC_LIB}
+//--- FX-CALC-END
+${signalsFunction(strategy)}
+string FxNum(const double x) { return FxOk(x) ? DoubleToString(x, 6) : ""; }
+
+void FxDiag(const double &o[], const double &h[], const double &l[], const double &c[], const datetime &tm[], const int n, const datetime tnext, string &row)
+  {
+${comp.lines.join('\n')}
+  }
+
+void OnStart()
+  {
+   MqlRates r[];
+   ArraySetAsSeries(r, false);
+   int total = CopyRates(_Symbol, InpTimeframe, 1, InpBars + InpHistoryBars, r);
+   if(total < 100) { Alert("ForexiaComparer : historique insuffisant (", total, " bougies). Faites défiler le graphique vers la gauche puis relancez."); return; }
+   string acc = IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN));
+   string tfs = StringSubstr(EnumToString(InpTimeframe), 7);
+   string fname = "Forexia\\\\Compare_" + acc + "_" + _Symbol + "_" + tfs + ".csv";
+   int fh = FileOpen(fname, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
+   if(fh == INVALID_HANDLE) { Alert("ForexiaComparer : fichier impossible à écrire (", GetLastError(), ")"); return; }
+   FileWriteString(fh, "#forexia-compare;1\\r\\n");
+   FileWriteString(fh, "#strategy;" + ${mqlString(name)} + "\\r\\n");
+   FileWriteString(fh, "#server;" + AccountInfoString(ACCOUNT_SERVER) + "\\r\\n");
+   FileWriteString(fh, "#company;" + AccountInfoString(ACCOUNT_COMPANY) + "\\r\\n");
+   FileWriteString(fh, "#login;" + acc + "\\r\\n");
+   FileWriteString(fh, "#symbol;" + _Symbol + "\\r\\n");
+   FileWriteString(fh, "#timeframe;" + tfs + "\\r\\n");
+   FileWriteString(fh, "#digits;" + IntegerToString(_Digits) + "\\r\\n");
+   FileWriteString(fh, "#point;" + DoubleToString(_Point, 10) + "\\r\\n");
+   FileWriteString(fh, "#gmtOffsetSec;" + IntegerToString((int)(TimeTradeServer() - TimeGMT())) + "\\r\\n");
+   FileWriteString(fh, "#historyBars;" + IntegerToString(InpHistoryBars) + "\\r\\n");
+   FileWriteString(fh, "#generated;" + TimeToString(TimeTradeServer(), TIME_DATE | TIME_SECONDS) + "\\r\\n");
+${labels.map((l, i) => '   FileWriteString(fh, "#cond;c' + (i + 1) + ';" + ' + mqlString(l) + ' + "\\r\\n");').join('\n')}
+   FileWriteString(fh, ${mqlString(cols.join(';'))} + "\\r\\n");
+   int first = (int)MathMax(60, total - InpBars);
+   for(int k = first; k < total; k++)
+     {
+      int start = (int)MathMax(0, k - InpHistoryBars + 1);
+      int n = k - start + 1;
+      double o[], h[], l[], c[];
+      datetime tm[];
+      ArrayResize(o, n); ArrayResize(h, n); ArrayResize(l, n); ArrayResize(c, n); ArrayResize(tm, n);
+      for(int i = 0; i < n; i++) { tm[i] = r[start + i].time; o[i] = r[start + i].open; h[i] = r[start + i].high; l[i] = r[start + i].low; c[i] = r[start + i].close; }
+      datetime tnext = (k + 1 < total) ? r[k + 1].time : iTime(_Symbol, InpTimeframe, 0);
+      bool le = false, lx = false, se = false, sx = false;
+      FxSignals(o, h, l, c, tm, n, tnext, le, lx, se, sx);
+      string row = TimeToString(r[k].time, TIME_DATE | TIME_MINUTES) + ";" + DoubleToString(r[k].open, _Digits) + ";" + DoubleToString(r[k].high, _Digits) + ";" +
+                   DoubleToString(r[k].low, _Digits) + ";" + DoubleToString(r[k].close, _Digits) + ";" + (le ? "1" : "0") + ";" + (lx ? "1" : "0") + ";" + (se ? "1" : "0") + ";" + (sx ? "1" : "0");
+      FxDiag(o, h, l, c, tm, n, tnext, row);
+      FileWriteString(fh, row + "\\r\\n");
+     }
+   FileClose(fh);
+   Alert("ForexiaComparer : ", total - first, " bougies écrites dans ...\\\\MetaQuotes\\\\Terminal\\\\Common\\\\Files\\\\", fname);
+  }
+`;
+    return { code: code, fileName: 'ForexiaComparer_' + asciiName(name) + '.mq5', labels: labels };
+  }
+
+  F.mql5 = { generate, signalsFunction, generateComparer, CALC_LIB, TIMEFRAMES, parseEA };
 })(typeof window !== 'undefined' ? window : globalThis);

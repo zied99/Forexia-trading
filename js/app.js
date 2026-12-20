@@ -3873,7 +3873,8 @@
       row('Retrait type', '<b>' + esc(fx.withdraw.desc) + '</b>', 'rente ≈ ' + num1.format(fx.withdraw.yearly) + ' % du capital par an · ≈ ' + money.format(fx.withdraw.perMonth) + ' / mois · meilleure que « ' + esc(fx.withdraw.other) + ' »') +
       '<footer><span class="hint">' + fx.n + ' simulations · ' + fx.years[0] + '–' + fx.years[1] + ' · ' + esc(fx.strategy.dataLabel || '') + ' · créé le ' + new Date(fx.createdAt).toLocaleDateString('fr-FR') + '</span>' +
       '<span class="fx-acts">' + (fx.strategy.data ? '<button type="button" class="secondary small" data-fx-load="' + esc(fx.id) + '" title="Charger la stratégie et ouvrir les simulations de ce FX dans l\'évaluation (recalculées si besoin)">📂 Voir les simulations</button>' +
-        '<button type="button" class="secondary small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'Expert Advisor MetaTrader 5 de ce FX (stratégie, paire, levier, capital)">⬇ EA (.mq5)</button>' : '') +
+        '<button type="button" class="secondary small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'Expert Advisor MetaTrader 5 de ce FX (stratégie, paire, levier, capital)">⬇ EA (.mq5)</button>' +
+        '<button type="button" class="secondary small" data-fx-cmp="' + esc(fx.id) + '" title="Comparer les signaux de ce FX chez deux courtiers (script MT5 + rapport)">🔬 Comparer courtiers</button>' : '') +
       '<button type="button" class="ghost small fx-arch-btn" data-fx-arch="' + esc(fx.id) + '" title="' + (fx.archived ? 'Remettre ce FX avec les autres' : 'Mettre ce FX de côté (archives) sans le supprimer') + '">' + (fx.archived ? '📤 Désarchiver' : '🗄 Archiver') + '</button>' +
       '<button type="button" class="ghost small" data-fx-del="' + esc(fx.id) + '" title="Supprimer ce FX" aria-label="Supprimer">🗑</button></span></footer></article>';
   }
@@ -4066,7 +4067,8 @@
       '<section class="fx-sec"><h5>Conditions</h5><p class="fx-cond">' + [cd.leverage ? 'Levier 1:' + cd.leverage : '', cd.spread != null ? 'spread ' + num1.format(cd.spread) + ' pip' + (cd.spread > 1 ? 's' : '') + ' par trade' : '', cd.commission ? 'commission ' + num1.format(cd.commission) + ' par lot' : 'sans commission', 'données : ' + (cd.source || '—'), 'sortie possible à tout moment (positions fermées au prix du marché)'].filter(Boolean).map(esc).join(' · ') + '</p></section>' +
       fxDeepRefHtml(fx) + '<p class="fx-disclaimer">Résultats de simulations passées, sans garantie pour l\'avenir. Vous pouvez perdre tout ou partie du capital investi.</p>' +
       '<footer><span class="hint">créé le ' + new Date(fx.createdAt).toLocaleDateString('fr-FR') + '</span><span class="fx-acts">' + (fx.strategy.data ? '<button type="button" class="secondary small" data-fx-load="' + esc(fx.id) + '" title="Charger la stratégie et ouvrir les simulations de ce FX dans l\'évaluation (recalculées si besoin)">📂 Voir les simulations</button>' +
-        '<button type="button" class="secondary small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'Expert Advisor MetaTrader 5 de ce FX (stratégie, paire, levier, capital)">⬇ EA (.mq5)</button>' : '') +
+        '<button type="button" class="secondary small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'Expert Advisor MetaTrader 5 de ce FX (stratégie, paire, levier, capital)">⬇ EA (.mq5)</button>' +
+        '<button type="button" class="secondary small" data-fx-cmp="' + esc(fx.id) + '" title="Comparer les signaux de ce FX chez deux courtiers (script MT5 + rapport)">🔬 Comparer courtiers</button>' : '') +
       '<button type="button" class="' + (fx.publicPlan ? 'primary' : 'secondary') + ' small fx-pub-btn" data-fx-pub="' + esc(fx.id) + '" title="' + (fx.publicPlan ? 'Publié sur la page client : modifier ou retirer' : 'Publier ce FX comme plan d\'investissement sur la page client') + '">' + (fx.publicPlan ? '⭐ En avant' : '⭐ Mettre en avant') + '</button>' +
       '<button type="button" class="ghost small fx-arch-btn" data-fx-arch="' + esc(fx.id) + '" title="' + (fx.archived ? 'Remettre ce FX avec les autres' : 'Mettre ce FX de côté (archives) sans le supprimer') + '">' + (fx.archived ? '📤 Désarchiver' : '🗄 Archiver') + '</button>' +
       '<button type="button" class="ghost small" data-fx-del="' + esc(fx.id) + '" title="Supprimer ce FX" aria-label="Supprimer">🗑</button></span></footer></article>';
@@ -4341,8 +4343,18 @@
     const ld = t.closest('[data-fx-load]');
     if (ld) { const fx = fxFind(ld.dataset.fxLoad); if (fx) openFxSims(fx); return; }
     const ea = t.closest('[data-fx-ea]');
-    if (ea) { const fx = fxFind(ea.dataset.fxEa); if (fx) downloadFxEa(fx); }
+    if (ea) { const fx = fxFind(ea.dataset.fxEa); if (fx) downloadFxEa(fx); return; }
+    const cmp = t.closest('[data-fx-cmp]');
+    if (cmp) { const fx = fxFind(cmp.dataset.fxCmp); if (fx) openFxCompare(fx); }
   });
+  /** Comparaison entre courtiers : script MT5 qui écrit les signaux bougie par bougie, puis rapport (js/compare.js). */
+  function openFxCompare(fx) {
+    const c = fx.strategy.config || {}, br = c.broker || {}, tf = br.tf || 'D1';
+    let script = null;
+    try { script = F.mql5.generateComparer(Object.assign({}, fx.strategy.data, { name: fx.strategy.name }), { timeframe: 'PERIOD_' + tf }); }
+    catch (e) { toast('Script de comparaison impossible : ' + e.message); }
+    F.compare.open({ title: fx.name, script, pair: (fx.strategy.pair || c.pair || 'EUR/USD').replace('/', ''), tf });
+  }
   /** Remet la stratégie, le capital et le retrait du FX dans le formulaire. */
   function fxToForm(fx) {
     loadStrategy(fx.strategy.data); if (fx.strategy.config) applyConfig(fx.strategy.config);

@@ -202,7 +202,54 @@ const casesH1 = [
     shortEntry: 'CROSS_DOWN(CLOSE, PIVOT) AND SUPERTREND_DIR(10,3)@H4 < 0', shortExit: 'HIGH@W1 > 1.2' }],
 ];
 
+/** Script de comparaison entre courtiers : chaque condition (FxDiag) compilée en C++ doit donner la même valeur
+ * de vérité que la condition seule dans le moteur JavaScript, sur chaque bougie. */
+function checkComparer(label, strategy, bars) {
+  const g = M.generateComparer(strategy, { timeframe: 'PERIOD_H4' });
+  const calc = g.code.split('//--- FX-CALC-BEGIN')[1].split('//--- FX-CALC-END')[0];
+  const diag = g.code.slice(g.code.indexOf('void FxSignals('), g.code.indexOf('void OnStart()'))
+    .replace(/row \+= ";" \+/g, 'row += std::string(";") +').replace(/\(FxTruthy\(([^;]*?)\) \? "1" : "0"\)/g, 'std::string(FxTruthy($1) ? "1" : "0")');
+  const main = `
+static std::string DoubleToString(double x, int d) { char b[64]; snprintf(b, sizeof b, "%.*f", d, x); return b; }
+` + toCpp(diag.replace(/^string FxNum/m, 'std::string FxNum').replace(/string &row/, 'std::string &row')) + `
+int main() {
+  int N; if (scanf("%d", &N) != 1) return 1;
+  DArr O(N), H(N), L(N), C(N); TArr T(N);
+  for (int i = 0; i < N; i++) if (scanf("%lld %lf %lf %lf %lf", &T[i], &O[i], &H[i], &L[i], &C[i]) != 5) return 1;
+  for (int t = 2; t <= N; t++) {
+    DArr o(O.begin(), O.begin() + t), h(H.begin(), H.begin() + t), l(L.begin(), L.begin() + t), c(C.begin(), C.begin() + t);
+    TArr tm(T.begin(), T.begin() + t);
+    std::string row = "x"; FxDiag(o, h, l, c, tm, t, t < N ? T[t] : 0, row);
+    printf("%s\\n", row.c_str());
+  }
+  return 0;
+}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fxcmp-'));
+  const src = path.join(dir, 'c.cpp'), bin = path.join(dir, 'c');
+  fs.writeFileSync(src, '#include <string>\n' + SHIM + toCpp(calc) + main);
+  try { execFileSync('g++', ['-O2', '-w', '-o', bin, src], { stdio: 'pipe' }); }
+  catch (e) { throw new Error('compilation C++ : ' + e.stderr.toString().split('\n').slice(0, 15).join('\n')); }
+  const input = bars.length + '\n' + bars.map((b) => [b.t].concat([b.open, b.high, b.low, b.close].map((v) => v.toPrecision(17))).join(' ')).join('\n');
+  const out = execFileSync(bin, { input: input, maxBuffer: 1 << 26 }).toString().trim().split('\n');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const conds = g.labels.map((l) => l.replace(/^[^:]+ : /, ''));
+  let bad = 0, on = 0;
+  for (let t = 2; t <= bars.length; t++) {
+    if (t % 9 && t !== bars.length) continue;
+    const f = out[t - 2].split(';').slice(1);
+    const ctx = R.makeContext(bars.slice(0, t), { nextTime: t < bars.length ? bars[t].t : null });
+    conds.forEach((cd, i) => { const js = R.evaluateRule(cd, ctx)[t - 1] ? '1' : '0'; if (js === '1') on++; if (js !== f[i * 3]) { if (bad < 3) console.log('    bougie ' + t + ' « ' + cd + ' » : JS ' + js + ' / MQL5 ' + f[i * 3]); bad++; } });
+  }
+  if (bad) throw new Error(label + ' : ' + bad + ' conditions différentes');
+  return g.labels.length + ' conditions, ' + on + ' vraies';
+}
+
 let failed = 0;
+for (const [label, s] of [['Comparateur : combinée EMA + MACD + RSI + ADX', { longEntry: 'EMA(20) > EMA(50) AND CROSS_UP(MACD(12,26,9), MACD_SIGNAL(12,26,9)) AND RSI(14) > 50 AND ADX(14) < 20', longExit: 'RSI(14) < 45 OR CROSS_DOWN(MACD(12,26,9), MACD_SIGNAL(12,26,9))', shortEntry: '', shortExit: '' }],
+  ['Comparateur : règles avancées', cases.find((c) => c[0] === 'Règles avancées')[1]]]) {
+  try { console.log('  ok  ' + label + ' (' + checkComparer(label, s, bars) + ')'); }
+  catch (e) { failed++; console.log('  ÉCHEC ' + label + '\n       ' + e.message); }
+}
 try { checkReport(); console.log('  ok  Rapport de test (OnTester) : JSON valide'); }
 catch (e) { failed++; console.log('  ÉCHEC Rapport de test (OnTester)\n       ' + e.message); }
 console.log('Vérification de l\'EA MQL5 (compilé en C++) contre le moteur JavaScript');
@@ -210,6 +257,6 @@ for (const [label, s, b] of cases.concat(cases12).concat(casesH1.map((x) => x.co
   try { const a = check(label, s, b || bars); console.log('  ok  ' + label + ' (' + a + ' bougies avec signal)'); }
   catch (e) { failed++; console.log('  ÉCHEC ' + label + '\n       ' + e.message); }
 }
-const total = cases.length + cases12.length + casesH1.length + 1;
+const total = cases.length + cases12.length + casesH1.length + 3;
 console.log('\n' + (total - failed) + ' réussis, ' + failed + ' échoués');
 process.exit(failed ? 1 : 0);
