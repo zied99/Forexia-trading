@@ -322,16 +322,18 @@
     return Object.entries(planStatus).filter(([id, k]) => k && k.ready && (k.level === 'alert' || k.level === 'stop'))
       .filter(([id]) => { const r = (myPlans || []).find((x) => x.id === id); return !myPlans || (r && r.published) || liveOf(id).length; });
   }
+/** Statut de survie (indice) : 🟢 vivante 70-100, 🟠 fragile 40-70, 🔴 en train de mourir sous 40. */
+  const trkSurv = (k) => { const i = Number(k && k.index); return !Number.isFinite(i) ? null : i >= 70 ? { cls: 'alive', icon: '🟢', label: 'Vivante', txt: 'elle fait encore ce qu\'elle faisait dans son socle' } : i >= 40 ? { cls: 'fragile', icon: '🟠', label: 'Fragile', txt: 'elle s\'écarte de son socle : à surveiller' } : { cls: 'dying', icon: '🔴', label: 'En train de mourir', txt: 'elle ne fait plus ce qu\'elle faisait dans son socle' }; };
   const TRK_MEANING = { ok: 'La stratégie se comporte comme dans son socle : rien à faire.', watch: 'La stratégie commence à s\'écarter de son socle : à surveiller, pas encore d\'action.', alert: 'Écart net avec le socle : envisager de retirer la mise en avant.', stop: 'La stratégie ne marche plus comme dans son socle : arrêt conseillé.' };
   function trackerBadge(k) {
     if (!k) return '<span class="ad-badge">⚪ Non contrôlé</span><small>État inconnu : dans Forexia, fenêtre FX, « 🩺 Contrôler les FX mis en avant » (MT5 ouvert)</small>';
     if (k.error) return '<span class="ad-badge warn">contrôle impossible</span><small>' + esc(k.error) + '</small>';
     if (!k.ready) return '<span class="ad-badge">pas encore jugé</span>';
-    const cls = { ok: 'ok', watch: 'warn', alert: 'warn', stop: 'bad' }[k.level] || '';
+    const sv = trkSurv(k), cls = sv ? { alive: 'ok', fragile: 'warn', dying: 'bad' }[sv.cls] : '';
     const tip = (k.reasons || []).join('\n') + (k.socleTxt ? '\nSocle : ' + k.socleTxt : '');
     const old = Date.now() - new Date(k.at).getTime() > 7 * 86400e3;
-    return '<span class="ad-badge ' + cls + '" title="' + esc(tip) + '">' + esc(k.icon + ' ' + k.label + ' · ' + k.index + '/100') + '</span>' +
-      '<small>' + esc(TRK_MEANING[k.level] || '') + '</small>' + ((k.reasons || []).length && k.level !== 'ok' ? '<small class="ad-trk-why">' + esc(k.reasons[0]) + '</small>' : '') + (old ? '<small><b>contrôle de plus de 7 jours : à refaire</b></small>' : '') + '<small>indice ' + k.index + (k.level !== 'ok' ? ' · depuis ' + esc(k.since) : '') + ' · contrôlé le ' + fdate(k.at) + (k.by === 'agent' ? ' par l\'agent' : '') + '</small>';
+    return '<span class="ad-badge ' + cls + '" title="' + esc(tip) + '">' + esc(sv.icon + ' ' + sv.label + ' · ' + k.index + '/100') + '</span>' +
+      '<small>' + esc(sv.txt) + '</small><small>Avis du suiveur : ' + esc(k.icon + ' ' + k.label) + ' — ' + esc(TRK_MEANING[k.level] || '') + '</small>' + ((k.reasons || []).length && k.level !== 'ok' ? '<small class="ad-trk-why">' + esc(k.reasons[0]) + '</small>' : '') + (old ? '<small><b>contrôle de plus de 7 jours : à refaire</b></small>' : '') + '<small>indice ' + k.index + (k.level !== 'ok' ? ' · depuis ' + esc(k.since) : '') + ' · contrôlé le ' + fdate(k.at) + (k.by === 'agent' ? ' par l\'agent' : '') + '</small>';
   }
   /** Les trois décisions de l'administrateur sur un plan. */
   function planActsHtml(id, compact) {

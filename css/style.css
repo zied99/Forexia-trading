@@ -1309,3 +1309,10 @@ div.fx-trk { display: block; }
 .fx-trk-txt { margin-top: 4px; }
 .fx-trk-why { margin: 4px 0 2px 18px; padding: 0; font-size: 0.82rem; }
 .fx-trk > small { display: block; margin-top: 4px; }
+.fx-trk.alive { background: #e7f6ec; border-color: #8fd0a4; }
+.fx-trk.fragile { background: #fff1e0; border-color: #f2b46b; }
+.fx-trk.dying { background: #fde8e8; border-color: #ef9a9a; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .fx-trk.alive { background: #123222; border-color: #2f7a4b; } :root:not([data-theme="light"]) .fx-trk.fragile { background: #3a2610; border-color: #8a5a20; } :root:not([data-theme="light"]) .fx-trk.dying { background: #3a1616; border-color: #8a3030; } }
+:root[data-theme="dark"] .fx-trk.alive { background: #123222; border-color: #2f7a4b; }
+:root[data-theme="dark"] .fx-trk.fragile { background: #3a2610; border-color: #8a5a20; }
+:root[data-theme="dark"] .fx-trk.dying { background: #3a1616; border-color: #8a3030; }

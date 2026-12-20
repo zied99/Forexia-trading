@@ -4147,6 +4147,8 @@
   // ---------- Suiveur des FX : la stratégie d'un FX est-elle encore vivante ? ----------
   let fxTrackBusy = '';
   const TRK_CLS = { ok: 'ok', watch: 'watch', alert: 'alert', stop: 'stop' };
+/** Statut de survie (indice) : 🟢 vivante 70-100, 🟠 fragile 40-70, 🔴 en train de mourir sous 40. */
+  const trkSurv = (k) => { const i = Number(k && k.index); return !Number.isFinite(i) ? null : i >= 70 ? { cls: 'alive', icon: '🟢', label: 'Vivante', txt: 'elle fait encore ce qu\'elle faisait dans son socle' } : i >= 40 ? { cls: 'fragile', icon: '🟠', label: 'Fragile', txt: 'elle s\'écarte de son socle : à surveiller' } : { cls: 'dying', icon: '🔴', label: 'En train de mourir', txt: 'elle ne fait plus ce qu\'elle faisait dans son socle' }; };
   const TRK_MEANING = { ok: 'La stratégie se comporte comme dans son socle : rien à faire.', watch: 'La stratégie commence à s\'écarter de son socle : à surveiller, pas encore d\'action.', alert: 'Écart net avec le socle : envisager de retirer la mise en avant.', stop: 'La stratégie ne marche plus comme dans son socle : arrêt conseillé.' };
   function fxTrackHtml(fx) {
     const k = fx.tracker, busy = fxTrackBusy === fx.id;
@@ -4156,10 +4158,11 @@
     const old = Date.now() - Date.parse(k.at) > 30 * 864e5;
     const tip = (k.ready ? k.icon + ' ' + k.label + ' depuis ' + k.since + ' · indice ' + k.index + '/100' : 'Pas encore jugé') + '\nSocle : ' + (k.socleTxt || '') + (k.reasons && k.reasons.length ? '\n\n' + k.reasons.join('\n') : '') + '\n\nContrôlé le ' + new Date(k.at).toLocaleString('fr-FR') + ' (' + (k.data || '') + ')';
     const why = k.ready && k.level !== 'ok' ? (k.reasons || []).slice(0, 2) : [];
-    return '<div class="fx-trk ' + (k.ready ? TRK_CLS[k.level] : 'none') + '" title="' + esc(tip) + '"><div class="fx-trk-main"><span>' + (k.ready ? k.icon + ' Statut du suiveur : <b>' + esc(k.label) + '</b>' + (k.level !== 'ok' ? ' depuis ' + esc(k.since) : '') : '⚪ Statut du suiveur : <b>pas encore jugé</b>') + '</span>' + btn + '</div>' +
-      (k.ready ? '<div class="fx-trk-txt">' + esc(TRK_MEANING[k.level] || '') + '</div>' : '') +
+    const sv = k.ready ? trkSurv(k) : null;
+    return '<div class="fx-trk ' + (sv ? sv.cls : 'none') + '" title="' + esc(tip) + '"><div class="fx-trk-main"><span>' + (sv ? sv.icon + ' Stratégie <b>' + esc(sv.label.toLowerCase()) + '</b> · indice ' + k.index + '/100' : '⚪ Stratégie : <b>pas encore jugée</b>') + '</span>' + btn + '</div>' +
+      (sv ? '<div class="fx-trk-txt">' + esc(sv.txt.charAt(0).toUpperCase() + sv.txt.slice(1)) + '.</div><div class="fx-trk-txt">Avis du suiveur : ' + k.icon + ' <b>' + esc(k.label) + '</b>' + (k.level !== 'ok' ? ' depuis ' + esc(k.since) : '') + ' — ' + esc(TRK_MEANING[k.level] || '') + '</div>' : '') +
       (why.length ? '<ul class="fx-trk-why">' + why.map((r) => '<li>' + esc(r) + '</li>').join('') + '</ul>' : '') +
-      '<small>' + (k.ready ? 'indice ' + k.index + '/100 · ' : '') + 'socle ' + esc(k.socleTxt || '—') + ' · contrôlé le ' + new Date(k.at).toLocaleDateString('fr-FR') + (old ? ' (à refaire)' : '') + '</small></div>';
+      '<small>' + 'socle ' + esc(k.socleTxt || '—') + ' · contrôlé le ' + new Date(k.at).toLocaleDateString('fr-FR') + (old ? ' (à refaire)' : '') + '</small></div>';
   }
   /** Socle d'un FX : époques ★ de l'utilisateur, sinon plages gagnantes de ses propres simulations (socle automatique). */
   function fxSocle(fx) {
