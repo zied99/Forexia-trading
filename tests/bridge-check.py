@@ -70,7 +70,8 @@ ALL = [_sym("EURUSD", "EUR", "USD"), _sym("EURUSD.pro", "EUR", "USD", vis=False)
 def symbols_get(pattern=None): return ALL if pattern is None else [NS(name="AUDCAD")] if "AUDCAD" in pattern else [NS(name="GBPUSD.m")]
 def symbol_info(s): return NS(digits=5, point=0.00001, trade_contract_size=100000, volume_min=0.01, volume_max=100, volume_step=0.01,
     swap_mode=1, swap_long=-7.5, swap_short=1.2, swap_rollover3days=3, currency_base="GBP", currency_profit="USD", trade_stops_level=0, spread=12)
-def account_info(): return NS(currency="EUR", leverage=100, server="MetaQuotes-Demo", company="MetaQuotes", trade_mode=0, margin_so_so=50.0)
+def account_info(): return NS(currency="EUR", leverage=100, server="MetaQuotes-Demo", company="MetaQuotes", trade_mode=0, margin_so_so=50.0, login=5059639921, trade_allowed=False)
+def terminal_info(): return NS(connected=True, maxbars=0, path="C:\\MT5")
 def copy_rates_range(s, tf, a, b):
     t0, t1, step = int(a.timestamp()), int(b.timestamp()), tf * 60
     out, p = [], 1.25 if s == "GBPUSD" else 1.10
@@ -204,6 +205,8 @@ def main():
 
     st, js, _ = call("POST", "/bars", {"terminalId": tid, "symbol": "AUDCAD", "timeframe": "D1", "from": "2023-01-01", "to": "2024-12-31", "intrabar": False})
     check("symbole existant mais refusé par l'Observation du marché : bougies quand même", js.get("ok") is True and len(js.get("bars", [])) == 730, js.get("message"))
+    st, js, _ = call("POST", "/account", {"terminalId": tid})
+    check("compte MT5 : serveur, numéro, lecture seule", js.get("ok") and js["server"] == "MetaQuotes-Demo" and js["login"] == 5059639921 and js["tradeAllowed"] is False and js["tradeMode"] == 0, js)
     st, js, _ = call("POST", "/symbols", {"terminalId": tid})
     pairs = {x["pair"]: x["name"] for x in js.get("symbols", [])}
     check("liste des paires Forex du courtier (sans or, indices ni crypto ; variante visible retenue)",

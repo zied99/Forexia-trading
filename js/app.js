@@ -294,7 +294,7 @@
   let lastFocusedRule = $('longEntry');
   const BRIDGE_URL = 'http://127.0.0.1:8787';
   const BRIDGE_MIN = '1.7'; // version minimale de la passerelle attendue par cette page
-  const BRIDGE_LATEST = '1.10.1'; // dernière version publiée (bridge/forexia_bridge.py) : proposée en mise à jour
+  const BRIDGE_LATEST = '1.10.2'; // dernière version publiée (bridge/forexia_bridge.py) : proposée en mise à jour
   const vNum = (v) => String(v || '0').split('.').map(Number).reduce((t, x, i) => t + x / Math.pow(1000, i), 0);
   let bridgeToken = '';
   try { bridgeToken = localStorage.getItem('forexia.bridgeToken') || ''; } catch (e) { /* ignoré */ }
@@ -1220,7 +1220,43 @@
   });
 
   // ---------- Données du courtier (via la passerelle) ----------
-  let bridgeTerms = [];
+  let bridgeTerms = [], bridgeAcct = null, bridgeAccts = new Map();
+  const TERM_KEY = 'forexia.bridgeTerm';
+  /** Terminal MT5 utilisé : celui connecté à la source de référence (sinon celui choisi, sinon le premier). */
+  function termId() {
+    if (bridgeAcct && bridgeTerms.some((t) => t.id === bridgeAcct.terminalId)) return bridgeAcct.terminalId;
+    let saved = ''; try { saved = localStorage.getItem(TERM_KEY) || ''; } catch (e) { /* ignoré */ }
+    return (bridgeTerms.find((t) => t.id === saved) || bridgeTerms[0] || {}).id;
+  }
+  /** Interroge les terminaux (le dernier utilisé d'abord) et garde celui qui est sur la source de référence. */
+  async function pickTerminal(force) {
+    let saved = ''; try { saved = localStorage.getItem(TERM_KEY) || ''; } catch (e) { /* ignoré */ }
+    const order = bridgeTerms.slice().sort((a, b) => (b.id === saved) - (a.id === saved));
+    bridgeAcct = null;
+    for (const t of order) {
+      let a = !force && bridgeAccts.get(t.id);
+      if (!a) { try { a = await bridgeCall('POST', '/account', { terminalId: t.id }); } catch (e) { a = { ok: false, message: e.message }; } a.terminalId = t.id; bridgeAccts.set(t.id, a); }
+      if (a.ok && a.server === refServer()) { bridgeAcct = a; break; }
+      if (!bridgeAcct && a.ok && t.id === saved) bridgeAcct = a;
+    }
+    if (!bridgeAcct) bridgeAcct = [...bridgeAccts.values()].find((a) => a.ok) || null;
+    if (bridgeAcct) { try { localStorage.setItem(TERM_KEY, bridgeAcct.terminalId); } catch (e) { /* ignoré */ } }
+    showBridgeAccount();
+  }
+  const ACCT_MODE = { 0: 'démo', 1: 'concours', 2: 'réel' };
+  function acctTxt(a) { return a.server + ' · compte ' + a.login + ' · ' + (ACCT_MODE[a.tradeMode] || '?') + (a.tradeAllowed === false ? ' · lecture seule' : ''); }
+  function showBridgeAccount() {
+    const box = $('brokerAcct'); if (!box) return;
+    const a = bridgeAcct, ok = a && a.server === refServer();
+    if (!a) { box.hidden = !bridgeTerms.length; box.className = 'broker-acct ko'; box.innerHTML = '⚠ Compte MT5 inconnu : la passerelle est-elle en 1.10.2 et MT5 connecté à un compte ?'; dbBadge(); return; }
+    let h = (ok ? '✅ ' : '⚠ ') + 'MT5 utilisé : <b>' + esc(a.terminalName || '') + '</b> — <b>' + esc(acctTxt(a)) + '</b>';
+    if (!ok) h += '<br>Ce n\'est pas la source de référence « ' + esc(refServer()) + ' » : les simulations seront marquées « à ajuster ». Connectez ce MT5 au compte réel (mot de passe investisseur)' + (bridgeTerms.length > 1 ? ' ou choisissez un autre MT5' : '') + '.';
+    else if (a.tradeAllowed !== false) h += '<br>⚠ Ce MT5 peut passer des ordres : sur le PC de simulation, connectez-le plutôt avec le mot de passe investisseur (lecture seule).';
+    if (bridgeTerms.length > 1) h += '<br><label>MT5 de la passerelle <select id="brokerTermSel">' + bridgeTerms.map((t) => { const x = bridgeAccts.get(t.id); return '<option value="' + esc(t.id) + '"' + (t.id === a.terminalId ? ' selected' : '') + '>' + esc(t.name) + (x && x.ok ? ' — ' + esc(acctTxt(x)) : x ? ' — non connecté' : '') + '</option>'; }).join('') + '</select></label>';
+    h += ' <button type="button" class="link" id="brokerAcctRe">Revérifier</button>';
+    box.hidden = false; box.className = 'broker-acct ' + (ok ? 'ok' : 'ko'); box.innerHTML = h;
+    dbBadge();
+  }
   async function brokerStatus() {
     $('brokerConnectBox').hidden = true;
     $('bridgeLatest').textContent = BRIDGE_LATEST;
@@ -1235,6 +1271,8 @@
       $('brokerState').textContent = old ? 'passerelle à mettre à jour (v' + (st.version || '?') + ')' : 'connectée (v' + st.version + ')';
       $('brokerState').className = 'pill ' + (old ? 'ko' : 'ok');
       if (old) { $('brokerConnectBox').hidden = false; }
+      if (!old && vNum(st.version) >= vNum('1.10.2')) await pickTerminal();
+      else { bridgeAcct = null; if ($('brokerAcct')) { $('brokerAcct').hidden = false; $('brokerAcct').className = 'broker-acct ko'; $('brokerAcct').innerHTML = '⚠ Mettez la passerelle à jour (1.10.2) pour voir à quel compte MT5 elle est connectée (FxPro réel ou autre).'; } }
       if (!old && vNum(st.version) >= vNum('1.9')) loadBrokerSymbols();
       else if (!old) $('brokerState').textContent += ' · mettez la passerelle à jour pour voir toutes vos paires';
       const behind = vNum(st.version) < vNum(BRIDGE_LATEST);
@@ -1248,7 +1286,7 @@
   }
   async function loadBrokerSymbols() {
     try {
-      const r = await bridgeCall('POST', '/symbols', { terminalId: (bridgeTerms[0] || {}).id });
+      const r = await bridgeCall('POST', '/symbols', { terminalId: termId() });
       if (!r.ok || !r.symbols) return;
       brokerFx = new Map(r.symbols.map((x) => [x.pair, x]));
       const cur = $('pair').value;
@@ -1256,6 +1294,13 @@
       $('brokerState').textContent += ' · ' + brokerFx.size + ' paires Forex';
     } catch (e) { /* ancienne passerelle : liste standard */ }
   }
+  document.addEventListener('change', async (ev) => {
+    if (ev.target.id !== 'brokerTermSel') return;
+    try { localStorage.setItem(TERM_KEY, ev.target.value); } catch (e) { /* ignoré */ }
+    bridgeAcct = bridgeAccts.get(ev.target.value) || null; if (bridgeAcct && !bridgeAcct.ok) bridgeAcct = null;
+    brokerCache.clear(); showBridgeAccount(); loadBrokerSymbols();
+  });
+  document.addEventListener('click', (ev) => { if (ev.target.id === 'brokerAcctRe') { brokerCache.clear(); pickTerminal(true); } });
   $('brokerConnect').addEventListener('click', () => {
     bridgeToken = $('brokerToken').value.trim().toUpperCase();
     try { localStorage.setItem('forexia.bridgeToken', bridgeToken); } catch (e) { /* ignoré */ }
@@ -1308,7 +1353,7 @@
     const warmDays = tf === 'D1' ? 800 : Math.ceil((1300 * TF_MINUTES[tf]) / 1440 * 7 / 5) + 4;
     const from = new Date(range.start); from.setUTCDate(from.getUTCDate() - warmDays);
     const to = new Date(range.end); to.setUTCDate(to.getUTCDate() + 1);
-    const body = { terminalId: (bridgeTerms[0] || {}).id, symbol: symbol, timeframe: tf, from: F.data.iso(from), to: F.data.iso(to),
+    const body = { terminalId: termId(), symbol: symbol, timeframe: tf, from: F.data.iso(from), to: F.data.iso(to),
       testFrom: F.data.iso(range.start), intrabar: opt && opt.intrabar === false ? false : $('brokerIntrabar').checked, pack: 1 };
     const key = JSON.stringify(body);
     if (!brokerCache.has(key)) { const cov = brokerCover(body); if (cov) brokerCache.set(key, cov); }
@@ -2014,7 +2059,7 @@
     if (v.src === 'broker' && (tf !== v.baseTf || want < firstT)) {
       // MT5 : bougies demandées directement dans l'unité choisie (au plus ~40 000 bougies)
       const sec = F.data.TF_SECONDS[tf], from = Math.max(Math.min(want, firstT), v.testToT - 40000 * sec * 1.4);
-      const body = { terminalId: (bridgeTerms[0] || {}).id, symbol: v.symbol, timeframe: tf === 'MN' ? 'MN1' : tf, from: F.data.iso(new Date(from * 1000)), to: F.data.iso(endDay), intrabar: false };
+      const body = { terminalId: termId(), symbol: v.symbol, timeframe: tf === 'MN' ? 'MN1' : tf, from: F.data.iso(new Date(from * 1000)), to: F.data.iso(endDay), intrabar: false };
       const key = 'mt5|' + JSON.stringify(body);
       if (!chartCache.has(key)) {
         $('chartNote').textContent = 'Chargement des bougies ' + tf + ' depuis MT5…';
@@ -3089,9 +3134,9 @@
   function dbBadge() {
     const warn = dbReason === 'no-token' || dbReason === 'bad-token';
     $('dbDot').className = 'dot ' + (dbOn ? 'on' : warn ? 'warn' : 'off');
-    const txt = dbOn ? 'passerelle' + (dbSyncAt ? ' · ' + hhmm(dbSyncAt) : '') : warn ? 'code passerelle ?' : 'passerelle off';
+    const txt = dbOn ? 'passerelle' + (bridgeAcct ? ' · ' + (bridgeAcct.server === refServer() ? '✅ ' : '⚠ ') + bridgeAcct.server : '') + (dbSyncAt ? ' · ' + hhmm(dbSyncAt) : '') : warn ? 'code passerelle ?' : 'passerelle off';
     if ($('dbSyncState')) $('dbSyncState').textContent = txt;
-    $('dbBtn').title = dbOn ? 'Passerelle connectée : ' + (dbInfo ? dbInfo.path : '') + (dbSyncAt ? '\nDernière synchronisation : ' + new Date(dbSyncAt).toLocaleString('fr-FR') : '')
+    $('dbBtn').title = dbOn ? 'Passerelle connectée : ' + (dbInfo ? dbInfo.path : '') + (bridgeAcct ? '\nMT5 : ' + acctTxt(bridgeAcct) + (bridgeAcct.server === refServer() ? ' (source de référence)' : ' — pas la source de référence ' + refServer()) : '') + (dbSyncAt ? '\nDernière synchronisation : ' + new Date(dbSyncAt).toLocaleString('fr-FR') : '')
       : 'Passerelle non connectée (' + (BRIDGE_REASON[dbReason] || dbReason) + ') : les FX de l\'agent n\'arrivent pas dans la page. Cliquez pour la connecter.';
   }
   /** Bloc d'état de la passerelle (fenêtre « Base de données ») : saisie du code si la passerelle répond sans lui. */
@@ -3290,7 +3335,7 @@
     try {
       const st = await bridgeCall('GET', '/status');
       bridgeTerms = st.terminals || [];
-      const r = await bridgeCall('POST', '/experts', { terminalId: (bridgeTerms[0] || {}).id });
+      const r = await bridgeCall('POST', '/experts', { terminalId: termId() });
       if (!r.ok || !r.experts || !r.experts.length) return;
       $('importList').innerHTML = r.experts.map((x) => '<option value="' + esc(x.fileName) + '">' + esc(x.fileName.replace(/^Forexia_|\.mq5$/g, '').replace(/_/g, ' ')) +
         ' — ' + new Date(x.modified * 1000).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + '</option>').join('');
@@ -3300,7 +3345,7 @@
   $('importFromMt5').addEventListener('click', async () => {
     const name = $('importList').value;
     try {
-      const r = await bridgeCall('POST', '/experts', { terminalId: (bridgeTerms[0] || {}).id, fileName: name });
+      const r = await bridgeCall('POST', '/experts', { terminalId: termId(), fileName: name });
       const item = (r.experts || []).find((x) => x.fileName === name);
       if (!item || !item.code) throw new Error('EA introuvable dans MT5.');
       importFromText(item.code, name);
@@ -5522,7 +5567,7 @@
     if (bridgeTerms.length) {
       try {
         const sym = brokerFx && brokerFx.get(pair) ? brokerFx.get(pair).name : pair.replace('/', '');
-        const r = await bridgeCall('POST', '/bars', { terminalId: (bridgeTerms[0] || {}).id, symbol: sym, timeframe: 'D1', from: (y0 - 1) + '-01-01', to: to, intrabar: false });
+        const r = await bridgeCall('POST', '/bars', { terminalId: termId(), symbol: sym, timeframe: 'D1', from: (y0 - 1) + '-01-01', to: to, intrabar: false });
         if (r && r.ok && r.bars && r.bars.length > 50) return { bars: r.bars.map((x) => toBar(x, false)), src: 'MT5 (' + sym + ')' };
       } catch (e) { /* repli BCE */ }
     }
@@ -6405,6 +6450,8 @@
     adjCtx = { keys: T.map((e) => e.key), before: new Map(T.map((e) => [e.key, { r: e.returnPct, dd: e.maxDrawdownPct, server: serverOf(e) || e.data }])), status: 'run', done: 0, failed: [], wrong: '' };
     renderEvaluation();
     brokerCache.clear(); brokerPlan = null; // bougies gardées en mémoire : elles peuvent venir d'un autre serveur
+    await pickTerminal(true);
+    if (bridgeAcct && bridgeAcct.server !== refServer()) { adjCtx = null; renderEvaluation(); return toast('MT5 est connecté à « ' + bridgeAcct.server + ' », pas à « ' + refServer() + ' » : connectez-le au compte réel (mot de passe investisseur), puis relancez.', false); }
     const saved = captureForm();
     checkRunning = 'adj'; checkStop = false;
     try {
@@ -6548,6 +6595,7 @@
     if (ev.target.id !== 'adjRef') return;
     const v = ev.target.value.trim();
     try { if (v && v !== 'FxPro-MT5') localStorage.setItem(REF_KEY, v); else localStorage.removeItem(REF_KEY); } catch (e) { /* ignoré */ }
+    if (bridgeTerms.length) pickTerminal();
     renderEvaluation();
   });
   $('evalModal').addEventListener('click', (ev) => {

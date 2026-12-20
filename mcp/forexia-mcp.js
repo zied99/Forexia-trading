@@ -144,10 +144,17 @@ async function brokerSymbol(pair, termId) {
   symCache.set(pair, name);
   return name;
 }
+/** Terminal MT5 utilisé : celui connecté à la source de référence (FOREXIA_REF_SERVER, défaut FxPro-MT5), sinon le premier. */
+let termPick = null;
 async function bridgeTerminal() {
-  const st = await bridge('GET', '/status');
-  const t = (st.terminals || [])[0];
-  if (!t) fail('MetaTrader 5 introuvable sur le PC de la passerelle.');
+  if (termPick && Date.now() - termPick.at < 10 * 60e3) return termPick.t;
+  const st = await bridge('GET', '/status'), terms = st.terminals || [], ref = process.env.FOREXIA_REF_SERVER || 'FxPro-MT5';
+  if (!terms.length) fail('MetaTrader 5 introuvable sur le PC de la passerelle.');
+  let t = terms[0];
+  if (terms.length > 1) {
+    for (const x of terms) { try { const a = await bridge('POST', '/account', { terminalId: x.id }); if (a && a.ok && a.server === ref) { t = x; break; } } catch (e) { /* passerelle ancienne */ } }
+  }
+  termPick = { t: t, at: Date.now() };
   return t;
 }
 const toBar = (r, intraday) => { const s = new Date(r[0] * 1000).toISOString(); return { t: r[0], date: intraday ? s.slice(0, 10) + ' ' + s.slice(11, 16) : s.slice(0, 10), open: r[1], high: r[2], low: r[3], close: r[4], spread: r[5] }; };
@@ -770,8 +777,13 @@ const TOOLS = [
     handler: async (a) => { const term = await bridgeTerminal(); return bridge('POST', '/calendar/export', { terminalId: term.id, closeTerminal: !!a.closeTerminal }); },
   },
   {
-    name: 'mt5_status', description: 'Passerelle MT5 (sur le PC de l\'utilisateur) : version, terminaux MetaTrader 5 détectés.', inputSchema: obj({}),
-    handler: async () => bridge('GET', '/status'),
+    name: 'mt5_status', description: 'Passerelle MT5 (sur le PC de l\'utilisateur) : version, terminaux MetaTrader 5 détectés, et pour chacun le compte connecté (serveur, numéro, démo / réel, lecture seule). Les simulations doivent se faire sur la source de référence (serveur du compte réel, défaut FxPro-MT5).', inputSchema: obj({}),
+    handler: async () => {
+      const st = await bridge('GET', '/status'), ref = process.env.FOREXIA_REF_SERVER || 'FxPro-MT5';
+      for (const t of st.terminals || []) { try { const a = await bridge('POST', '/account', { terminalId: t.id }); t.account = a && a.ok ? { server: a.server, company: a.company, login: a.login, mode: { 0: 'démo', 1: 'concours', 2: 'réel' }[a.tradeMode], readOnly: a.tradeAllowed === false, reference: a.server === ref } : (a && a.message) || 'inconnu'; } catch (e) { t.account = 'passerelle à mettre à jour (1.10.2)'; } }
+      st.referenceServer = ref;
+      return st;
+    },
   },
   {
     name: 'mt5_deploy_ea', description: 'Envoie l\'EA de la stratégie dans MetaTrader 5 et le compile (passerelle MT5 requise).',

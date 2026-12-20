@@ -28,7 +28,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.10.1"
+VERSION = "1.10.2"
 DEFAULT_PORT = 8787
 PAGE_ORIGIN = "https://zied99.github.io"
 FILE_RE = re.compile(r"^Forexia_[A-Za-z0-9_]{1,60}\.mq5$")
@@ -370,6 +370,29 @@ def broker_symbols(args, term, body):
             if cur is None or (row["visible"], -len(name)) > (cur["visible"], -len(cur["name"])):
                 best[pair] = row
         return {"ok": True, "symbols": sorted(best.values(), key=lambda r: r["pair"])}
+    finally:
+        mt5.shutdown()
+
+
+def broker_account(args, term, body):
+    """Compte auquel ce MT5 est connecté : serveur, société, numéro, démo / réel, lecture seule (mot de passe investisseur)."""
+    try:
+        mt5 = _mt5_module(args)
+    except ImportError:
+        return {"ok": False, "needPackage": True, "message": "Module Python « MetaTrader5 » absent : relancez demarrer-passerelle.bat."}
+    if not mt5.initialize(path=term["terminal"]) if term["terminal"] else not mt5.initialize():
+        return {"ok": False, "message": "Connexion à MetaTrader 5 impossible (%s)." % (mt5.last_error(),)}
+    try:
+        a = mt5.account_info()
+        ti = mt5.terminal_info() if hasattr(mt5, "terminal_info") else None
+        if a is None:
+            return {"ok": False, "message": "MT5 n'est connecté à aucun compte (Fichier > Connexion à un compte de trading)."}
+        return {"ok": True, "terminalId": term["id"], "terminalName": term["name"], "installDir": term["installDir"],
+                "server": a.server, "company": a.company, "login": getattr(a, "login", None), "currency": a.currency,
+                "leverage": a.leverage, "tradeMode": getattr(a, "trade_mode", None),  # 0 démo, 1 concours, 2 réel
+                "tradeAllowed": bool(getattr(a, "trade_allowed", True)),  # False : mot de passe investisseur
+                "connected": bool(getattr(ti, "connected", True)) if ti is not None else None,
+                "maxbars": int(getattr(ti, "maxbars", 0) or 0) if ti is not None else None}
     finally:
         mt5.shutdown()
 
@@ -858,7 +881,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, db_action(self.server.args, path[4:], body))
             except (ValueError, sqlite3.Error, OSError) as e:
                 return self._send(200, {"ok": False, "message": str(e)})
-        actions = {"/deploy": deploy, "/test": run_test, "/attach": attach, "/bars": broker_bars, "/symbols": broker_symbols, "/experts": list_experts, "/calendar/export": calendar_export}
+        actions = {"/deploy": deploy, "/test": run_test, "/attach": attach, "/bars": broker_bars, "/symbols": broker_symbols, "/account": broker_account, "/experts": list_experts, "/calendar/export": calendar_export}
         if path not in actions:
             return self._send(404, {"ok": False, "message": "Inconnu."})
         if not self._authorized():

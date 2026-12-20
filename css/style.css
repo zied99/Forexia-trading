@@ -1354,3 +1354,9 @@ div.fx-trk { display: block; }
 .adj-table tr.adj-worse td { background: rgba(239,68,68,.08); }
 .adj-banner, .rob-banner { flex-wrap: wrap; }
 .rob-banner p { margin: 6px 0 0; width: 100%; }
+.broker-acct { margin: 6px 0; padding: 6px 10px; border-radius: 8px; font-size: 13px; line-height: 1.45; }
+.broker-acct.ok { background: rgba(16,185,129,.1); }
+.broker-acct.ko { background: rgba(245,158,11,.12); color: #92400e; }
+.broker-acct select { font-size: 12px; max-width: 100%; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .broker-acct.ko { color: #fbbf24; } }
+:root[data-theme="dark"] .broker-acct.ko { color: #fbbf24; }
