@@ -133,9 +133,9 @@
       return rows.map((r) => r.data);
     },
     async putSimulations(items) {
-      for (let i = 0; i < items.length; i += 200) {
+      for (let i = 0; i < items.length; i += 50) { // petits lots : chaque écriture reste courte pour la base
         // sans la liste des trades (gardée dans la base de la passerelle) : beaucoup moins d'écritures disque
-        const part = items.slice(i, i + 200).map((e) => { const d = Object.assign({}, e); delete d.tradeList; return { key: e.key, at: e.at, name: e.name, pair: e.pair, data: d }; });
+        const part = items.slice(i, i + 50).map((e) => { const d = Object.assign({}, e); delete d.tradeList; return { key: e.key, at: e.at, name: e.name, pair: e.pair, data: d }; });
         await rest('POST', 'simulations?on_conflict=user_id,key', part, 'resolution=merge-duplicates,return=minimal');
       }
     },
@@ -143,6 +143,10 @@
     async clearSimulations() { await rest('DELETE', 'simulations?key=not.is.null', undefined, 'return=minimal'); },
     async addEvent(type, summary, data) { await rest('POST', 'events', [{ type: type, summary: String(summary || '').slice(0, 500), data: data === undefined ? null : data }], 'return=minimal'); },
     async listEvents(limit) { return rest('GET', 'events?select=at,type,summary,data&order=id.desc&limit=' + (limit || 300)); },
+    // données de Forexia, une ligne par clé (table user_kv)
+    async listKv() { return rest('GET', 'user_kv?select=key,data,updated_at'); },
+    async putKv(key, data, updatedAt) { await rest('POST', 'user_kv?on_conflict=owner,key', [{ key: key, data: data, updated_at: updatedAt || now() }], 'resolution=merge-duplicates,return=minimal'); },
+    async getSettingsLite() { const r = await rest('GET', 'settings?select=lastRun:data->lastRun'); return r.length ? r[0] : {}; },
     async getSettings() { const r = await rest('GET', 'settings?select=data'); return r.length ? r[0].data : {}; },
     async putSettings(data) { await rest('POST', 'settings?on_conflict=user_id', [{ data: data, updated_at: now() }], 'resolution=merge-duplicates,return=minimal'); },
     // plans publiés pour la page client

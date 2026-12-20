@@ -533,3 +533,22 @@ revoke all on function public.agent_alert(text, text, text, text, text, text, te
 grant execute on function public.agent_alert(text, text, text, text, text, text, text) to authenticated;
 
 notify pgrst, 'reload schema';
+
+-- ============================================================================
+-- Données de Forexia (FX, batchs, époques, notes…) : une ligne par clé.
+-- Avant, tout était dans une seule ligne « settings » de plusieurs Mo, réécrite en entier à chaque envoi : la base
+-- dépassait son délai (statement timeout) et PostgREST passait « unhealthy ». La page y déplace l'ancien contenu.
+-- ============================================================================
+create table if not exists public.user_kv (
+  owner      uuid        not null default auth.uid() references auth.users (id) on delete cascade,
+  key        text        not null,
+  data       jsonb,
+  updated_at timestamptz not null default now(),
+  primary key (owner, key)
+);
+alter table public.user_kv enable row level security;
+drop policy if exists "Forexia : mes données" on public.user_kv;
+create policy "Forexia : mes données" on public.user_kv for all to authenticated
+  using (owner = auth.uid()) with check (owner = auth.uid());
+revoke all on public.user_kv from anon;
+grant select, insert, update, delete on public.user_kv to authenticated;

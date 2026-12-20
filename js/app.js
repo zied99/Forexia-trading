@@ -141,10 +141,23 @@
   const CLOUD_EVERY = 60000;
   const cloudQueue = new Map(), cloudSent = new Map();
   let cloudTimer = null, cloudLastWrite = 0;
+  // une ligne par clé (table user_kv) ; null = pas encore su, false = table absente (schema.sql pas relancé) : ancien mode
+  let cloudKvTable = null, cloudBigWarned = false;
+  const CLOUD_MAX = 4e6; // au-delà, la donnée reste dans la base de la passerelle (trop lourde pour le compte gratuit)
   async function kvToCloud(items) {
     if (!cloudOn()) return;
     items = items.filter((it) => !CLOUD_SKIP.includes(it.key) && JSON.stringify(it.data) !== cloudSent.get(it.key));
     if (!items.length) return;
+    if (cloudKvTable !== false) {
+      for (const it of items) {
+        const txt = JSON.stringify(it.data);
+        if (txt.length > CLOUD_MAX) { cloudSent.set(it.key, txt); if (!cloudBigWarned) { cloudBigWarned = true; console.warn('Compte en ligne : « ' + it.key + ' » (' + Math.round(txt.length / 1e6) + ' Mo) trop lourd, gardé dans la base de la passerelle seulement.'); } continue; }
+        try { await C.putKv(it.key, it.data, it.updatedAt); cloudKvTable = true; }
+        catch (e) { if (e.code === 'schema') { cloudKvTable = false; break; } throw e; }
+        cloudSent.set(it.key, txt);
+      }
+      if (cloudKvTable !== false) { cloudLastWrite = Date.now(); return; }
+    }
     const st = await C.getSettings();
     st.kv = st.kv || {};
     for (const k of CLOUD_SKIP) delete st.kv[k]; // les anciens caches quittent la ligne du compte
@@ -251,7 +264,17 @@
   }
   async function kvSyncCloud() {
     if (!cloudOn()) return;
-    const st = await C.getSettings(), kv = st.kv || {};
+    let kv = null;
+    try {
+      const rows = await C.listKv(); cloudKvTable = true;
+      kv = Object.fromEntries(rows.map((r) => [r.key, { data: r.data, updatedAt: r.updated_at }]));
+      if (!rows.length) { // première fois : on déplace l'ancienne grosse ligne « settings » vers une ligne par clé
+        const st = await C.getSettings(), old = st.kv || {};
+        for (const k of Object.keys(old)) if (!CLOUD_SKIP.includes(k) && JSON.stringify(old[k].data || null).length <= CLOUD_MAX) await C.putKv(k, old[k].data, old[k].updatedAt);
+        if (Object.keys(old).length) await C.putSettings({ lastRun: st.lastRun || null }); // la ligne « settings » redevient petite
+        kv = old;
+      }
+    } catch (e) { if (e.code !== 'schema') throw e; cloudKvTable = false; kv = (await C.getSettings()).kv || {}; }
     for (const k of Object.keys(kv)) if (!CLOUD_SKIP.includes(k)) cloudSent.set(k, JSON.stringify(kv[k].data));
     await kvSync(Object.keys(kv).filter((k) => !CLOUD_SKIP.includes(k)).map((k) => ({ key: k, data: kv[k].data, updatedAt: kv[k].updatedAt })), kvToCloud);
   }
@@ -2928,14 +2951,15 @@
     for (const e of ls) if (!all.has(e.key)) all.set(e.key, e);
     evalSave([...all.values()].map((e) => { const c = Object.assign({}, e); delete c.tradeList; return c; }).sort((a, b) => (a.at < b.at ? -1 : 1)));
     // Dernière simulation (récupération sur un autre appareil)
-    const st = await C.getSettings();
+    const st = cloudKvTable === false ? await C.getSettings() : await C.getSettingsLite();
     let localLast = null;
     try { localLast = JSON.parse(localStorage.getItem('forexia.lastRun')); } catch (e) { /* ignoré */ }
     if (st.lastRun && (!localLast || st.lastRun.at > localLast.at)) {
       try { localStorage.setItem('forexia.lastRun', JSON.stringify(st.lastRun)); } catch (e) { /* ignoré */ }
       refreshPresetSelect($('preset').value);
     } else if (localLast && (!st.lastRun || localLast.at > st.lastRun.at)) {
-      await C.putSettings(Object.assign({}, st, { lastRun: localLast }));
+      // avec la table user_kv, la dernière simulation voyage avec les autres données (clé forexia.lastRun)
+      if (cloudKvTable === false) await C.putSettings(Object.assign({}, st, { lastRun: localLast }));
     }
     await kvSyncCloud(); // FX, batchs, époques, événements, mécaniques de retrait, dessins…
     setSync('ok');
@@ -3214,7 +3238,7 @@
   $('dbExport').addEventListener('click', async () => {
     try {
       const data = cloudOn()
-        ? { exportedAt: new Date().toISOString(), account: C.user.name, strategies: await C.listStrategies(), simulations: await C.listSimulations(), events: await C.listEvents(10000), data: ((await C.getSettings()).kv || {}) }
+        ? { exportedAt: new Date().toISOString(), account: C.user.name, strategies: await C.listStrategies(), simulations: await C.listSimulations(), events: await C.listEvents(10000), data: await C.listKv().then((r) => Object.fromEntries(r.map((x) => [x.key, { data: x.data, updatedAt: x.updated_at }]))).catch(async () => (await C.getSettings()).kv || {}) }
         : await dbCall('export');
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
