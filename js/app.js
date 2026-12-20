@@ -4111,7 +4111,9 @@
     if (back.length) { back.forEach((x) => { x.archived = false; delete x.archivedAt; x.editedAt = now; }); setFxList(l); toast(back.length + ' FX publié' + (back.length > 1 ? 's' : '') + ' chez le client remis dans les FX actifs : ' + back.map((x) => x.name).join(', '), false); }
     if (!$('fxModal').hidden) { $('fxBody').innerHTML = fxFiltersHtml(); renderFxGrid(); }
   }
-  const fxF = { view: 'active', q: '', strat: '', pair: '', risk: '', conf: '', wd: '', sort: 'new' };
+  /** Statut du suiveur d'un FX pour le filtre : alive / fragile / dying, none (jamais contrôlé ou contrôle impossible), wait (pas encore jugé). */
+  const fxTrkKey = (fx) => { const k = fx.tracker; if (!k || k.error) return 'none'; if (!k.ready) return 'wait'; const sv = trkSurv(k); return sv ? sv.cls : 'wait'; };
+  const fxF = { view: 'active', q: '', strat: '', pair: '', risk: '', conf: '', wd: '', trk: '', sort: 'new' };
   const fxWd = (fx) => { const w = fx.v === 2 ? fx.income && fx.income.w : fx.withdraw && fx.withdraw.w; return wdNone(w) ? 'none' : (w.mode === 'periodic' ? w.type : 'threshold'); };
   const fxConfOf = (fx) => { try { return fx.v === 2 ? fxConfidence(fx).score : (fx.confidence && fx.confidence.score) || 0; } catch (e) { return 0; } };
   function fxShown() {
@@ -4120,6 +4122,7 @@
       .filter((fx) => (!q || (fx.name + ' ' + fx.strategy.name).toLowerCase().includes(q)) && (!fxF.strat || fx.strategy.name === fxF.strat) && (!fxF.pair || fx.strategy.pair === fxF.pair) &&
         (!fxF.risk || (fx.riskNote || 7) <= +fxF.risk) && (!fxF.wd || fxWd(fx) === fxF.wd));
     if (fxF.conf) l = l.filter((fx) => fxConfOf(fx) >= +fxF.conf);
+    if (fxF.trk) l = l.filter((fx) => fxTrkKey(fx) === fxF.trk);
     const key = { new: (fx) => -(Date.parse(fx.createdAt) || 0), conf: (fx) => -fxConfOf(fx), back: (fx) => -((fx.scenarios && fx.scenarios.med) || 0), risk: (fx) => fx.riskNote || 7, win: (fx) => -(fx.winRate || 0) }[fxF.sort];
     return l.map((fx) => ({ fx: fx, k: key(fx) })).sort((x, y) => x.k - y.k).map((x) => x.fx);
   }
@@ -4137,8 +4140,9 @@
       '<label class="field">Risque' + sel('risk', fxF.risk, [['', 'Tous'], ['2', '2/7 au plus'], ['3', '3/7 au plus'], ['4', '4/7 au plus'], ['5', '5/7 au plus']]) + '</label>' +
       '<label class="field">Confiance' + sel('conf', fxF.conf, [['', 'Toutes'], ['30', '30 et plus'], ['50', '50 et plus'], ['60', '60 et plus'], ['70', '70 et plus'], ['80', '80 et plus']]) + '</label>' +
       '<label class="field">Retrait' + sel('wd', fxF.wd, [['', 'Tous'], ['none', 'Sans retrait'], ['excess', 'Excédent'], ['fixed', 'Somme fixe'], ['pct', '% du compte'], ['threshold', 'Au seuil']]) + '</label>' +
+      '<label class="field">Suiveur' + sel('trk', fxF.trk, [['', 'Tous'], ['alive', '🟢 Vivante'], ['fragile', '🟠 Fragile'], ['dying', '🔴 En train de mourir'], ['wait', '⚪ Pas encore jugée'], ['none', '⚪ Non contrôlée']]) + '</label>' +
       '<label class="field">Trier par' + sel('sort', fxF.sort, [['new', 'Plus récents'], ['conf', 'Confiance'], ['back', 'Le plus souvent récupéré'], ['win', 'Chances de gain'], ['risk', 'Risque le plus faible']]) + '</label>' +
-      '<button type="button" class="secondary small fx-freset" data-fx-freset' + (['q', 'strat', 'pair', 'risk', 'conf', 'wd'].some((k) => fxF[k]) ? '' : ' hidden') + '>Effacer les filtres</button>' +
+      '<button type="button" class="secondary small fx-freset" data-fx-freset' + (['q', 'strat', 'pair', 'risk', 'conf', 'wd', 'trk'].some((k) => fxF[k]) ? '' : ' hidden') + '>Effacer les filtres</button>' +
       '<button type="button" class="secondary small" data-fx-trk-all title="Lance le suiveur sur chaque FX affiché (simulation jusqu\'à aujourd\'hui) : d\'abord les FX mis en avant">🩺 Contrôler tous les FX</button></div></div>' + fxTrkDueHtml() + '<div id="fxGrid"></div>';
   }
   /** FX mis en avant sans contrôle du suiveur (ou contrôle de plus de 7 jours) : l'admin ne voit pas leur état. */
@@ -4163,7 +4167,7 @@
       : fxF.view === 'archived' && !all.some((x) => x.archived) ? '<p class="eval-empty">Aucun FX archivé. « 🗄 Archiver » sur un FX le met de côté ici, sans le supprimer.</p>'
         : all.length ? '<p class="eval-empty">Aucun FX ne correspond à ces filtres.</p>'
           : '<p class="eval-empty">Aucun FX pour l\'instant. Utilisez le <b>⛏️ Chercheur de FX</b> ci-dessus, « 💼 Créer un FX » sur un batch, ou « 💼 Enregistrer un FX » dans l\'Évaluation.</p>';
-    const r = $('fxBody').querySelector('[data-fx-freset]'); if (r) r.hidden = !['q', 'strat', 'pair', 'risk', 'conf', 'wd'].some((k) => fxF[k]);
+    const r = $('fxBody').querySelector('[data-fx-freset]'); if (r) r.hidden = !['q', 'strat', 'pair', 'risk', 'conf', 'wd', 'trk'].some((k) => fxF[k]);
   }
   // ---------- Suiveur des FX : la stratégie d'un FX est-elle encore vivante ? ----------
   let fxTrackBusy = '';
@@ -4280,7 +4284,7 @@
   $('fxBody').addEventListener('click', (ev) => {
     const v = ev.target.closest('[data-fx-view]');
     if (v) { fxF.view = v.dataset.fxView; return openFx(); }
-    if (ev.target.closest('[data-fx-freset]')) { Object.assign(fxF, { q: '', strat: '', pair: '', risk: '', conf: '', wd: '' }); return openFx(); }
+    if (ev.target.closest('[data-fx-freset]')) { Object.assign(fxF, { q: '', strat: '', pair: '', risk: '', conf: '', wd: '', trk: '' }); return openFx(); }
   });
   $('fxModal').addEventListener('click', (ev) => {
     const t = ev.target;
