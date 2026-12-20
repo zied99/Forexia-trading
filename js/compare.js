@@ -86,7 +86,26 @@
         ? 'history' : near.some((n) => n.ma != null && n.mb != null && Math.sign(n.ma) !== Math.sign(n.mb)) ? 'threshold' : 'other';
     }
     const sigDiffs = diffs.filter((d) => d.sig.length);
-    return { A, B, warn, utc, sameOffset, pairs: pairs.length, onlyA, onlyB, range: [lo, hi], st, sigCount, condCount, diffs, sigDiffs, pip };
+    // écart de chaque indicateur (valeur de gauche de la condition), comparé à l'écart de prix
+    const ind = [];
+    if (labels) {
+      const seen = new Set();
+      A.conds.forEach((c, i) => {
+        const name = c.label.replace(/^[^:]+ : /, '').split(/\s*(?:[<>]=?|==|!=)\s*/)[0];
+        if (seen.has(name)) return; seen.add(name);
+        const v = pairs.map(([a, b]) => [a.c[c.id], b.c[B.conds[i].id]]).filter(([x, y]) => x && y && x.a != null && y.a != null);
+        if (!v.length) return;
+        const d = v.map(([x, y]) => Math.abs(x.a - y.a)), mag = v.reduce((s, [x]) => s + Math.abs(x.a), 0) / v.length || 1;
+        const flips = pairs.filter(([a, b]) => a.c[c.id] && b.c[B.conds[i].id] && a.c[c.id].on !== b.c[B.conds[i].id].on).length;
+        ind.push({ name, mean: d.reduce((s, x) => s + x, 0) / d.length, max: Math.max(...d), rel: (d.reduce((s, x) => s + x, 0) / d.length) / mag * 100, flips, label: c.label });
+      });
+      ind.sort((x, y) => y.rel - x.rel);
+    }
+    // à quelle heure (du serveur A) les prix s'écartent le plus : souvent l'heure du rollover (spread élargi)
+    const byH = {};
+    for (const [a, b] of pairs) { const hh = a.time.slice(11, 16); (byH[hh] = byH[hh] || []).push((Math.abs(a.high - b.high) + Math.abs(a.low - b.low)) / 2 / pip); }
+    const hours = Object.entries(byH).map(([h, d]) => ({ h, mean: d.reduce((s, x) => s + x, 0) / d.length, n: d.length })).sort((x, y) => y.mean - x.mean);
+    return { A, B, warn, utc, sameOffset, ind, hours, pairs: pairs.length, onlyA, onlyB, range: [lo, hi], st, sigCount, condCount, diffs, sigDiffs, pip };
   }
 
   // ---------- Affichage ----------
@@ -136,7 +155,19 @@
     if (R.st.close) h += '<table class="cmp-table"><thead><tr><th class="l"></th><th>Moyen</th><th>Médian</th><th>95 % des bougies sous</th><th>Maximum</th></tr></thead><tbody>' +
       [['Ouverture', 'open'], ['Haut', 'high'], ['Bas', 'low'], ['Clôture', 'close']].map(([l, k]) => '<tr><td class="l">' + l + '</td><td>' + n2(R.st[k].mean) + '</td><td>' + n2(R.st[k].med) + '</td><td>' + n2(R.st[k].p95) + '</td><td>' + n2(R.st[k].max) + '</td></tr>').join('') + '</tbody></table>';
     else h += '<p>Pas de bougie commune.</p>';
+    if (R.hours.length > 1) {
+      const top = R.hours[0], rest = R.hours.slice(1), avg = rest.reduce((s, x) => s + x.mean, 0) / rest.length;
+      h += '<p>Écart moyen des hauts et bas selon l\'heure de la bougie : ' + R.hours.slice().sort((x, y) => x.h < y.h ? -1 : 1).map((x) => (x === top ? '<b>' : '') + x.h + ' ' + n2(x.mean, 1) + (x === top ? '</b>' : '')).join(' · ') + ' pip.</p>';
+      if (top.mean > 2 * avg && top.mean > 1) h += '<p class="cmp-warn">⚠ Les bougies de <b>' + top.h + '</b> s\'écartent ' + n2(top.mean / (avg || 0.01), 0) + ' fois plus que les autres : c\'est l\'heure du <b>rollover</b> (changement de jour du courtier), où le spread s\'élargit et laisse des mèches différentes d\'un courtier à l\'autre. Les indicateurs qui utilisent les hauts et bas (ADX, ATR, Stochastique…) y sont sensibles.</p>';
+    }
     h += '</section>';
+    if (R.ind.length) {
+      h += '<section class="cmp-sec"><h3>Écart des indicateurs</h3><p class="hint">Valeur de chaque indicateur chez les deux courtiers, sur les bougies communes. Classés du plus sensible au moins sensible.</p><table class="cmp-table"><thead><tr><th class="l">Indicateur</th><th>Écart moyen</th><th>Écart max</th><th>Écart relatif</th><th>Bougies où sa condition bascule</th></tr></thead><tbody>' +
+        R.ind.map((x) => '<tr class="' + (x.rel > 1 && x.flips ? 'cmp-diff' : '') + '"><td class="l">' + esc(x.name) + '</td><td>' + val(x.mean) + '</td><td>' + val(x.max) + '</td><td>' + n2(x.rel, 1) + ' %</td><td>' + x.flips + '</td></tr>').join('') + '</tbody></table>';
+      const worst = R.ind[0];
+      if (worst && worst.rel > 1 && worst.flips) h += '<p class="cmp-warn">⚠ <b>' + esc(worst.name) + '</b> s\'écarte de ' + n2(worst.rel, 0) + ' % en moyenne alors que les prix ne diffèrent que de ' + n2(R.st.close ? R.st.close.mean : 0, 1) + ' pip : c\'est lui qui fait diverger les décisions de l\'EA.</p>';
+      h += '</section>';
+    }
     // 3. signaux
     const nSig = R.sigDiffs.length;
     h += '<section class="cmp-sec"><h3>3. Signaux de l\'EA</h3>';
@@ -148,7 +179,7 @@
       h += '<p>Cause probable des divergences de signal : ' + Object.entries(tally).filter(([, n]) => n).map(([k, n]) => n + ' × ' + CAUSE[k]).join(' ; ') + '.</p>';
       h += '<table class="cmp-table cmp-click"><thead><tr><th class="l">Bougie (heure de ' + esc(A.meta.name) + ')</th><th class="l">Signal</th><th>' + esc(A.meta.name) + '</th><th>' + esc(B.meta.name) + '</th><th class="l">Condition(s) qui basculent</th><th>Écart clôture</th></tr></thead><tbody>' +
         R.sigDiffs.slice().reverse().slice(0, 150).map((d) => '<tr data-cmp-bar="' + esc(d.a.time) + '"><td class="l"><a href="#" data-cmp-bar="' + esc(d.a.time) + '">' + esc(d.a.time) + '</a></td><td class="l">' + d.sig.map((s) => s.label).join(', ') + '</td><td>' + d.sig.map((s) => yes(s.a)).join(' ') + '</td><td>' + d.sig.map((s) => yes(s.b)).join(' ') + '</td><td class="l">' +
-          (d.cd.length ? d.cd.map((z) => esc(z.c.label.replace(/^[^:]+ : /, '')) + ' <small>(' + val(z.x.a) + ' / ' + val(z.y.a) + ')</small>').join('<br>') : '<small>aucune condition seule</small>') + '</td><td>' + n2(d.dClose, 1) + ' pip</td></tr>').join('') + '</tbody></table>';
+          (d.cd.length ? [...new Map(d.cd.map((z) => [z.c.label.replace(/^[^:]+ : /, ''), z])).entries()].map(([l, z]) => esc(l) + ' <small>(' + val(z.x.a) + ' / ' + val(z.y.a) + ')</small>').join('<br>') : '<small>aucune condition seule</small>') + '</td><td>' + n2(d.dClose, 1) + ' pip</td></tr>').join('') + '</tbody></table>';
     }
     h += '</section>';
     // 4. une bougie
@@ -165,6 +196,10 @@
     box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
+  /** MT5 écrit le fichier en ANSI (Windows-1252) : on essaie l'UTF-8, sinon Windows-1252. */
+  function decode(buf) {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { return new TextDecoder('windows-1252').decode(buf); }
+  }
   // ---------- Fenêtre ----------
   let files = [], report = null;
   function open(ctx) {
@@ -191,7 +226,7 @@
   async function addFiles(list) {
     const err = [];
     for (const f of [...list]) {
-      try { const p = parse(await f.text(), f.name); files = files.filter((x) => x.meta.file !== p.meta.file); files.push(p); } catch (e) { err.push(e.message); }
+      try { const p = parse(decode(await f.arrayBuffer()), f.name); files = files.filter((x) => x.meta.file !== p.meta.file); files.push(p); } catch (e) { err.push(e.message); }
     }
     files = files.slice(-2);
     render();
