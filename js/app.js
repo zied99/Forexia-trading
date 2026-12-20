@@ -1354,6 +1354,7 @@
       info: 'Simulation avec les bougies, spreads et swaps de votre courtier, et les mêmes règles que l\'EA (lots arrondis, plafond, marge). ' +
         (r.conversionMissing ? '<b>Conversion vers ' + esc(r.account.currency) + ' introuvable : montants en ' + esc(r.spec.currencyProfit) + '.</b> ' : '') +
         (r.subNote ? '<b>' + esc(r.subNote) + '</b> ' : '') +
+        (r.account.server !== refServer() ? '<b>⚠ MT5 est connecté au serveur « ' + esc(r.account.server) + ' », pas à la source de référence « ' + esc(refServer()) + ' » : cette simulation sera marquée « à ajuster ».</b> ' : '') +
         (r.account.leverage !== Number($('leverage').value) ? 'Votre compte est en levier 1:' + r.account.leverage + ' ; le test utilise 1:' + $('leverage').value + ', comme le testeur MT5 lancé depuis Forexia.' : ''),
     };
   }
@@ -4173,7 +4174,7 @@
       '<button type="button" class="secondary small" data-fx-trk-all title="Lance le suiveur sur chaque FX affiché (simulation jusqu\'à aujourd\'hui) : d\'abord les FX mis en avant">🩺 Contrôler tous les FX</button></div></div>' + fxTrkDueHtml() + '<div id="fxGrid"></div>';
   }
   /** FX mis en avant sans contrôle du suiveur (ou contrôle de plus de 7 jours) : l'admin ne voit pas leur état. */
-  const fxTrkDue = () => fxList().filter((x) => fxIsPub(x) && (!x.tracker || x.tracker.error || Date.now() - new Date(x.tracker.at).getTime() > 7 * 86400e3));
+  const fxTrkDue = () => fxList().filter((x) => fxIsPub(x) && (!x.tracker || x.tracker.error || Date.now() - new Date(x.tracker.at).getTime() > 7 * 86400e3 || (x.adjust && x.adjust.at > (x.tracker.at || ''))));
   function fxTrkDueHtml() {
     const l = fxTrkDue(); if (!l.length) return '';
     return '<p class="fx-trk-due">⚠ ' + l.length + ' FX mis en avant ' + (l.length > 1 ? 'n\'ont' : 'n\'a') + ' pas de contrôle récent du suiveur : la page admin ne peut pas afficher l\'état de leur stratégie. ' +
@@ -6144,6 +6145,7 @@
       rules: [c.strat.longEntry, c.strat.longExit, c.strat.shortEntry, c.strat.shortExit, c.strat.stopLossPips, c.strat.takeProfitPips].concat(TM_FIELDS.map((f) => c.strat[f] || 0)).join('|'),
       strategy: c.strat, config: c.config,
     };
+    if (c.loaded && c.loaded.broker && c.loaded.broker.account) { entry.server = c.loaded.broker.account.server; entry.company = c.loaded.broker.account.company; }
     if ((noRecord || evalNoRecord) && !evalReplaceKey) return; // simulation d'analyse (« Améliorer » depuis un rapport) : rien n'est ajouté au tableau
     if (evalTag) entry.tag = evalTag;
     entry.key = entry.at + '|' + entry.name;
@@ -6156,6 +6158,8 @@
       entry.extended = old.extended || { from: old.from, to: old.to, returnPct: old.returnPct, maxDrawdownPct: old.maxDrawdownPct, trades: old.trades, capital: old.capital };
       if (old.tag) entry.tag = old.tag;
       if (evalMarkImproved || old.improved) entry.improved = true;
+      if (evalAdjusting) entry.adjusted = old.adjusted || { at: new Date().toISOString(), server: serverOf(old) || old.data, returnPct: old.returnPct, maxDrawdownPct: old.maxDrawdownPct, trades: old.trades };
+      else if (old.adjusted) entry.adjusted = old.adjusted;
       list[ri] = entry;
       evalSave(list);
       const fullR = Object.assign({}, entry, { tradeList: c.result.trades.map((t) => ({
@@ -6288,7 +6292,7 @@
         (e.extended ? '<small class="eval-tag">' + changeLabel(e) + ' (origine ' + frDate(e.extended.from) + ' → ' + frDate(e.extended.to) +
           (e.extended.capital && e.extended.capital !== e.capital ? ', capital ' + money.format(e.extended.capital) : '') + ' : ' + signed(e.extended.returnPct, num1) + ' %)</small>' : '') + '</td><td class="l">' + esc(e.pair) + '</td>' +
       '<td class="l">' + frDate(e.from) + ' → ' + frDate(e.to) + '</td><td class="l" title="' + durationDays(e.from, e.to) + ' jours">' + durationLabel(e.from, e.to) + '</td>' +
-      '<td class="l">' + esc(e.data) + '</td>' +
+      '<td class="l">' + esc(e.data) + (onRef(e) ? '' : ' <small class="eval-tag adj-tag" title="Simulée sur « ' + esc(serverOf(e) || e.data) + ' » et non sur la source de référence « ' + esc(refServer()) + ' » : bouton 🎯 Ajuster">à ajuster</small>') + '</td>' +
       '<td>1:' + e.leverage + '</td><td>' + money.format(e.capital) + '</td>' +
       '<td>' + p(e.returnPct) + '</td><td class="avg-col">' + p(e.avgGainPct) + '</td><td class="' + cls(e.monthlyGain || 0) + '">' + (e.monthlyGain == null ? '—' : signed(e.monthlyGain, money)) + '</td><td>' + (e.withdrawn ? money.format(e.withdrawn) : '—') + '</td>' +
       '<td>' + e.trades + '</td><td>' + num1.format(e.winRate) + ' %</td><td>−' + num1.format(e.maxDrawdownPct) + ' %</td>' +
@@ -6380,6 +6384,172 @@
       (c.prev ? '<button type="button" class="secondary small danger" id="resimDrop" title="Remettre les résultats d\'avant ET retirer l\'amélioration de la stratégie (version d\'avant)">⏪ Retirer l\'amélioration</button>' : '') + '</div></div>';
   }
   $('evalResimBtn').addEventListener('click', resimAll);
+
+  // ---------- « 🎯 Ajuster » : relancer sur la source de référence (le compte réel du courtier, en lecture seule) ----------
+  /* Le compte démo et le compte réel d'un même courtier n'ont pas les mêmes mèches au changement de jour : on simule sur
+   * le serveur du compte réel (MT5 connecté avec le mot de passe investisseur). Chaque simulation garde le serveur MT5
+   * qui l'a calculée ; celles faites ailleurs (autre courtier, démo, BCE, données simulées) sont « à ajuster ». */
+  const REF_KEY = 'forexia.refServer';
+  function refServer() { try { return localStorage.getItem(REF_KEY) || 'FxPro-MT5'; } catch (e) { return 'FxPro-MT5'; } }
+  function serverOf(e) { if (!e) return ''; if (e.server) return e.server; const m = /^Courtier MT5 (.+?) · /.exec(e.data || ''); return m ? m[1] : ''; }
+  const onRef = (e) => serverOf(e) === refServer();
+  let adjCtx = null; // { keys, before: Map(key → {r, dd, server}), status, fx: [...], batches }
+  async function adjustAll() {
+    if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
+    if (!bridgeToken) return toast('Connectez la passerelle MT5 (section Données) : l\'ajustement simule sur MT5.', false);
+    const shown = evalFiltered(evalList()).map((x) => x.e).filter((e) => e.strategy && e.config && !e.tag);
+    const sel = shown.filter((e) => barSel.has(e.key)), T = (sel.length ? sel : shown).filter((e) => !onRef(e));
+    if (!T.length) return toast('Toutes les simulations affichées sont déjà sur « ' + refServer() + ' ».', false);
+    if (!confirm('Ajuster ' + T.length + ' simulation' + (T.length > 1 ? 's' : '') + ' sur la source de référence « ' + refServer() + ' » ?\n\nMT5 doit être connecté à ce serveur (compte réel en lecture seule). Chaque simulation garde son ancien résultat pour comparaison ; les batchs qui la contiennent sont mis à jour.')) return;
+    pushUndo('Ajustement de ' + T.length + ' simulation' + (T.length > 1 ? 's' : '') + ' sur ' + refServer());
+    adjCtx = { keys: T.map((e) => e.key), before: new Map(T.map((e) => [e.key, { r: e.returnPct, dd: e.maxDrawdownPct, server: serverOf(e) || e.data }])), status: 'run', done: 0, failed: [], wrong: '' };
+    renderEvaluation();
+    brokerCache.clear(); brokerPlan = null; // bougies gardées en mémoire : elles peuvent venir d'un autre serveur
+    const saved = captureForm();
+    checkRunning = 'adj'; checkStop = false;
+    try {
+      for (let k = 0; k < T.length && !checkStop; k++) {
+        const e = evalList().find((x) => x.key === T[k].key); if (!e) continue;
+        checkCurrentKey = e.key; setRunLabel('Ajustement ' + (k + 1) + ' / ' + T.length);
+        const c = e.config || {}, b = c.broker || {};
+        const extra = { source: 'broker', broker: Object.assign({ symbol: '', tf: 'D1', sizing: c.sizing || 'backtest', lots: c.fixedLots || 0.01, risk: c.riskPct || 1, maxLots: c.maxLots || 10, maxSpread: c.maxSpreadPips != null ? c.maxSpreadPips : 5, intrabar: true }, b) };
+        // nom du symbole chez le courtier de référence (il peut avoir un suffixe différent)
+        const known = brokerFx && brokerFx.get(e.pair);
+        extra.broker.symbol = known ? known.name : (extra.broker.symbol && extra.broker.symbol.toUpperCase().indexOf(e.pair.replace('/', '')) === 0 ? extra.broker.symbol : e.pair.replace('/', ''));
+        const d = datesOf(e);
+        evalAdjusting = true;
+        try { await rerunEntry(e, d.from, d.to, '', true, extra); } finally { evalAdjusting = false; }
+        const n = evalList().find((x) => x.key === e.key);
+        if (n && onRef(n)) adjCtx.done++;
+        else { adjCtx.failed.push(e.key); if (n && serverOf(n) && serverOf(n) !== refServer()) { adjCtx.wrong = serverOf(n); break; } }
+        if (!$('evalModal').hidden) renderEvaluation();
+        await new Promise((res) => setTimeout(res, 80));
+      }
+    } finally {
+      checkRunning = ''; checkCurrentKey = ''; setRunLabel('');
+      restoring = true;
+      try { loadStrategy(saved.strat); applyConfig(saved.config); $('style').value = saved.style; $('preset').value = [...$('preset').options].some((o) => o.value === saved.preset) ? saved.preset : 'mine'; $('presetDesc').textContent = saved.desc; updateWithdrawUI(); syncFormState(); }
+      finally { restoring = false; }
+    }
+    adjCtx.batches = adjustBatches(adjCtx);
+    adjCtx.fx = adjustFxReport(adjCtx);
+    adjCtx.status = checkStop ? 'stopped' : 'done';
+    logEvent('adjust', 'Ajustement sur ' + refServer() + ' : ' + adjCtx.done + ' simulation(s), ' + adjCtx.batches + ' batch(s), ' + adjCtx.fx.length + ' FX concernés', {});
+    renderEvaluation();
+  }
+  /** Les batchs gardent des copies des simulations : on y remet les résultats ajustés (version d'avant gardée). */
+  function adjustBatches(ctx) {
+    const byKey = new Map(evalList().filter((e) => ctx.keys.includes(e.key) && onRef(e)).map((e) => [e.key, e]));
+    if (!byKey.size) return 0;
+    const list = batchStore.get(); let n = 0;
+    for (const b of list) {
+      if (!b.entries || !b.entries.some((e) => byKey.has(e.key))) continue;
+      b.previous = { at: new Date().toISOString(), entries: b.entries };
+      b.entries = b.entries.map((e) => (byKey.has(e.key) ? Object.assign({}, byKey.get(e.key)) : e));
+      b.updatedAt = new Date().toISOString(); b.adjustedAt = b.updatedAt; n++;
+    }
+    if (n) batchStore.set(list);
+    return n;
+  }
+  /** FX dont des simulations ont été ajustées : résultat médian et part gagnante avant / après. */
+  function adjustFxReport(ctx) {
+    const med = (a) => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); return v.length ? (v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : NaN; };
+    const byKey = new Map(evalList().map((e) => [e.key, e])), out = [], l = fxList(); let changed = false;
+    for (const fx of l) {
+      const ks = (fx.keys || []).filter((k) => ctx.before.has(k) && byKey.get(k) && onRef(byKey.get(k)));
+      if (!ks.length) continue;
+      const all = (fx.keys || []).map((k) => byKey.get(k)).filter(Boolean);
+      const bef = all.map((e) => (ctx.before.has(e.key) ? ctx.before.get(e.key).r : e.adjusted ? e.adjusted.returnPct : e.returnPct)), aft = all.map((e) => e.returnPct);
+      const r = { id: fx.id, name: fx.name, pub: fxIsPub(fx), n: all.length, adj: ks.length, medB: med(bef), medA: med(aft), winB: bef.filter((v) => v > 0).length, winA: aft.filter((v) => v > 0).length };
+      r.worse = r.medA < r.medB - Math.max(1, Math.abs(r.medB) * 0.2) || r.winA < r.winB - Math.max(1, r.n * 0.1);
+      fx.adjust = { at: new Date().toISOString(), server: refServer(), before: { med: r.medB, wins: r.winB }, after: { med: r.medA, wins: r.winA }, n: r.n, worse: r.worse };
+      changed = true; out.push(r);
+    }
+    if (changed) setFxList(l);
+    return out.sort((a, b) => (b.pub - a.pub) || (b.worse - a.worse));
+  }
+  function adjBanner() {
+    const c = adjCtx; if (!c) return '';
+    const ref = '<label class="adj-ref">source de référence <input type="text" id="adjRef" value="' + esc(refServer()) + '" size="14" title="Nom du serveur MT5 de référence (celui du compte réel)"></label>';
+    if (c.status === 'run') return '<div class="banner info resim-banner"><span><span class="spinner"></span> Ajustement sur « ' + esc(refServer()) + ' » : ' + c.done + ' / ' + c.keys.length + ' simulation(s)…</span></div>';
+    const after = evalList().filter((e) => c.keys.includes(e.key) && onRef(e)), pc = (v) => (Number.isFinite(v) ? '<b class="' + cls(v) + '">' + signed(v, num1) + ' %</b>' : '—');
+    const med = (a) => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); return v.length ? (v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : NaN; };
+    const bR = after.map((e) => c.before.get(e.key).r), aR = after.map((e) => e.returnPct), flips = after.filter((e) => Math.sign(e.returnPct) !== Math.sign(c.before.get(e.key).r)).length;
+    let h = '<div class="banner ' + (c.wrong || c.failed.length ? 'warn' : 'ok') + ' resim-banner adj-banner"><div><b>🎯 Ajustement sur « ' + esc(refServer()) + ' » : ' + c.done + ' / ' + c.keys.length + ' simulation(s)' + (c.status === 'stopped' ? ' (arrêté avant la fin)' : '') + '.</b> ';
+    if (c.wrong) h += '<b>Arrêté : MT5 est connecté à « ' + esc(c.wrong) + ' ».</b> Connectez MT5 au compte réel (mot de passe investisseur) puis relancez. ';
+    else if (c.failed.length) h += c.failed.length + ' simulation(s) n\'ont pas pu être refaites (historique indisponible ?). ';
+    if (after.length) h += 'Résultat médian ' + pc(med(bR)) + ' → ' + pc(med(aR)) + ' · gagnantes ' + bR.filter((v) => v > 0).length + ' → ' + aR.filter((v) => v > 0).length + ' sur ' + after.length + (flips ? ' · <b>' + flips + ' changent de signe</b>' : '') + '. ';
+    h += (c.batches ? c.batches + ' batch(s) mis à jour (version d\'avant gardée). ' : '') + ref + '</div>';
+    if (c.fx && c.fx.length) {
+      h += '<div class="adj-fx"><b>FX concernés</b> — à refaire ou recontrôler (🩺 sur la carte du FX) si le résultat se dégrade :<table class="eval adj-table"><thead><tr><th class="l">FX</th><th>Simulations ajustées</th><th>Résultat médian</th><th>Gagnantes</th><th class="l"></th></tr></thead><tbody>' +
+        c.fx.map((r) => '<tr class="' + (r.worse ? 'adj-worse' : '') + '"><td class="l">' + (r.pub ? '⭐ ' : '') + esc(r.name) + '</td><td>' + r.adj + ' / ' + r.n + '</td><td>' + pc(r.medB) + ' → ' + pc(r.medA) + '</td><td>' + r.winB + ' → ' + r.winA + '</td><td class="l">' +
+          (r.worse ? (r.pub ? '⚠ <b>publié chez le client et dégradé</b> : à revoir' : '⚠ dégradé') : '✅ tient') + '</td></tr>').join('') + '</tbody></table></div>';
+    }
+    return h + '<div class="resim-acts"><button type="button" class="secondary small" id="adjClose">Fermer</button></div></div>';
+  }
+  $('evalAdjBtn').addEventListener('click', adjustAll);
+
+  // ---------- « 🧪 Robustesse » : la stratégie tient-elle si les mèches de minuit changent ? ----------
+  let robCtx = null; // { status, k, rows, v, maxPips, runs }
+  async function robustAll() {
+    if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
+    const shown = evalFiltered(evalList()).map((x) => x.e).filter((e) => e.strategy && e.config && !e.tag);
+    const sel = shown.filter((e) => barSel.has(e.key)), T = (sel.length ? sel : shown).slice(-40);
+    if (!T.length) return toast('Aucune simulation à tester.', false);
+    const runs = 6, maxPips = 8;
+    robCtx = { status: 'run', k: 0, n: T.length, rows: [], runs, maxPips, v: null };
+    renderEvaluation();
+    const saved = captureForm();
+    checkRunning = 'rob'; checkStop = false;
+    try {
+      for (let k = 0; k < T.length && !checkStop; k++) {
+        robCtx.k = k + 1; setRunLabel('Robustesse ' + (k + 1) + ' / ' + T.length);
+        if (!$('evalModal').hidden) renderEvaluation();
+        const c = await ctxOf(T[k]); if (!c) continue;
+        const pip = c.settings.pipSize || (c.settings.broker && c.settings.broker.spec ? F.broker.pipOf(c.settings.broker.spec) : F.backtest.pipSizeFor(c.settings.pair || ''));
+        const run = (bars) => { try { const r = c.settings.broker ? F.broker.runBrokerBacktest(bars, c.strat, c.settings, c.settings.broker) : F.backtest.runBacktest(bars, c.strat, c.settings); return r.stats.returnPct; } catch (err) { return NaN; } };
+        const base = run(c.bars), variants = [];
+        for (let j = 1; j <= runs; j++) { variants.push(run(F.broker.perturbRollover(c.bars, { pip, maxPips, seed: j * 7919 + k }))); if (j % 2 === 0) await new Promise((r) => setTimeout(r, 0)); }
+        robCtx.rows.push({ key: T[k].key, name: T[k].name, from: T[k].from, to: T[k].to, base, variants });
+      }
+    } finally {
+      checkRunning = ''; setRunLabel('');
+      restoring = true;
+      try { loadStrategy(saved.strat); applyConfig(saved.config); $('style').value = saved.style; $('preset').value = [...$('preset').options].some((o) => o.value === saved.preset) ? saved.preset : 'mine'; $('presetDesc').textContent = saved.desc; updateWithdrawUI(); syncFormState(); }
+      finally { restoring = false; }
+    }
+    robCtx.v = F.broker.robustVerdict(robCtx.rows);
+    robCtx.status = checkStop ? 'stopped' : 'done';
+    logEvent('robust', 'Robustesse : ' + (robCtx.v.score == null ? '—' : robCtx.v.score + ' %') + ' des simulations tiennent (' + robCtx.v.n + ')', {});
+    renderEvaluation();
+  }
+  const ROB_LEVEL = { ok: ['✅', 'Robuste', 'ok'], watch: ['🟠', 'Moyennement robuste', 'warn'], ko: ['🔴', 'Fragile', 'warn'], none: ['—', 'Pas de résultat', 'info'] };
+  function robBanner() {
+    const c = robCtx; if (!c) return '';
+    if (c.status === 'run') return '<div class="banner info resim-banner"><span><span class="spinner"></span> Robustesse : simulation ' + c.k + ' / ' + c.n + ', rejouée ' + c.runs + ' fois avec d\'autres mèches de minuit…</span></div>';
+    const v = c.v, L = ROB_LEVEL[v.level], pc = (x) => (Number.isFinite(x) ? '<b class="' + cls(x) + '">' + signed(x, num1) + ' %</b>' : '—');
+    let h = '<div class="banner ' + L[2] + ' resim-banner rob-banner"><div><b>🧪 ' + L[0] + ' ' + L[1] + (v.score != null ? ' : ' + v.score + ' % des simulations tiennent' : '') + '</b>' + (c.status === 'stopped' ? ' (arrêté avant la fin)' : '') +
+      '<br><span class="hint">Chaque simulation est rejouée ' + c.runs + ' fois avec des mèches différentes sur les bougies de minuit (rollover du courtier, jusqu\'à ' + c.maxPips + ' pips), comme entre un compte démo et un compte réel. Une simulation « tient » si son résultat ne change pas de signe et ne bouge pas de plus de 25 % (2 points au moins).</span></div>';
+    if (v.n) {
+      h += '<p>' + v.n + ' simulations · résultat médian ' + pc(v.medBase) + ', dans le pire cas ' + pc(v.medWorst) + ' · écart médian entre variantes ' + num1.format(v.medSpread) + ' pt · gagnantes ' + v.winsBase + ' → ' + v.winsWorst + ' dans le pire cas · ' + v.flips + ' changent de signe.</p>';
+      const bad = v.rows.filter((r) => r.fragile).sort((a, b) => b.spread - a.spread).slice(0, 12);
+      if (bad.length) h += '<table class="eval adj-table"><thead><tr><th class="l">Simulation fragile</th><th class="l">Période</th><th>Résultat</th><th>Variantes (min → max)</th></tr></thead><tbody>' +
+        bad.map((r) => '<tr class="adj-worse"><td class="l">' + esc(r.name) + '</td><td class="l">' + frDate(r.from) + ' → ' + frDate(r.to) + '</td><td>' + pc(r.base) + '</td><td>' + pc(r.lo) + ' → ' + pc(r.hi) + (r.flip ? ' · change de signe' : '') + '</td></tr>').join('') + '</tbody></table>';
+      if (v.level !== 'ok') h += '<p class="hint">Piste : une règle qui dépend des hauts et bas (ADX, ATR, Stochastique, plus haut / plus bas…) avec un seuil serré bascule selon la mèche de minuit. Testez une version sans ce filtre, ou avec un seuil moins serré, puis relancez ce test.</p>';
+    }
+    return h + '<div class="resim-acts"><button type="button" class="secondary small" id="robClose">Fermer</button></div></div>';
+  }
+  $('evalRobBtn').addEventListener('click', robustAll);
+  $('evalModal').addEventListener('click', (ev) => {
+    if (ev.target.id === 'adjClose') { adjCtx = null; renderEvaluation(); }
+    if (ev.target.id === 'robClose') { robCtx = null; renderEvaluation(); }
+  });
+  $('evalModal').addEventListener('change', (ev) => {
+    if (ev.target.id !== 'adjRef') return;
+    const v = ev.target.value.trim();
+    try { if (v && v !== 'FxPro-MT5') localStorage.setItem(REF_KEY, v); else localStorage.removeItem(REF_KEY); } catch (e) { /* ignoré */ }
+    renderEvaluation();
+  });
   $('evalModal').addEventListener('click', (ev) => {
     const id = ev.target.id;
     if (!resimCtx || !['resimKeep', 'resimUndo', 'resimDrop'].includes(id)) return;
@@ -6516,7 +6686,7 @@
     if (b.dataset.verBackResim != null) return backToVersion(+b.dataset.verBackResim, true);
     return backToVersion(+b.dataset.verBack, false);
   });
-  function addBatchBanner() { const h = batchBanner(); if (h) $('evalBody').insertAdjacentHTML('afterbegin', h); const r = resimBanner(); if (r) $('evalBody').insertAdjacentHTML('afterbegin', r); }
+  function addBatchBanner() { const h = batchBanner(); if (h) $('evalBody').insertAdjacentHTML('afterbegin', h); const r = resimBanner(); if (r) $('evalBody').insertAdjacentHTML('afterbegin', r); const a = adjBanner(); if (a) $('evalBody').insertAdjacentHTML('afterbegin', a); const q = robBanner(); if (q) $('evalBody').insertAdjacentHTML('afterbegin', q); }
   // ---------- Graphiques et recommandations (sur les simulations affichées) ----------
   let evalView = 'table';
   document.querySelectorAll('.eval-views [data-view]').forEach((b) => b.addEventListener('click', () => {
@@ -6664,10 +6834,11 @@
     if (x.from !== e.from || x.to !== e.to) parts.push(e.to < x.to ? 'raccourcie' : 'prolongée');
     if (x.capital && x.capital !== e.capital) parts.push('capital ' + money.format(x.capital) + ' → ' + money.format(e.capital));
     if (e.improved) parts.push('stratégie améliorée');
+    if (e.adjusted) parts.push('ajustée sur ' + (e.server || refServer()));
     return parts.join(', ') || 'relancée';
   }
   // ---------- Vérifier long terme / court terme sur les simulations affichées ----------
-  let evalMarkImproved = false;
+  let evalMarkImproved = false, evalAdjusting = false;
   let evalNoRecord = false, improveHtml = '', improveWhere = 'report'; // résultat d'amélioration : sous le rapport, ou dans le panneau de la sélection
   let evalTag = '', evalReplaceKey = '', checkRunning = '', checkStop = false, checkReport = '', checkStatusText = '', checkCurrentKey = '';
   const MONTH_CHOICES = [[1, '1 mois'], [2, '2 mois'], [3, '3 mois'], [6, '6 mois'], [12, '1 an'], [24, '2 ans']];

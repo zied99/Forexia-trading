@@ -241,5 +241,40 @@
     return { t: t, open: open, high: high, low: low, close: close, spread: spread };
   }
 
-  F.broker = { runBrokerBacktest, convFactor, swapNights, pipOf, unpackSub };
+  // ---------- Robustesse aux mèches du rollover ----------
+  /* Au changement de jour du courtier (bougie qui commence à 00:00, heure du serveur), le spread s'élargit et chaque
+   * courtier, voire chaque compte (démo / réel), y laisse une mèche différente : jusqu'à une dizaine de pips mesurés sur
+   * USD/JPY entre la démo et le réel FxPro. Les indicateurs qui lisent les hauts et bas (ADX, ATR, Stochastique…)
+   * en dépendent. On rejoue donc une simulation avec des mèches de minuit tirées au hasard, pour voir si elle tient. */
+  function rng(seed) { let x = (Number(seed) || 1) % 2147483647; if (x <= 0) x += 2147483646; return () => (x = (x * 16807) % 2147483647) / 2147483647; }
+  /** Copie des bougies dont celles de minuit (heure du serveur ; toutes en D1) ont un plus bas et un plus haut
+   *  repoussés de 0 à maxPips (le plus souvent peu, parfois beaucoup). Ouverture et clôture inchangées. */
+  function perturbRollover(bars, o) {
+    o = o || {};
+    const pip = o.pip || 0.0001, max = o.maxPips == null ? 8 : Number(o.maxPips), rnd = rng(o.seed), hour = o.hour == null ? 0 : o.hour;
+    return bars.map((b) => {
+      const h = b.t != null ? new Date(b.t * 1000).getUTCHours() : Number(String(b.date || '').slice(11, 13)) || 0;
+      if (h !== hour) return b;
+      const lo = rnd() < 0.7 ? rnd() * rnd() * max * pip : 0, hi = rnd() < 0.35 ? rnd() * rnd() * max * pip : 0;
+      if (!lo && !hi) return b;
+      return Object.assign({}, b, { low: b.low - lo, high: b.high + hi });
+    });
+  }
+  /** Verdict à partir de [{base: résultat %, variants: [résultats %]}] (une ligne par simulation). */
+  function robustVerdict(rows) {
+    const med = (a) => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); return v.length ? (v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : NaN; };
+    const per = rows.filter((r) => Number.isFinite(r.base) && r.variants.length).map((r) => {
+      const all = r.variants.filter(Number.isFinite), lo = Math.min(...all), hi = Math.max(...all);
+      const flip = all.some((v) => Math.sign(v) !== Math.sign(r.base) && Math.abs(v - r.base) > 0.5);
+      const tol = Math.max(2, Math.abs(r.base) * 0.25), wide = all.some((v) => Math.abs(v - r.base) > tol);
+      return Object.assign({}, r, { lo, hi, spread: hi - lo, flip, fragile: flip || wide, worst: Math.min(lo, r.base) });
+    });
+    const n = per.length, fragile = per.filter((r) => r.fragile).length, flips = per.filter((r) => r.flip).length;
+    const score = n ? Math.round(((n - fragile) / n) * 100) : null;
+    const winsBase = per.filter((r) => r.base > 0).length, winsWorst = per.filter((r) => r.lo > 0).length;
+    return { n, fragile, flips, score, level: score == null ? 'none' : score >= 80 ? 'ok' : score >= 50 ? 'watch' : 'ko',
+      medBase: med(per.map((r) => r.base)), medWorst: med(per.map((r) => r.lo)), medSpread: med(per.map((r) => r.spread)), winsBase, winsWorst, rows: per };
+  }
+
+  F.broker = { runBrokerBacktest, convFactor, swapNights, pipOf, unpackSub, perturbRollover, robustVerdict };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1344,3 +1344,13 @@ div.fx-trk { display: block; }
 .cmp-list { margin: 4px 0; padding-left: 20px; }
 .cmp-find input { max-width: 220px; }
 .modal-body:has(.cmp-table) { overflow-x: auto; }
+
+/* Ajuster / Robustesse */
+.adj-tag { background: rgba(245,158,11,.15); color: #b45309; border-radius: 6px; padding: 0 5px; }
+.adj-ref { font-size: 12px; margin-left: 6px; white-space: nowrap; }
+.adj-ref input { font-size: 12px; padding: 1px 4px; }
+.adj-fx { margin-top: 8px; width: 100%; }
+.adj-table { margin-top: 6px; font-size: 13px; }
+.adj-table tr.adj-worse td { background: rgba(239,68,68,.08); }
+.adj-banner, .rob-banner { flex-wrap: wrap; }
+.rob-banner p { margin: 6px 0 0; width: 100%; }

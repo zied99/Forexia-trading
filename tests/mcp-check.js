@@ -368,6 +368,16 @@ const SYN = { pair: 'EUR/USD', source: 'synthetic', dateFrom: '2019-01-01', date
     ok((await call('delete_withdraw_mechanic', { id: 'Excédent 50' })).deleted === 'Excédent 50');
     ok((await call('list_withdraw_mechanics', {})).length === n - 1);
   });
+  await test('robustness : mèches de minuit tirées au hasard, verdict', async () => {
+    const b = await call('run_batch', { strategy: { preset: 'ma' }, market: MK, n: 6, months: 9, yearFrom: 2008, yearTo: 2018, seed: 11, name: 'robustesse' });
+    const r = await call('robustness', { id: b.batch.id, runs: 3 });
+    ok(r.simulations === 6 && r.score >= 0 && r.score <= 100 && ['robuste', 'moyennement robuste', 'fragile'].includes(r.verdict) && Array.isArray(r.fragile), JSON.stringify(r).slice(0, 300));
+  });
+  await test('adjust_batch : déjà sur la référence / sans passerelle', async () => {
+    const b = (await call('list_batches', {})).find((x) => x.name === 'robustesse');
+    const r = await rpc('tools/call', { name: 'adjust_batch', arguments: { id: b.id } });
+    ok(r.result.isError && /FOREXIA_BRIDGE_TOKEN|passerelle/i.test(r.result.content[0].text), r.result.content[0].text.slice(0, 200));
+  });
   await test('forexia_sync sans passerelle : message clair', async () => {
     const r = await rpc('tools/call', { name: 'forexia_sync', arguments: {} });
     ok(r.result.isError && /FOREXIA_BRIDGE_TOKEN/.test(r.result.content[0].text));
