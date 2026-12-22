@@ -274,3 +274,14 @@ Après chaque outil qui crée, modifie ou supprime des données partagées (FX, 
 mécaniques de retrait, stratégies), le serveur les envoie aussitôt à la base de la passerelle : le champ `page` de la réponse
 le confirme. La page ouverte sur le PC les reprend dans la minute et les envoie au compte (téléphone). Les suppressions faites
 par l'agent sont inscrites comme celles de la page (`forexia.syncTomb`) : elles ne reviennent pas d'un autre appareil.
+
+## Exécuteur du suiveur (`suiveur.js`)
+
+Sur le PC de simulation, `demarrer-suiveur.bat` (racine du dépôt) lance `node mcp/suiveur.js`. Il exécute le suiveur des FX
+mis en avant quand la page admin le demande (onglet **🩺 Suiveur** : « Lancer maintenant », « 🩺 Contrôler » sur un plan,
+programmation par jours et heure) avec ce serveur MCP (`fx_tracker`, données et MT5 du PC), envoie l'état des plans à
+l'admin (`plan_status`) et crée les alertes selon les règles choisies : avis du suiveur qui se dégrade, baisse de l'indice,
+robustesse, contrôle impossible ; plans réels : pertes de suite, baisse en cours de route.
+Première fois : identifiant et mot de passe du compte admin (seul un jeton de session est gardé dans
+`%APPDATA%\Forexia\suiveur.json`). Ensuite `agent-gardien.ps1` le relance. Échange avec la page admin : table `user_kv`,
+clés `admin.tracker` (demandes, programmation, règles) et `admin.trackerWorker` (état de l'exécuteur, dernier contrôle).

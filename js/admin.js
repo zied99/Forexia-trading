@@ -342,7 +342,7 @@
   const trkSurv = (k) => { const i = Number(k && k.index); return !Number.isFinite(i) ? null : i >= 70 ? { cls: 'alive', icon: '🟢', label: 'Vivante', txt: 'elle fait encore ce qu\'elle faisait dans son socle' } : i >= 40 ? { cls: 'fragile', icon: '🟠', label: 'Fragile', txt: 'elle s\'écarte de son socle : à surveiller' } : { cls: 'dying', icon: '🔴', label: 'En train de mourir', txt: 'elle ne fait plus ce qu\'elle faisait dans son socle' }; };
   const TRK_MEANING = { ok: 'La stratégie se comporte comme dans son socle : rien à faire.', watch: 'La stratégie commence à s\'écarter de son socle : à surveiller, pas encore d\'action.', alert: 'Écart net avec le socle : envisager de retirer la mise en avant.', stop: 'La stratégie ne marche plus comme dans son socle : arrêt conseillé.' };
   function trackerBadge(k) {
-    if (!k) return '<span class="ad-badge">⚪ Non contrôlé</span><small>État inconnu : dans Forexia, fenêtre FX, « 🩺 Contrôler les FX mis en avant » (MT5 ouvert)</small>';
+    if (!k) return '<span class="ad-badge">⚪ Non contrôlé</span><small>État inconnu : bouton « 🩺 Contrôler » (exécuteur du PC de simulation, onglet 🩺 Suiveur) ou, dans Forexia, fenêtre FX « 🩺 Contrôler les FX mis en avant »</small>';
     if (k.error) return '<span class="ad-badge warn">contrôle impossible</span><small>' + esc(k.error) + '</small>';
     if (!k.ready) return '<span class="ad-badge">pas encore jugé</span>';
     const sv = trkSurv(k), cls = sv ? { alive: 'ok', fragile: 'warn', dying: 'bad' }[sv.cls] : '';
