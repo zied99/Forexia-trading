@@ -101,3 +101,7 @@
   .pv-det-acts .pv-btn { width: 100%; }
   .pv-input input { width: 120px; font-size: 22px; }
 }
+.pv-sum-top { position: relative; }
+.pv-fav { margin-left: auto; border: 0; background: none; font-size: 22px; line-height: 1; cursor: pointer; color: var(--pv-muted); padding: 0 2px; }
+.pv-fav.on { color: #d89b00; }
+.pv-cmp { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--pv-muted); cursor: pointer; margin-top: 4px; }

@@ -1,4 +1,4 @@
-@import url("planview.css?v=1.2.166");
+@import url("planview.css?v=1.2.167");
 :root {
   --pv-bg: #f5f3ee; --pv-panel: #ffffff; --pv-soft: #f1efe9; --pv-text: #13231f; --pv-muted: #5f6b67; --pv-border: #e4e0d6;
   --pv-accent: #0f6e56; --pv-accent-ink: #ffffff; --pv-accent-ink2: #0f6e56; --pv-accent-soft: #d5ece4;
@@ -185,3 +185,13 @@ button { font: inherit; }
 .cl-bar-labels small { font-weight: 600; font-size: 12.5px; color: var(--pv-muted); }
 .cl-bar-goal { text-align: right; } .cl-bar-goal small { color: var(--pv-accent-ink2) !important; font-size: 13.5px !important; font-weight: 800 !important; }
 .cl-bar-labels { min-height: 38px; }
+.cl-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin: 0 0 16px; }
+.cl-filters .cl-field { flex: 0 1 190px; min-width: 0; }
+.cl-filters select, .cl-filters input { font: inherit; font-size: 15px; color: var(--pv-text); background: var(--pv-panel); border: 1px solid var(--pv-border); border-radius: 10px; padding: 9px 12px; width: 100%; min-width: 0; }
+.cl-filters .pv-input input { border: 0; padding: 0; background: none; }
+.cl-check { white-space: nowrap; display: inline-flex; gap: 8px; align-items: center; font-size: 14px; padding: 10px 0; cursor: pointer; }
+.cl-cmpbar { position: sticky; bottom: 16px; z-index: 5; margin: 18px auto 0; width: fit-content; max-width: 100%; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--pv-panel); border: 1px solid var(--pv-border); border-radius: 14px; padding: 10px 14px; box-shadow: 0 8px 30px rgba(0, 0, 0, .15); }
+.cl-cmp-box { width: min(820px, 100%); max-height: 90vh; overflow: auto; }
+.cl-cmp th.l { text-align: left; font-weight: 600; }
+.cl-cmp td.cl-best { color: var(--pv-up); font-weight: 700; }
+@media (max-width: 700px) { .cl-filters .cl-field { flex: 1 1 100%; } }

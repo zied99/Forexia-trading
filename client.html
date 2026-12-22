@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="fr" data-version="1.2.166">
+<html lang="fr" data-version="1.2.167">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forexia — Plans d'investissement</title>
   <meta name="description" content="Choisissez vos plans d'investissement Forexia.">
-  <link rel="stylesheet" href="css/client.css?v=1.2.166">
+  <link rel="stylesheet" href="css/client.css?v=1.2.167">
 </head>
 <body>
   <header class="cl-top">
@@ -44,7 +44,9 @@
     <!-- plans -->
     <section id="clPlans" hidden>
       <div class="cl-intro"><h1>Plans disponibles</h1><p>Comparez les plans, ouvrez le détail pour simuler votre montant, puis choisissez-en un ou plusieurs pour composer votre portefeuille.</p></div>
+      <div class="cl-filters" id="clPlansBar"></div>
       <div class="cl-grid" id="clGrid"></div>
+      <div class="cl-cmpbar" id="clCmpBar" hidden></div>
     </section>
 
     <!-- portefeuille -->
@@ -79,6 +81,15 @@
     </div>
   </div>
   <!-- conseiller IA : prépare le contexte et l'ouvre dans ChatGPT, Claude… -->
+  <div class="cl-modal" id="clCmp" hidden>
+    <div class="cl-modal-bg" data-close></div>
+    <div class="cl-modal-box cl-cmp-box" role="dialog" aria-modal="true" aria-labelledby="clCmpTitle">
+      <h2 id="clCmpTitle">Comparer les plans</h2>
+      <div id="clCmpBody"></div>
+      <div class="cl-modal-acts"><button type="button" class="cl-ghost" data-close>Fermer</button></div>
+    </div>
+  </div>
+
   <div class="cl-modal" id="clAi" hidden>
     <div class="cl-modal-bg" data-close></div>
     <div class="cl-modal-box cl-ai-box" role="dialog" aria-modal="true" aria-labelledby="clAiTitle">
@@ -101,11 +112,11 @@
   </div>
   <div class="cl-toast" id="clToast" hidden></div>
 
-  <script src="js/indicators.js?v=1.2.166"></script>
-  <script src="js/confidence.js?v=1.2.166"></script>
-  <script src="js/fxcore.js?v=1.2.166"></script>
-  <script src="js/cloud.js?v=1.2.166"></script>
-  <script src="js/planview.js?v=1.2.166"></script>
-  <script src="js/client.js?v=1.2.166"></script>
+  <script src="js/indicators.js?v=1.2.167"></script>
+  <script src="js/confidence.js?v=1.2.167"></script>
+  <script src="js/fxcore.js?v=1.2.167"></script>
+  <script src="js/cloud.js?v=1.2.167"></script>
+  <script src="js/planview.js?v=1.2.167"></script>
+  <script src="js/client.js?v=1.2.167"></script>
 </body>
 </html>

@@ -59,11 +59,73 @@
     $('clNav').hidden = which === 'login';
     document.querySelectorAll('.cl-tab').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === which)));
   }
+  // réglages d'affichage du client (gardés sur cet appareil) : filtres, tri, favoris, comparaison
+  const VKEY = 'forexia.clientView';
+  const V = Object.assign({ budget: '', dur: 'all', risk: 'all', sort: 'gain', favOnly: false, favs: [], cmp: [], fstate: 'all', fsort: 'date', showDone: false },
+    (() => { try { return JSON.parse(localStorage.getItem(VKEY)) || {}; } catch (e) { return {}; } })());
+  const saveV = () => { try { localStorage.setItem(VKEY, JSON.stringify(V)); } catch (e) { /* ignoré */ } };
+  const opt = (v, cur, label) => '<option value="' + PV.esc(v) + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + label + '</option>';
+  function shownPlans() {
+    const b = Number(V.budget) || 0;
+    const L = plans.filter((p) => (!b || p.minCapital <= b) && (V.risk === 'all' || p.risk.note <= Number(V.risk)) &&
+      (V.dur === 'all' || (V.dur === 's' ? p.recoMonths <= 6 : V.dur === 'm' ? p.recoMonths > 6 && p.recoMonths <= 12 : p.recoMonths > 12)) && (!V.favOnly || V.favs.includes(p.fxId)));
+    const by = { gain: (a, c) => c.oneYear.usual - a.oneYear.usual, risk: (a, c) => a.risk.note - c.risk.note, conf: (a, c) => c.confidence.score - a.confidence.score,
+      min: (a, c) => a.minCapital - c.minCapital, dur: (a, c) => a.recoMonths - c.recoMonths }[V.sort];
+    return by ? L.slice().sort(by) : L;
+  }
   function renderPlans() {
     const chosen = new Set(folio().map((x) => x.planId));
-    $('clGrid').innerHTML = plans.length ? plans.map((p) => PV.summaryHtml(p, { chosen: !PREVIEW && chosen.has(p.fxId) })).join('')
-      : '<div class="cl-empty"><b>Aucun plan disponible pour le moment.</b><br>' + (PREVIEW ? 'Dans Forexia, ouvrez « 💼 FX » et cliquez « ⭐ Mettre en avant » sur un FX.' : 'Revenez bientôt : de nouveaux plans seront proposés.') + '</div>';
+    V.cmp = V.cmp.filter((id) => plans.some((p) => p.fxId === id));
+    if (plans.length > 1) {
+      $('clPlansBar').innerHTML = '<label class="cl-field">Mon budget<span class="pv-input"><input type="number" min="0" step="50" data-cv="budget" value="' + PV.esc(V.budget) + '" placeholder="tous"><b>€</b></span></label>' +
+        '<label class="cl-field">Durée<select data-cv="dur">' + opt('all', V.dur, 'Toutes') + opt('s', V.dur, '6 mois ou moins') + opt('m', V.dur, '6 mois à 1 an') + opt('l', V.dur, 'Plus d\'un an') + '</select></label>' +
+        '<label class="cl-field">Risque<select data-cv="risk">' + opt('all', V.risk, 'Tous') + opt('2', V.risk, 'Faible (jusqu\'à 2/7)') + opt('4', V.risk, 'Modéré (jusqu\'à 4/7)') + opt('5', V.risk, 'Jusqu\'à 5/7') + '</select></label>' +
+        '<label class="cl-field">Trier par<select data-cv="sort">' + opt('gain', V.sort, 'Gain en un an') + opt('risk', V.sort, 'Risque le plus faible') + opt('conf', V.sort, 'Confiance') + opt('min', V.sort, 'Montant minimum') + opt('dur', V.sort, 'Durée la plus courte') + '</select></label>' +
+        '<label class="cl-check"><input type="checkbox" data-cv="favOnly"' + (V.favOnly ? ' checked' : '') + '> ★ Mes favoris</label>';
+    } else $('clPlansBar').innerHTML = '';
+    const L = shownPlans();
+    $('clGrid').innerHTML = !plans.length ? '<div class="cl-empty"><b>Aucun plan disponible pour le moment.</b><br>' + (PREVIEW ? 'Dans Forexia, ouvrez « 💼 FX » et cliquez « ⭐ Mettre en avant » sur un FX.' : 'Revenez bientôt : de nouveaux plans seront proposés.') + '</div>'
+      : !L.length ? '<div class="cl-empty"><b>Aucun plan ne correspond à vos critères.</b><br><button type="button" class="cl-link" id="clResetF">Effacer les filtres</button></div>'
+      : L.map((p) => PV.summaryHtml(p, { chosen: !PREVIEW && chosen.has(p.fxId), fav: V.favs.includes(p.fxId), cmp: plans.length > 1 ? V.cmp.includes(p.fxId) : null })).join('');
+    const n = V.cmp.length;
+    $('clCmpBar').hidden = !n;
+    $('clCmpBar').innerHTML = n ? '<span>' + n + ' plan(s) à comparer' + (n < 2 ? ' : cochez-en un autre' : '') + '</span><button type="button" class="cl-primary small" id="clCmpGo"' + (n < 2 ? ' disabled' : '') + '>Comparer</button><button type="button" class="cl-ghost small" id="clCmpClear">Vider</button>' : '';
   }
+  function openCompare() {
+    const L = V.cmp.map((id) => plans.find((p) => p.fxId === id)).filter(Boolean);
+    if (L.length < 2) return;
+    const end = (p) => (p.withWithdrawal ? p.withWithdrawal.total : p.withoutWithdrawal ? p.withoutWithdrawal.usual : null);
+    const best = (f, low) => { const v = L.map(f).filter((x) => x != null); return v.length ? (low ? Math.min(...v) : Math.max(...v)) : null; };
+    const row = (label, f, fmt, low) => { const b = best(f, low); return '<tr><th class="l">' + label + '</th>' + L.map((p) => { const v = f(p); return '<td' + (v != null && v === b && new Set(L.map(f)).size > 1 ? ' class="cl-best"' : '') + '>' + (v == null ? '—' : fmt(v, p)) + '</td>'; }).join('') + '</tr>'; };
+    const pct = (v) => PV.gainPct(v);
+    $('clCmpBody').innerHTML = '<div class="cl-table-wrap"><table class="cl-table cl-cmp"><thead><tr><th></th>' + L.map((p) => '<th>' + PV.esc(p.title) + '</th>').join('') + '</tr></thead><tbody>' +
+      row('Dès', (p) => p.minCapital, (v) => PV.money.format(v), true) +
+      row('Durée conseillée', (p) => p.recoMonths, (v) => PV.months(v), true) +
+      row('En un an, le plus souvent', (p) => p.oneYear.usual, pct) +
+      row('En un an, année difficile', (p) => p.oneYear.bad, pct) +
+      row('À la fin, le plus souvent', end, pct) +
+      row('Risque', (p) => p.risk.note, (v) => v + '/7', true) +
+      row('Baisse habituelle en cours de route', (p) => (p.risk.usualDip != null ? Math.abs(p.risk.usualDip) : null), (v) => '−' + PV.num1.format(v) + ' %', true) +
+      row('Confiance', (p) => p.confidence.score, (v) => v + ' %') +
+      row('Retraits en cours de plan', (p) => (p.withdrawal && p.withdrawal.possible ? 1 : 0), (v) => (v ? 'oui' : 'non')) +
+      '</tbody></table></div><p class="cl-hint">En vert : le meilleur de la ligne. Estimations issues de simulations sur des périodes passées, sans garantie pour l\'avenir.</p>';
+    $('clCmp').hidden = false;
+  }
+  $('clPlansBar').addEventListener('change', (ev) => {
+    const f = ev.target.closest('[data-cv]'); if (!f) return;
+    V[f.dataset.cv] = f.type === 'checkbox' ? f.checked : f.value; saveV(); renderPlans();
+  });
+  $('clCmpBar').addEventListener('click', (ev) => {
+    if (ev.target.id === 'clCmpGo') openCompare();
+    if (ev.target.id === 'clCmpClear') { V.cmp = []; saveV(); renderPlans(); }
+  });
+  $('clCmp').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) $('clCmp').hidden = true; });
+  $('clGrid').addEventListener('change', (ev) => {
+    const c = ev.target.closest('[data-pv-cmp]'); if (!c) return;
+    const id = c.dataset.pvCmp;
+    if (c.checked && V.cmp.length >= 3) { c.checked = false; return toast('3 plans au plus dans la comparaison.'); }
+    V.cmp = c.checked ? V.cmp.concat(id) : V.cmp.filter((x) => x !== id); saveV(); renderPlans();
+  });
   let detailId = null;
   function renderDetail() {
     const p = plans.find((x) => x.fxId === detailId);
@@ -241,7 +303,18 @@
     const L = folio(), byId = new Map(plans.map((p) => [p.fxId, p]));
     if (!L.length) { $('clFolio').innerHTML = '<div class="cl-intro"><h1>Mon portefeuille</h1></div><div class="cl-empty"><b>Votre portefeuille est vide.</b><br>Choisissez un plan dans « Plans disponibles ».</div>'; return; }
     let tot = 0, totEnd = 0, totY1 = 0, live = 0, liveN = 0;
-    const rows = L.map((x) => {
+    const stateOf = (x) => { const a = actOf(x); if (!a) return 'idle'; if (a.desired === 'stop' && a.status === 'arrêté') return 'done'; if (!a.machine_id || a.status === 'refusé') return 'wait'; return 'run'; };
+    const progOf = (x) => { const a = actOf(x); const g = a && a.machine_id ? progressOf(a, seriesOf(a, snapsBy[a.machine_id])) : null; return g ? g.pct : -1; };
+    const counts = { idle: 0, wait: 0, run: 0, done: 0 }; L.forEach((x) => { counts[stateOf(x)]++; });
+    let LL = L.filter((x) => { const st = stateOf(x); if (st === 'done' && !V.showDone && V.fstate !== 'done') return false; return V.fstate === 'all' || st === V.fstate; });
+    if (V.fsort === 'amount') LL = LL.slice().sort((a, b) => b.amount - a.amount);
+    else if (V.fsort === 'progress') LL = LL.slice().sort((a, b) => progOf(b) - progOf(a));
+    else if (V.fsort === 'name') LL = LL.slice().sort((a, b) => String((byId.get(a.planId) || a.plan).title).localeCompare(String((byId.get(b.planId) || b.plan).title), 'fr'));
+    else LL = LL.slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const bar = L.length > 1 || counts.done ? '<div class="cl-filters"><label class="cl-field">Afficher<select data-fv="fstate">' + opt('all', V.fstate, 'Tous') + opt('run', V.fstate, 'En cours (' + counts.run + ')') + opt('wait', V.fstate, 'En attente de validation (' + counts.wait + ')') + opt('idle', V.fstate, 'Pas encore activés (' + counts.idle + ')') + opt('done', V.fstate, 'Terminés (' + counts.done + ')') + '</select></label>' +
+      '<label class="cl-field">Trier par<select data-fv="fsort">' + opt('date', V.fsort, 'Ajout le plus récent') + opt('progress', V.fsort, 'Avancement') + opt('amount', V.fsort, 'Montant') + opt('name', V.fsort, 'Nom') + '</select></label>' +
+      (counts.done && V.fstate === 'all' ? '<label class="cl-check"><input type="checkbox" data-fv="showDone"' + (V.showDone ? ' checked' : '') + '> Afficher les plans terminés (' + counts.done + ')</label>' : '') + '</div>' : '';
+    const rows = LL.map((x) => {
       const p = byId.get(x.planId) || x.plan, end = p.withWithdrawal ? p.withWithdrawal.total : p.withoutWithdrawal ? p.withoutWithdrawal.usual : 100;
       tot += x.amount; totEnd += (x.amount * end) / 100; totY1 += (x.amount * p.oneYear.usual) / 100;
       const a = actOf(x);
@@ -278,7 +351,7 @@
     $('clFolio').innerHTML = '<div class="cl-intro"><h1>Mon portefeuille</h1><p>Les plans que vous avez choisis. « Activer » lance le robot du plan sur votre machine de trading ; il démarre dès que les conditions sont réunies.</p></div>' +
       (liveErr ? '<p class="cl-warn">' + PV.esc(liveErr) + '</p>' : '') +
       '<div class="cl-sum"><div><span>Montant total</span><b>' + PV.money.format(tot) + '</b></div>' + (liveN ? '<div><span>Plans en cours</span><b>' + liveN + '</b><small>avancement moyen ' + Math.round(live / liveN) + ' % de l\'objectif</small></div>' : '') + '<div><span>Au bout d\'un an</span><b>' + PV.money.format(totY1) + '</b><small>le plus souvent</small></div><div><span>À la fin des périodes recommandées</span><b>' + PV.money.format(totEnd) + '</b><small>le plus souvent, retraits compris</small></div><div><span>Plans</span><b>' + L.length + '</b></div></div>' +
-      '<div class="cl-table-wrap"><table class="cl-table"><thead><tr><th class="l">Plan</th><th>Montant</th><th class="l">État</th><th>Avancement</th><th>Période</th><th>Au bout d\'un an</th><th>À la fin</th><th>Risque</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      bar + (!LL.length ? '<div class="cl-empty">Aucun plan dans cette sélection.</div>' : '<div class="cl-table-wrap"><table class="cl-table"><thead><tr><th class="l">Plan</th><th>Montant</th><th class="l">État</th><th>Avancement</th><th>Période</th><th>Au bout d\'un an</th><th>À la fin</th><th>Risque</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>') +
       '<p class="pv-legal">Estimations issues de simulations sur des périodes passées, sans garantie pour l\'avenir.</p>';
   }
   async function go(v) {
@@ -344,6 +417,9 @@
   $('clDetailBody').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.dataset && ev.target.dataset.pvAmount) ev.target.blur(); });
   $('clDetail').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) closeDetail(); });
   function onChoose(ev) {
+    if (ev.target.id === 'clResetF') { Object.assign(V, { budget: '', dur: 'all', risk: 'all', favOnly: false }); saveV(); return renderPlans(); }
+    const fv = ev.target.closest('[data-pv-fav]');
+    if (fv) { const id = fv.dataset.pvFav; V.favs = V.favs.includes(id) ? V.favs.filter((x) => x !== id) : V.favs.concat(id); saveV(); return renderPlans(); }
     const o = ev.target.closest('[data-pv-open]');
     if (o) return openDetail(o.dataset.pvOpen);
     const b = ev.target.closest('[data-pv-choose]');
@@ -370,6 +446,10 @@
   });
   $('clChoose').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) { $('clChoose').hidden = true; choosing = null; } });
   document.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape') return; if (!$('clAi').hidden) { $('clAi').hidden = true; } else if (!$('clActivate').hidden) { $('clActivate').hidden = true; activating = null; } else if (!$('clChoose').hidden) { $('clChoose').hidden = true; choosing = null; } else if (!$('clDetail').hidden) closeDetail(); });
+  $('clFolio').addEventListener('change', (ev) => {
+    const f = ev.target.closest('[data-fv]'); if (!f) return;
+    V[f.dataset.fv] = f.type === 'checkbox' ? f.checked : f.value; saveV(); renderFolio();
+  });
   $('clFolio').addEventListener('click', async (ev) => {
     const sq = ev.target.closest('[data-stopreq]');
     if (sq) { const a = acts.find((y) => y.id === sq.dataset.stopreq); if (a) askStop(a); return; }

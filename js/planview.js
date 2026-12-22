@@ -26,7 +26,8 @@
     opts = opts || {};
     const y = p.oneYear;
     return '<article class="pv-sum" data-plan="' + esc(p.fxId) + '">' +
-      '<div class="pv-sum-top"><h3>' + esc(p.title) + '</h3>' + (opts.chosen ? '<span class="pv-tag">✓ Dans votre portefeuille</span>' : '') + '</div>' +
+      '<div class="pv-sum-top"><h3>' + esc(p.title) + '</h3>' + (opts.chosen ? '<span class="pv-tag">✓ Dans votre portefeuille</span>' : '') +
+      (opts.fav != null ? '<button type="button" class="pv-fav' + (opts.fav ? ' on' : '') + '" data-pv-fav="' + esc(p.fxId) + '" aria-pressed="' + !!opts.fav + '" title="' + (opts.fav ? 'Retirer des favoris' : 'Ajouter aux favoris') + '">' + (opts.fav ? '★' : '☆') + '</button>' : '') + '</div>' +
       (p.pitch ? '<p class="pv-pitch">' + esc(p.pitch) + '</p>' : '') +
       '<div class="pv-sum-main"><span class="pv-big ' + tone(y.usual) + '">' + gainPct(y.usual) + '</span><span class="pv-big-l">en un an, le plus souvent</span></div>' +
       '<ul class="pv-facts">' +
@@ -35,7 +36,8 @@
       '<li><span>Risque</span><b>' + riskDots(p.risk.note) + p.risk.note + '/7</b></li>' +
       '<li><span>Confiance</span><b>' + p.confidence.score + ' %</b></li></ul>' +
       '<div class="pv-sum-acts"><button type="button" class="pv-btn ghost" data-pv-open="' + esc(p.fxId) + '">Voir le détail</button>' +
-      '<button type="button" class="pv-btn" data-pv-choose="' + esc(p.fxId) + '">Choisir ce plan</button></div></article>';
+      '<button type="button" class="pv-btn" data-pv-choose="' + esc(p.fxId) + '">Choisir ce plan</button></div>' +
+      (opts.cmp != null ? '<label class="pv-cmp"><input type="checkbox" data-pv-cmp="' + esc(p.fxId) + '"' + (opts.cmp ? ' checked' : '') + '> Comparer</label>' : '') + '</article>';
   }
 
   /** Le détail du plan pour un montant. opts = {preview, chosen} */
