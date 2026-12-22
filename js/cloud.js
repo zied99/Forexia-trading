@@ -144,6 +144,7 @@
     async addEvent(type, summary, data) { await rest('POST', 'events', [{ type: type, summary: String(summary || '').slice(0, 500), data: data === undefined ? null : data }], 'return=minimal'); },
     async listEvents(limit) { return rest('GET', 'events?select=at,type,summary,data&order=id.desc&limit=' + (limit || 300)); },
     // données de Forexia, une ligne par clé (table user_kv)
+    async getKv(key) { const r = await rest('GET', 'user_kv?select=data,updated_at&key=eq.' + enc(key)); return r && r[0] ? { data: r[0].data, updatedAt: r[0].updated_at } : null; },
     async listKv() { return rest('GET', 'user_kv?select=key,data,updated_at'); },
     async putKv(key, data, updatedAt) { await rest('POST', 'user_kv?on_conflict=owner,key', [{ key: key, data: data, updated_at: updatedAt || now() }], 'resolution=merge-duplicates,return=minimal'); },
     async getSettingsLite() { const r = await rest('GET', 'settings?select=lastRun:data->lastRun'); return r.length ? r[0] : {}; },

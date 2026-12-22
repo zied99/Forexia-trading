@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="fr" data-version="1.2.164">
+<html lang="fr" data-version="1.2.165">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forexia — Administration</title>
   <meta name="description" content="Suivi des machines de trading Forexia (agent MT5).">
   <meta name="robots" content="noindex">
-  <link rel="stylesheet" href="css/client.css?v=1.2.164">
-  <link rel="stylesheet" href="css/admin.css?v=1.2.164">
+  <link rel="stylesheet" href="css/client.css?v=1.2.165">
+  <link rel="stylesheet" href="css/admin.css?v=1.2.165">
 </head>
 <body class="ad">
   <header class="cl-top">
@@ -16,6 +16,7 @@
       <button type="button" class="cl-tab" data-view="overview" aria-pressed="true">Vue d'ensemble</button>
       <button type="button" class="cl-tab" data-view="ops" aria-pressed="false">Opérations</button>
       <button type="button" class="cl-tab" data-view="plans" aria-pressed="false">Plans publiés</button>
+      <button type="button" class="cl-tab" data-view="tracker" aria-pressed="false">🩺 Suiveur</button>
       <button type="button" class="cl-tab" data-view="alerts" aria-pressed="false">🔔 Alertes <span class="cl-count" id="adAlCount" hidden>0</span></button>
       <button type="button" class="cl-tab" data-view="doc" aria-pressed="false">Documentation</button>
     </nav>
@@ -45,6 +46,7 @@
     <section id="adOps" hidden></section>
     <section id="adPlans" hidden></section>
     <section id="adAlerts" hidden></section>
+    <section id="adTracker" hidden></section>
     <section id="adDoc" class="ad-doc" hidden>
       <div class="cl-intro"><h1>Documentation</h1><p>Brancher un PC de trading, ajouter un compte MT5, régler et dépanner. Chaque compte MT5 = un MT5 installé + un agent + un Pilote, et apparaît comme une machine dans la vue d'ensemble.</p></div>
 
@@ -222,7 +224,7 @@ PC de trading :   Agent Forexia (un par MT5)  ─►  Pilote (EA ForexiaPilote) 
   </div>
   <div class="cl-toast" id="adToast" hidden></div>
 
-  <script src="js/cloud.js?v=1.2.164"></script>
-  <script src="js/admin.js?v=1.2.164"></script>
+  <script src="js/cloud.js?v=1.2.165"></script>
+  <script src="js/admin.js?v=1.2.165"></script>
 </body>
 </html>

@@ -154,3 +154,10 @@
 .ad-trk-why { color: inherit !important; font-weight: 600; }
 .ad-upd { display: inline-flex; flex-direction: column; gap: 2px; align-self: center; margin-left: 8px; }
 .ad-upd small { color: var(--pv-muted, #888); font-size: 12px; max-width: 280px; }
+.ad-trk h2 { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ad-trk h3 { margin: 18px 0 8px; font-size: 15px; }
+.ad-trk-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+.ad-day { display: inline-flex; gap: 4px; align-items: center; padding: 4px 8px; border: 1px solid var(--pv-line, #ddd); border-radius: 8px; cursor: pointer; }
+.ad-trk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 16px; align-items: end; margin-bottom: 10px; }
+.ad-trk .cl-field input, .ad-trk .cl-field select { width: 100%; padding: 8px 10px; border: 1px solid var(--pv-line, #d9d6cc); border-radius: 8px; font: inherit; background: var(--pv-card, #fff); color: inherit; }
+.ad-trk .cl-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }

@@ -62,6 +62,7 @@
     $('adPlans').hidden = which !== 'plans';
     $('adDoc').hidden = which !== 'doc';
     $('adAlerts').hidden = which !== 'alerts';
+    $('adTracker').hidden = which !== 'tracker';
     $('adNav').hidden = which === 'login';
     $('adUser').hidden = which === 'login';
     document.querySelectorAll('.cl-tab').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === which)));
@@ -354,6 +355,7 @@
   function planActsHtml(id, compact) {
     const r = (myPlans || []).find((x) => x.id === id), n = liveOf(id).length, pub = !r || r.published;
     return '<div class="ad-ctl' + (compact ? ' ad-ctl-left' : '') + '">' + (compact ? '' : '<a class="cl-ghost small" href="client.html" target="_blank" rel="noopener">Voir</a>') +
+      '<button type="button" class="cl-ghost small" data-trk="' + esc(id) + '" title="L\'exécuteur du suiveur (PC de simulation) contrôle ce plan dans la minute">🩺 Contrôler</button>' +
       '<button type="button" class="cl-ghost small" data-pact="feature|' + esc(id) + '">' + (pub ? 'Retirer la mise en avant' : 'Remettre en avant') + '</button>' +
       (n ? '<button type="button" class="cl-ghost small ad-danger" data-pact="stopall|' + esc(id) + '">Arrêter les ' + n + ' plan(s) en cours</button>' : '') +
       '<button type="button" class="cl-ghost small ad-danger" data-pact="delete|' + esc(id) + '">Supprimer</button></div>';
@@ -440,6 +442,88 @@
   });
   renderDocCmds();
 
+  // ---------- suiveur automatique (exécuteur du PC de simulation, mcp/suiveur.js) ----------
+  const TRK_CTL = 'admin.tracker', TRK_WK = 'admin.trackerWorker';
+  const TRK_RULES = { minLevel: 'alert', drop: 15, below: 40, robust: 80, errors: true, losses: 3, ddPct: 70 };
+  const DAYS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+  let trkCtl = null, trkWk = null, trkErr = '';
+  async function loadTracker() {
+    try { const [c, w] = await Promise.all([C.getKv(TRK_CTL), C.getKv(TRK_WK)]); trkCtl = (c && c.data) || {}; trkWk = (w && w.data) || null; trkErr = ''; }
+    catch (e) { if (e.code === 'auth') throw e; trkErr = e.message; trkCtl = trkCtl || {}; }
+  }
+  async function saveCtl(patch) {
+    const cur = ((await C.getKv(TRK_CTL)) || {}).data || {};
+    trkCtl = Object.assign({}, cur, patch);
+    await C.putKv(TRK_CTL, trkCtl);
+  }
+  async function trackerRequest(ids) {
+    await saveCtl({ request: { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(), ids: ids || null } });
+    toast(ids ? 'Contrôle demandé : l\'exécuteur le lance dans la minute.' : 'Suiveur demandé pour tous les plans mis en avant : l\'exécuteur le lance dans la minute.');
+    renderTracker(); if (view === 'plans') renderPlans();
+  }
+  const wkOnline = () => trkWk && trkWk.seenAt && Date.now() - new Date(trkWk.seenAt).getTime() < 3 * 60e3;
+  function renderTracker() {
+    const c = trkCtl || {}, sc = Object.assign({ on: false, days: [1, 2, 3, 4, 5], time: '07:15' }, c.schedule || {}), R = Object.assign({}, TRK_RULES, c.rules || {}), w = trkWk, L = w && w.last;
+    const pend = c.request && (!w || w.lastRequest !== c.request.id);
+    let h = '<div class="cl-intro"><h1>🩺 Suiveur automatique</h1><p>Le suiveur vérifie que la stratégie de chaque plan mis en avant fait encore ce qu\'elle faisait dans son socle. Il tourne sur le <b>PC de simulation</b> (données et MT5), par l\'<b>exécuteur</b> (<code>demarrer-suiveur.bat</code>) : lancez-le d\'ici, programmez-le, et choisissez quand être alerté.</p></div>';
+    if (trkErr) h += '<p class="cl-warn">' + esc(trkErr) + '</p>';
+    // état de l'exécuteur
+    h += '<article class="ad-card ad-trk"><h2>Exécuteur ' + (wkOnline() ? '<span class="ad-badge ok">en ligne</span>' : w ? '<span class="ad-badge bad">hors ligne</span>' : '<span class="ad-badge">jamais vu</span>') + '</h2>';
+    if (w) h += '<p class="ad-muted">PC ' + esc(w.host || '?') + ' · version ' + esc(w.version || '?') + ' · vu ' + ago(w.seenAt) + (w.nextRun ? ' · prochain contrôle programmé : <b>' + fdate(w.nextRun) + '</b>' : '') + '</p>';
+    if (!wkOnline()) h += '<p class="cl-warn">' + (w ? 'L\'exécuteur ne répond plus : le PC de simulation est-il allumé ? Le gardien le relance toutes les 5 minutes.' : 'Pas encore installé : sur le PC de simulation, <code>git pull</code> puis double-clic sur <code>demarrer-suiveur.bat</code> (dossier C:\\Forexia-trading), e-mail et mot de passe de ce compte admin (une seule fois). Le gardien le relance ensuite tout seul.') + '</p>';
+    if (w && w.running) h += '<p><b>⏳ Contrôle en cours</b> (' + esc(w.running.why) + ', depuis ' + ago(w.running.since) + ')…</p>';
+    else if (pend) h += '<p><b>⏳ Demande envoyée ' + ago(c.request.at) + '</b> : en attente de l\'exécuteur' + (wkOnline() ? ' (moins d\'une minute)' : '') + '.</p>';
+    h += '<div class="ad-ctl ad-ctl-left"><button type="button" class="cl-primary" id="trkRun">🩺 Lancer maintenant (tous les plans mis en avant)</button></div>';
+    if (L) {
+      h += '<h3>Dernier contrôle : ' + fdate(L.at) + ' <span class="ad-muted">(' + esc(L.why || '') + (L.secs != null ? ', ' + L.secs + ' s' : '') + ')</span> ' + (L.ok ? '<span class="ad-badge ok">réussi</span>' : '<span class="ad-badge bad">échec</span>') + '</h3>';
+      if (!L.ok) h += '<p class="cl-warn">' + esc(L.error || '') + '</p>';
+      else if (!L.results || !L.results.length) h += '<p class="ad-muted">' + esc(L.note || 'Aucun FX contrôlé.') + '</p>';
+      else h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan</th><th class="l">Statut</th><th class="l">Avis du suiveur</th><th>Indice</th><th></th></tr></thead><tbody>' +
+        L.results.map((r) => '<tr><td class="l"><b>' + esc(planTitle(r.id) !== r.id ? planTitle(r.id) : r.name || r.id) + '</b></td><td class="l">' + (r.error ? '<span class="ad-badge warn">contrôle impossible</span><small>' + esc(r.error) + '</small>' : esc(r.status || '—')) + '</td><td class="l">' + esc(r.level || '') + (r.since && !/Normal/.test(r.level || '') ? '<small>depuis ' + esc(r.since) + '</small>' : '') + '</td><td>' + (r.index != null ? r.index : '—') + '</td>' +
+          '<td><button type="button" class="cl-ghost small" data-trk="' + esc(r.id) + '">Recontrôler</button></td></tr>').join('') + '</tbody></table></div>' + (L.alerts ? '<p class="ad-muted">' + L.alerts + ' alerte(s) créée(s) : onglet 🔔 Alertes.</p>' : '');
+    }
+    h += '</article>';
+    // programmation
+    h += '<article class="ad-card ad-trk"><h2>Programmation</h2><label class="ad-gen-check"><input type="checkbox" id="trkOn"' + (sc.on ? ' checked' : '') + '> Contrôler automatiquement tous les plans mis en avant</label>' +
+      '<div class="ad-trk-row"><span>Jours :</span>' + DAYS.map((d, i) => '<label class="ad-day"><input type="checkbox" data-day="' + (i + 1) + '"' + (sc.days.map(Number).includes(i + 1) ? ' checked' : '') + '>' + d + '</label>').join('') + '</div>' +
+      '<div class="ad-trk-row"><label class="cl-field">Heure (heure du PC de simulation)<input type="time" id="trkTime" value="' + esc(sc.time) + '"></label></div>' +
+      '<p class="ad-muted">Conseil : un contrôle par jour ouvré, tôt le matin (les bougies de la veille sont closes). Le PC de simulation doit être allumé à cette heure ; sinon le contrôle est fait dès son retour dans la journée.</p>' +
+      '<button type="button" class="cl-primary small" id="trkSchedSave">Enregistrer la programmation</button></article>';
+    // règles d'alerte
+    const sel = (v) => ['watch', 'alert', 'stop'].map((k) => '<option value="' + k + '"' + (v === k ? ' selected' : '') + '>' + { watch: '👀 Surveillance ou pire', alert: '🚨 Alerte ou pire', stop: '⏹ Arrêt conseillé seulement' }[k] + '</option>').join('');
+    const nb = (id, v, hint) => '<label class="cl-field">' + hint + '<input type="number" min="0" step="1" id="' + id + '" value="' + esc(v) + '"></label>';
+    h += '<article class="ad-card ad-trk"><h2>Règles d\'alerte</h2><p class="ad-muted">Les alertes arrivent dans l\'onglet 🔔 Alertes et par e-mail si activé. 0 = règle désactivée. Une même alerte n\'est jamais envoyée deux fois.</p>' +
+      '<h3>Stratégie (suiveur)</h3><div class="ad-trk-grid"><label class="cl-field">Alerter quand l\'avis du suiveur passe à<select id="trkMin">' + sel(R.minLevel) + '</select></label>' +
+      nb('trkDrop', R.drop, 'Baisse de l\'indice d\'au moins (points, d\'un contrôle au suivant)') + nb('trkBelow', R.below, 'Indice qui passe sous') + nb('trkRob', R.robust, 'Robustesse (mèches de minuit) sous (%)') +
+      '<label class="ad-gen-check"><input type="checkbox" id="trkErrOn"' + (R.errors ? ' checked' : '') + '> Signaler un contrôle impossible (MT5 fermé, données manquantes…)</label></div>' +
+      '<h3>Plans réels (comptes de trading, vérifiés toutes les 10 minutes)</h3><div class="ad-trk-grid">' + nb('trkLoss', R.losses, 'Pertes de suite') + nb('trkDd', R.ddPct, 'Baisse en cours (% de la perte maximale du plan)') + '</div>' +
+      '<p class="ad-muted">Exemple : perte maximale du plan 50 % et règle 70 % → alerte quand le plan a perdu 35 % de son capital (positions ouvertes comprises), alerte rouge à 45 %.</p>' +
+      '<button type="button" class="cl-primary small" id="trkRulesSave">Enregistrer les règles</button></article>';
+    $('adTracker').innerHTML = h;
+  }
+  document.addEventListener('click', async (ev) => {
+    const one = ev.target.closest && ev.target.closest('[data-trk]');
+    if (!one) return;
+    try { if (!trkCtl) await loadTracker(); await trackerRequest([one.dataset.trk]); } catch (e) { toast(e.message); }
+  });
+  $('adTracker').addEventListener('click', async (ev) => {
+    const t = ev.target;
+    try {
+      if (t.id === 'trkRun') return await trackerRequest(null);
+      if (t.id === 'trkSchedSave') {
+        const days = Array.from(document.querySelectorAll('[data-day]:checked')).map((x) => Number(x.dataset.day));
+        if ($('trkOn').checked && !days.length) return toast('Choisissez au moins un jour.');
+        await saveCtl({ schedule: { on: $('trkOn').checked, days: days, time: $('trkTime').value || '07:15' } });
+        toast($('trkOn').checked ? 'Programmation enregistrée : l\'exécuteur la prend en compte dans la minute.' : 'Programmation coupée.'); renderTracker();
+      }
+      if (t.id === 'trkRulesSave') {
+        const n = (id) => Math.max(0, Number($(id).value) || 0);
+        await saveCtl({ rules: { minLevel: $('trkMin').value, drop: n('trkDrop'), below: n('trkBelow'), robust: n('trkRob'), errors: $('trkErrOn').checked, losses: n('trkLoss'), ddPct: n('trkDd') } });
+        toast('Règles d\'alerte enregistrées.'); renderTracker();
+      }
+    } catch (e) { toast(e.message); }
+  });
+
   // ---------- alertes ----------
   let alerts = [], prefs = null, alertsErr = '';
   async function loadAlerts() {
@@ -491,7 +575,7 @@
     }
   });
 
-  function render() { if (view === 'doc') return; if (view === 'alerts') return renderAlerts(); if (view === 'ops') renderOps(); else if (view === 'plans') renderPlans(); else renderOverview(); }
+  function render() { if (view === 'doc') return; if (view === 'alerts') return renderAlerts(); if (view === 'tracker') return renderTracker(); if (view === 'ops') renderOps(); else if (view === 'plans') renderPlans(); else renderOverview(); }
 
   // ---------- données ----------
   async function refresh(full) {
@@ -513,7 +597,8 @@
       }));
       if (needSnaps) snapAt = Date.now();
       $('adLive').classList.remove('err'); $('adLive').title = 'Actualisé à ' + new Date().toLocaleTimeString('fr-FR') + ' (toutes les ' + REFRESH_S + ' s)';
-      if (!document.querySelector('#adOps input:focus, #adOverview input:focus, #adOverview select:focus, #adAlerts input:focus') && $('adLink').hidden) render();
+      if (view === 'tracker') await loadTracker().catch(() => {});
+      if (!document.querySelector('#adOps input:focus, #adOverview input:focus, #adOverview select:focus, #adAlerts input:focus, #adTracker input:focus, #adTracker select:focus') && $('adLink').hidden) render();
     } catch (e) {
       if (e.code === 'auth') { stop(); show('login'); return; }
       $('adLive').classList.add('err'); $('adLive').title = e.message;
@@ -580,6 +665,7 @@
   document.querySelectorAll('.cl-tab').forEach((b) => b.addEventListener('click', async () => {
     view = b.dataset.view; show(view); render();
     if (view === 'plans') { try { await loadPlans(); } catch (e) { return show('login'); } if (view === 'plans') renderPlans(); }
+    if (view === 'tracker') { await loadTracker(); if (!myPlans) await loadPlans().catch(() => {}); if (view === 'tracker') renderTracker(); }
     if (view === 'alerts') {
       try { await loadAlerts(); if (!prefs) prefs = await C.getAdminPrefs().catch(() => null); } catch (e) { return show('login'); }
       if (view !== 'alerts') return;
