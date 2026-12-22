@@ -285,3 +285,10 @@ robustesse, contrôle impossible ; plans réels : pertes de suite, baisse en cou
 Première fois : identifiant et mot de passe du compte admin (seul un jeton de session est gardé dans
 `%APPDATA%\Forexia\suiveur.json`). Ensuite `agent-gardien.ps1` le relance. Échange avec la page admin : table `user_kv`,
 clés `admin.tracker` (demandes, programmation, règles) et `admin.trackerWorker` (état de l'exécuteur, dernier contrôle).
+
+## Messages vocaux (`transcribe_audio`)
+
+Sur Telegram, un vocal arrive comme un fichier audio. L'outil `transcribe_audio` le transcrit en texte sur le PC (Whisper local
+via `mcp/transcrire.py`, rien n'est envoyé sur Internet) pour que l'agent réponde à ce qui a été dit. Installation une fois :
+`python -m pip install faster-whisper` (fait par `agent-telegram.bat`). Le premier vocal télécharge le modèle « small »
+(~460 Mo). Modèle plus rapide : variable `FOREXIA_WHISPER_MODEL=base` ; autre Python : `FOREXIA_PYTHON`.

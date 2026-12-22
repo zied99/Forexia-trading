@@ -535,7 +535,7 @@ module.exports = function fxTools(ctx) {
             'Levier au-delà de 1:30 : hors limite européenne pour les particuliers.',
           ],
           tools: ['modify_strategy', 'run_batch', 'vary_batch', 'improve_batch', 'subset_batch', 'list_batches', 'get_batch', 'compare_batches', 'time_analysis', 'get_eras', 'set_eras', 'auto_socle', 'fx_tracker', 'market_events', 'analyze_simulation', 'apply_proposal', 'era_analysis',
-            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'fx_tracker', 'archive_fx', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'adjust_batch', 'robustness', 'robust_adjust', 'requalify_fx', 'restore_batch', 'strategy_versions', 'revert_strategy'],
+            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'fx_tracker', 'archive_fx', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'adjust_batch', 'robustness', 'robust_adjust', 'transcribe_audio', 'requalify_fx', 'restore_batch', 'strategy_versions', 'revert_strategy'],
           currentEras: erasNow(),
         };
       },
@@ -1245,6 +1245,29 @@ module.exports = function fxTools(ctx) {
         return { batch: x.name, server: ref, adjusted: out.size, failed, medianBefore: r2(median(bef)), medianAfter: r2(median(aft)), winsBefore: bef.filter((v) => v > 0).length, winsAfter: aft.filter((v) => v > 0).length,
           signChanged: B.filter((e) => Math.sign(e.returnPct) !== Math.sign(out.get(e.key).returnPct)).length, fx: fxImpact,
           hint: 'restore_batch pour revenir aux résultats d\'avant. FX dégradés : à refaire (build_fx sur ce batch) ou à recontrôler (fx_tracker) ; ne rien retirer sans l\'accord de l\'utilisateur.' };
+      },
+    },
+    {
+      name: 'transcribe_audio',
+      description: 'Transcrit un message vocal en texte, sur ce PC (Whisper local, rien n\'est envoyé sur Internet) : fichier audio téléchargé d\'un message Telegram (.oga/.ogg), ou .mp3, .m4a, .wav… À utiliser dès qu\'un message contient un vocal ou un audio : le télécharger (outil de pièce jointe du canal Telegram), le transcrire ici, puis répondre à ce qui a été dit (en texte) en citant brièvement ce que vous avez compris.',
+      inputSchema: obj({ path: { type: 'string', description: 'chemin du fichier audio' }, language: { type: 'string', description: 'langue (défaut fr ; « auto » pour la détecter)' }, model: { type: 'string', description: 'modèle Whisper : tiny, base, small (défaut), medium' } }, ['path']),
+      handler: async (a) => {
+        const { execFile } = require('child_process'), path = require('path'), fs = require('fs');
+        if (!fs.existsSync(a.path)) fail('Fichier audio introuvable : ' + a.path);
+        const script = path.join(__dirname, 'transcrire.py');
+        const pys = [process.env.FOREXIA_PYTHON, process.platform === 'win32' ? 'python' : 'python3', process.platform === 'win32' ? 'py' : 'python'].filter(Boolean);
+        let last = null;
+        for (const py of pys) {
+          const r = await new Promise((res) => execFile(py, [script, a.path, a.language || 'fr', a.model || ''], { timeout: 15 * 60 * 1000, maxBuffer: 4 << 20, windowsHide: true },
+            (err, out, errOut) => res({ err, out: String(out || ''), errOut: String(errOut || '') })));
+          if (r.err && (r.err.code === 'ENOENT' || /not found|n'est pas reconnu/i.test(r.errOut))) { last = 'Python introuvable (' + py + ')'; continue; }
+          const line = r.out.trim().split(/\r?\n/).pop() || '';
+          let j = null; try { j = JSON.parse(line); } catch (e) { /* sortie inattendue */ }
+          if (!j) fail('Transcription impossible : ' + (r.errOut || r.out || (r.err && r.err.message) || 'pas de réponse').slice(0, 400));
+          if (j.error) fail(j.error);
+          return j;
+        }
+        fail(last + ' : installez Python (python.org) puis : python -m pip install faster-whisper');
       },
     },
     {

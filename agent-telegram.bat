@@ -62,6 +62,23 @@ if errorlevel 1 (
   echo [4/6] Serveur MCP forexia : present.
 )
 
+rem ---- 4b. transcription des messages vocaux (Whisper local, pour parler a l'agent) ----
+set "PYEXE="
+where python >nul 2>&1 && set "PYEXE=python"
+if not defined PYEXE where py >nul 2>&1 && set "PYEXE=py"
+if not defined PYEXE (
+  echo [4b] Python absent : les messages vocaux ne seront pas compris ^(installez Python depuis python.org^).
+) else (
+  %PYEXE% -c "import faster_whisper" >nul 2>&1
+  if errorlevel 1 (
+    echo [4b] Transcription des vocaux absente : installation de faster-whisper ^(une fois, quelques minutes^)...
+    %PYEXE% -m pip install --quiet faster-whisper
+    %PYEXE% -c "import faster_whisper" >nul 2>&1 && echo       vocaux : prets ^(le modele se telecharge au premier vocal, ~460 Mo^). || echo       ERREUR : installation de faster-whisper impossible : les vocaux ne seront pas compris.
+  ) else (
+    echo [4b] Transcription des vocaux : presente.
+  )
+)
+
 rem ---- 5. extension Telegram + jeton du bot ----
 call :hasplugin
 if "%HASTG%"=="0" (

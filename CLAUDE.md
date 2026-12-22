@@ -38,6 +38,13 @@ d'investissement), même sans taper `/fx` :
 
 Pour une question ponctuelle (un backtest, une explication, une liste), réponds directement.
 
+## Messages vocaux (Telegram)
+
+Un vocal ou un fichier audio reçu par le canal Telegram : télécharge la pièce jointe (outil de pièce jointe du canal),
+transcris-la avec l'outil `transcribe_audio` (serveur MCP forexia, Whisper local sur ce PC), puis réponds par écrit à ce qui a
+été dit, en reprenant en une ligne ce que tu as compris (« 🎙 Compris : … »). Si la transcription est impossible, dis-le et
+donne la raison renvoyée par l'outil.
+
 ## Développement du site
 
 Site statique (`index.html`, `js/`, `css/`), moteur partagé avec le serveur MCP (`js/*.js`, `mcp/`). Tests :

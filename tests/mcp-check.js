@@ -394,6 +394,13 @@ const SYN = { pair: 'EUR/USD', source: 'synthetic', dateFrom: '2019-01-01', date
     const r2 = await call('robustness', { id: b.id, runs: 2 });
     ok(r2.minRobust === 70 && r2.blocking === true, JSON.stringify(r2).slice(0, 200));
   });
+  await test('transcribe_audio : fichier absent / transcription impossible, message clair', async () => {
+    const r = await rpc('tools/call', { name: 'transcribe_audio', arguments: { path: path.join(dataDir, 'absent.oga') } });
+    ok(r.result.isError && /introuvable/.test(r.result.content[0].text), r.result.content[0].text.slice(0, 200));
+    const f = path.join(dataDir, 'vocal.oga'); require('fs').writeFileSync(f, 'pas du son');
+    const r2 = await rpc('tools/call', { name: 'transcribe_audio', arguments: { path: f } });
+    ok(r2.result.isError ? /faster-whisper|Python|transcription impossible/.test(r2.result.content[0].text) : typeof JSON.parse(r2.result.content[0].text).text === 'string', r2.result.content[0].text.slice(0, 200));
+  });
   await test('requalify_fx sans passerelle : message clair, FX intact', async () => {
     const b = (await call('list_batches', {})).find((x) => x.name === 'robustesse');
     const fx = await call('build_fx', { id: b.id, mechanic: 'none', save: true, name: 'FX à requalifier' });
