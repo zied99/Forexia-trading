@@ -32,7 +32,7 @@ d'investissement), même sans taper `/fx` :
    - **source de référence** : on simule sur le serveur MT5 du compte réel (« FxPro-MT5 », en lecture seule) ; une simulation
      faite ailleurs (démo, autre courtier) est « à ajuster » (`adjust_batch`), un FX existant se requalifie (`requalify_fx`) ; avant un FX, tester `robustness` (mèches de
      minuit) et signaler une stratégie fragile ; remède : `rolloverNeutral: 1` (mèche de minuit neutralisée dans les
-     indicateurs, même calcul dans l'EA). La page exige une robustesse ≥ 80 % pour publier un FX.
+     indicateurs, même calcul dans l'EA). La page exige une robustesse au moins égale au seuil des ⚙ Paramètres (70 % par défaut, règle bloquante ou non) pour publier un FX ; « 🧪 Ajuster avec la robustesse » (outil `robust_adjust`) applique ce remède et mesure avant → après.
    - **suiveur des FX** : `fx_tracker` contrôle un FX (ou tous les FX mis en avant, `published: true`) et enregistre son état
      sur le FX ; la page l'envoie à l'admin, qui décide (retirer la mise en avant, arrêter les plans, supprimer).
 

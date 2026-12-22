@@ -19,7 +19,7 @@
   // ---------- Toutes les données dans la base : passerelle (base SQLite sur votre PC) et compte en ligne ----------
   // Chaque donnée gardée dans le navigateur est aussi enregistrée dans la base dès qu'elle change, et récupérée
   // à la connexion (la version la plus récente l'emporte ; à la première connexion d'un appareil, les listes sont réunies).
-  const SYNC_KEYS = ['forexia.syncTomb', 'forexia.deepEvals', 'forexia.stratVersions', 'forexia.agentGuide', 'forexia.fx', 'forexia.batches', 'forexia.eras', 'forexia.events', 'forexia.wdPresets', 'forexia.wdResults', 'forexia.drawings', 'forexia.lastRun', 'forexia.stratNotes'];
+  const SYNC_KEYS = ['forexia.settings', 'forexia.syncTomb', 'forexia.deepEvals', 'forexia.stratVersions', 'forexia.agentGuide', 'forexia.fx', 'forexia.batches', 'forexia.eras', 'forexia.events', 'forexia.wdPresets', 'forexia.wdResults', 'forexia.drawings', 'forexia.lastRun', 'forexia.stratNotes'];
   const SYNC_META = 'forexia.syncMeta';
   const syncMeta = () => { try { return JSON.parse(localStorage.getItem(SYNC_META)) || {}; } catch (e) { return {}; } };
   let syncMuted = false, syncTimer = null, kvOldBridge = false;
@@ -4126,12 +4126,33 @@
   function pubOpts() { return { title: $('pubName').value.trim() || pubFx.name, pitch: $('pubPitch').value.trim() }; }
   function renderPubPreview() { const p = F.fxcore.fxPublic(pubFx, pubOpts()); $('pubPreview').innerHTML = '<p class="pv-cap">Dans la liste des plans</p>' + F.planview.summaryHtml(p) + '<p class="pv-cap">Quand le client ouvre le détail</p>' + F.planview.detailHtml(p, p.minCapital, { preview: true }); }
   /** Seuil de robustesse (mèches de minuit) exigé pour publier un FX chez les clients. */
-  const PUB_ROBUST_MIN = 80;
+  // ---------- ⚙ Paramètres (clé « forexia.settings », synchronisée : mêmes réglages sur les PC et pour l'agent) ----------
+  const SET_KEY = 'forexia.settings', SET_DEF = { robustMin: 70, robustBlock: true };
+  const appSettings = () => { try { return Object.assign({}, SET_DEF, JSON.parse(localStorage.getItem(SET_KEY)) || {}); } catch (e) { return Object.assign({}, SET_DEF); } };
+  const robMin = () => { const v = Number(appSettings().robustMin); return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : SET_DEF.robustMin; };
+  function openSettings() {
+    const s = appSettings();
+    $('setRobMin').value = robMin(); $('setRobBlock').checked = s.robustBlock !== false;
+    $('setRobHint').textContent = 'Par défaut : 70 %, bloquante. Au-dessus du seuil : ✅ robuste ; entre ' + Math.round(robMin() * 0.6) + ' % et le seuil : 🟠 moyen ; en dessous : 🔴 fragile.';
+    $('setModal').hidden = false; document.body.style.overflow = 'hidden';
+  }
+  $('setBtn').addEventListener('click', openSettings);
+  $('setModal').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-close]')) { $('setModal').hidden = true; document.body.style.overflow = ''; return; }
+    if (ev.target.id !== 'setSave') return;
+    const v = Number($('setRobMin').value);
+    if (!Number.isFinite(v) || v < 0 || v > 100) return toast('Seuil de robustesse : un nombre entre 0 et 100.', false);
+    localStorage.setItem(SET_KEY, JSON.stringify(Object.assign(appSettings(), { robustMin: Math.round(v), robustBlock: $('setRobBlock').checked, updatedAt: new Date().toISOString() })));
+    $('setModal').hidden = true; document.body.style.overflow = '';
+    toast('Paramètres enregistrés : robustesse ' + Math.round(v) + ' %' + ($('setRobBlock').checked ? ', bloquante pour publier.' : ', non bloquante (simple avertissement).'), false);
+  });
+  /** Robustesse d'un FX face au seuil des ⚙ Paramètres. ok = publication permise (toujours si la règle n'est pas bloquante) ; good = au seuil. */
   function pubRobust(fx) {
-    const r = fx && fx.requal && fx.requal.robust;
-    if (!r || r.score == null) return { ok: false, score: null, txt: 'Robustesse jamais mesurée : cliquez « 🎯 Requalifier » sur ce FX (il faut la passerelle MT5) avant de le publier.' };
-    if (r.score < PUB_ROBUST_MIN) return { ok: false, score: r.score, txt: 'Robustesse ' + r.score + ' % (minimum ' + PUB_ROBUST_MIN + ' %) : ce plan peut prendre ou rater des trades selon les mèches de minuit. Activez « Mèche de minuit : neutralisée » sur la stratégie (ou l\'amélioration « Neutraliser la mèche de minuit »), puis requalifiez le FX.' };
-    return { ok: true, score: r.score, txt: 'Robustesse ' + r.score + ' % (minimum ' + PUB_ROBUST_MIN + ' %) : OK.' };
+    const r = fx && fx.requal && fx.requal.robust, min = robMin(), block = appSettings().robustBlock !== false;
+    const tail = block ? '' : ' (règle non bloquante : ⚙ Paramètres)';
+    if (!r || r.score == null) return { ok: !block, good: false, score: null, txt: 'Robustesse jamais mesurée : cliquez « 🎯 Requalifier » sur ce FX (il faut la passerelle MT5) avant de le publier.' + tail };
+    if (r.score < min) return { ok: !block, good: false, score: r.score, txt: 'Robustesse ' + r.score + ' % (seuil ' + min + ' %) : ce plan peut prendre ou rater des trades selon les mèches de minuit. Dans « 📊 Évaluation », « 🧪 Ajuster avec la robustesse » sur ses simulations, puis requalifiez le FX.' + tail };
+    return { ok: true, good: true, score: r.score, txt: 'Robustesse ' + r.score + ' % (seuil ' + min + ' %) : OK.' };
   }
   function openPub(id) {
     pubFx = fxList().find((x) => x.id === id);
@@ -4142,7 +4163,7 @@
       '<label class="field">Phrase de présentation (facultative)<textarea id="pubPitch" rows="2" maxlength="280" placeholder="ex. Un plan prudent pour faire fructifier une épargne sur 18 mois.">' + esc(o.pitch || '') + '</textarea></label>' +
       (() => { const r = F.fxcore.reinvestOf(pubFx); return '<p class="pub-info"><b>Réinvestissement sur le même plan : tous les ' + r.months + ' mois</b><br><span class="hint">' + (r.from === 'deep' ? 'Calculé à partir du pas de la deep évaluation de référence du FX.' : r.from === 'spacing' ? 'Calculé à partir de l\'écart type entre les simulations du FX.' : 'Valeur par défaut : ce FX ne garde pas les dates de ses simulations.') + '</span></p>'; })() +
       (pubFx.publicPlan ? '<p class="hint">Publié le ' + new Date(pubFx.publicPlan.publishedAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) + '. « Publier » met à jour le plan avec les chiffres actuels du FX.</p>' : '') +
-      (() => { const r = pubRobust(pubFx); return '<p class="val ' + (r.ok ? 'ok' : 'ko') + '">' + (r.ok ? '✅ ' : '⛔ ') + esc(r.txt) + '</p>'; })() +
+      (() => { const r = pubRobust(pubFx); return '<p class="val ' + (r.good ? 'ok' : 'ko') + '">' + (r.good ? '✅ ' : r.ok ? '⚠️ ' : '⛔ ') + esc(r.txt) + '</p>'; })() +
       (pubFx.solidity && pubFx.solidity.synthetic ? '<p class="val ko">⚠ Ce FX est construit sur des données simulées : à refaire sur les cours réels avant de le proposer à des clients.</p>' : '') +
       (cloudOn() ? '' : '<p class="val ko">Vous n\'êtes pas connecté au compte en ligne : le plan n\'apparaîtra que dans l\'aperçu de ce navigateur, pas chez les clients.</p>') +
       '</div><div class="pub-preview"><div id="pubPreview" class="pv-scope"></div></div>';
@@ -4157,7 +4178,7 @@
   $('pubModal').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) closePub(); });
   $('pubOk').addEventListener('click', async () => {
     if (!pubFx) return;
-    { const r = pubRobust(fxList().find((x) => x.id === pubFx.id)); if (!r.ok) return toast('Publication bloquée. ' + r.txt, false); }
+    { const r = pubRobust(fxList().find((x) => x.id === pubFx.id)); if (!r.ok) return toast('Publication bloquée. ' + r.txt, false); if (!r.good && !confirm(r.txt + '\n\nPublier quand même ?')) return; }
     const l = fxList(), fx = l.find((x) => x.id === pubFx.id), o = pubOpts();
     fx.publishOpt = o; fx.publicPlan = F.fxcore.fxPublic(fx, o); setFxList(l);
     let where = 'l\'aperçu de ce navigateur';
@@ -4495,7 +4516,7 @@
       const rctx = { runs: 6, maxPips: 8, rows: [], k: 0 };
       await robustRun(T.slice(-40), rctx, (k, n) => { fxRq.k = k; fxRq.n = n; show(); });
       if (checkStop) return fail('arrêtée pendant le test de robustesse.');
-      const rv = F.broker.robustVerdict(rctx.rows);
+      const rv = F.broker.robustVerdict(rctx.rows, robMin());
       // 3. FX recalculé avec sa mécanique de retrait
       Object.assign(fxRq, { step: 'calcul du FX', k: 0, n: T.length }); show();
       const none = { on: false, mode: 'none' }, w = fx0.v === 2 && fx0.income && fx0.income.w ? fx0.income.w : none, mech = { name: (fx0.income && fx0.income.name) || 'Sans retrait', w };
@@ -6719,11 +6740,56 @@
     robCtx = { status: 'run', k: 0, n: T.length, rows: [], runs, maxPips, v: null };
     renderEvaluation();
     await robustRun(T, robCtx);
-    robCtx.v = F.broker.robustVerdict(robCtx.rows);
+    robCtx.v = F.broker.robustVerdict(robCtx.rows, robMin());
     robCtx.status = checkStop ? 'stopped' : 'done';
     logEvent('robust', 'Robustesse : ' + (robCtx.v.score == null ? '—' : robCtx.v.score + ' %') + ' des simulations tiennent (' + robCtx.v.n + ')', {});
     renderEvaluation();
   }
+  /** « 🧪 Ajuster avec la robustesse » : mesure ; sous le seuil, mèche de minuit neutralisée dans la stratégie, resimulation
+   *  des simulations affichées (à garder ou non, comme « 🔄 Resimuler »), puis nouvelle mesure : avant → après. */
+  async function robustAdjust() {
+    if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
+    const shown = evalFiltered(evalList()).map((x) => x.e).filter((e) => e.strategy && e.config && !e.tag);
+    const sel = shown.filter((e) => barSel.has(e.key)), T = (sel.length ? sel : shown).slice(-40);
+    if (!T.length) return toast('Aucune simulation à ajuster.', false);
+    const st = currentStrategy(), names = [...new Set(T.map((e) => e.name))], min = robMin();
+    if (!st.longEntry && !st.shortEntry) return toast('La stratégie du formulaire n\'a pas de règle d\'entrée.', false);
+    if ((names.length > 1 || names[0] !== st.name) && !confirm('Les simulations affichées (' + names.join(', ') + ') seront refaites avec la stratégie du formulaire « ' + st.name + ' » si elle doit être ajustée. Continuer ?')) return;
+    const runs = 6, maxPips = 8;
+    // 1. mesure avant
+    robCtx = { status: 'run', k: 0, n: T.length, rows: [], runs, maxPips, v: null, adjust: 'mesure' };
+    renderEvaluation();
+    await robustRun(T, robCtx);
+    if (checkStop) { robCtx.v = F.broker.robustVerdict(robCtx.rows, min); robCtx.status = 'stopped'; return renderEvaluation(); }
+    const vA = F.broker.robustVerdict(robCtx.rows, min);
+    if (vA.score != null && vA.score >= min) { robCtx.v = vA; robCtx.status = 'done'; robCtx.adjustNote = 'Déjà au seuil (' + min + ' %) : rien à ajuster.'; return renderEvaluation(); }
+    const already = Number(st.rolloverNeutral) > 0 && T.every((e) => Number(e.strategy.rolloverNeutral) > 0);
+    if (already) { robCtx.v = vA; robCtx.status = 'done'; robCtx.adjustNote = 'La mèche de minuit est déjà neutralisée et la stratégie reste sous le seuil (' + min + ' %) : le remède automatique ne suffit pas. Piste : une règle sur les hauts / bas (ADX, ATR, Stochastique…) avec un seuil trop serré ; essayez un seuil moins serré ou sans ce filtre.'; return renderEvaluation(); }
+    // 2. stratégie ajustée (nouvelle version) puis resimulation, à garder ou non
+    pushUndo('Ajustement robustesse de « ' + st.name + ' »');
+    const s2 = Object.assign({}, st, { rolloverNeutral: 1 });
+    s2.frenchText = F.french.toFrench(s2) || st.frenchText || '';
+    loadStrategy(s2); $('preset').value = 'mine';
+    logEvent('strategy.enhanced', 'Ajusté avec la robustesse : ' + st.name + ' : mèche de minuit neutralisée (robustesse ' + vA.score + ' % < ' + min + ' %)', { before: st, after: s2 });
+    const sig = rulesSig(s2), prev = undoStack.slice().reverse().find((u) => u.form && u.form.strat && u.form.strat.name === s2.name && rulesSig(u.form.strat) !== sig) || null;
+    pushUndo('Resimulation de ' + T.length + ' simulation' + (T.length > 1 ? 's' : '') + ' avec « ' + s2.name + ' » (mèche neutralisée)');
+    resimCtx = { keys: T.map((e) => e.key), before: new Map(T.map((e) => [e.key, { r: e.returnPct, dd: e.maxDrawdownPct }])), stratName: s2.name, prev: prev ? clone(prev) : null, status: 'run', mark: undoStack.length };
+    robCtx.adjust = 'resimulation'; renderEvaluation();
+    await rerunWithStrategy(resimCtx.keys, Object.assign({}, s2));
+    resimCtx.status = checkStop ? 'stopped' : 'done';
+    // 3. mesure après
+    const T2 = evalList().filter((e) => resimCtx.keys.includes(e.key) && e.strategy && e.config);
+    robCtx = { status: 'run', k: 0, n: T2.length, rows: [], runs, maxPips, v: null, adjust: 'nouvelle mesure', beforeV: vA };
+    renderEvaluation();
+    await robustRun(T2, robCtx);
+    robCtx.v = F.broker.robustVerdict(robCtx.rows, min);
+    robCtx.status = checkStop ? 'stopped' : 'done';
+    robCtx.adjustNote = 'Mèche de minuit neutralisée dans « ' + s2.name + ' » (nouvelle version) : robustesse ' + vA.score + ' % → ' + (robCtx.v.score == null ? '—' : robCtx.v.score + ' %') + ' (seuil ' + min + ' %). ' +
+      (robCtx.v.score >= min ? '✅ Au seuil.' : robCtx.v.score === vA.score ? '⚠ Aucun effet : en D1 la mèche de minuit n\'entre pas en jeu, ou la fragilité vient d\'ailleurs (règle sur les hauts / bas au seuil trop serré) : voir les simulations fragiles ci-dessous.' : '⚠ Toujours sous le seuil : voir les simulations fragiles ci-dessous.') + ' Gardez ou non les nouveaux résultats avec les boutons du bandeau « 🔄 Resimulées ».';
+    logEvent('robust', 'Ajuster avec la robustesse : ' + vA.score + ' % → ' + (robCtx.v.score == null ? '—' : robCtx.v.score + ' %'), {});
+    renderEvaluation();
+  }
+  $('evalRobAdjBtn').addEventListener('click', robustAdjust);
   /** Rejoue T avec d'autres mèches de minuit (ctx : {runs, maxPips, rows, k}). */
   async function robustRun(T, ctx, onStep) {
     const saved = captureForm();
@@ -6749,10 +6815,12 @@
   const ROB_LEVEL = { ok: ['✅', 'Robuste', 'ok'], watch: ['🟠', 'Moyennement robuste', 'warn'], ko: ['🔴', 'Fragile', 'warn'], none: ['—', 'Pas de résultat', 'info'] };
   function robBanner() {
     const c = robCtx; if (!c) return '';
-    if (c.status === 'run') return '<div class="banner info resim-banner"><span><span class="spinner"></span> Robustesse : simulation ' + c.k + ' / ' + c.n + ', rejouée ' + c.runs + ' fois avec d\'autres mèches de minuit…</span></div>';
+    if (c.status === 'run' && c.adjust === 'resimulation') return '';
+    if (c.status === 'run') return '<div class="banner info resim-banner"><span><span class="spinner"></span> ' + (c.adjust ? 'Ajuster avec la robustesse (' + c.adjust + ') : ' : 'Robustesse : ') + 'simulation ' + c.k + ' / ' + c.n + ', rejouée ' + c.runs + ' fois avec d\'autres mèches de minuit…</span></div>';
     const v = c.v, L = ROB_LEVEL[v.level], pc = (x) => (Number.isFinite(x) ? '<b class="' + cls(x) + '">' + signed(x, num1) + ' %</b>' : '—');
     let h = '<div class="banner ' + L[2] + ' resim-banner rob-banner"><div><b>🧪 ' + L[0] + ' ' + L[1] + (v.score != null ? ' : ' + v.score + ' % des simulations tiennent' : '') + '</b>' + (c.status === 'stopped' ? ' (arrêté avant la fin)' : '') +
-      '<br><span class="hint">Chaque simulation est rejouée ' + c.runs + ' fois avec des mèches différentes sur les bougies de minuit (rollover du courtier, jusqu\'à ' + c.maxPips + ' pips), comme entre un compte démo et un compte réel. Une simulation « tient » si son résultat ne change pas de signe et ne bouge pas de plus de 25 % (2 points au moins).</span></div>';
+      (c.adjustNote ? '<br>🧪 <b>Ajuster avec la robustesse</b> : ' + esc(c.adjustNote) : '') +
+      '<br><span class="hint">Seuil ' + (v.min != null ? v.min : robMin()) + ' % (⚙ Paramètres). Chaque simulation est rejouée ' + c.runs + ' fois avec des mèches différentes sur les bougies de minuit (rollover du courtier, jusqu\'à ' + c.maxPips + ' pips), comme entre un compte démo et un compte réel. Une simulation « tient » si son résultat ne change pas de signe et ne bouge pas de plus de 25 % (2 points au moins).</span></div>';
     if (v.n) {
       h += '<p>' + v.n + ' simulations · résultat médian ' + pc(v.medBase) + ', dans le pire cas ' + pc(v.medWorst) + ' · écart médian entre variantes ' + num1.format(v.medSpread) + ' pt · gagnantes ' + v.winsBase + ' → ' + v.winsWorst + ' dans le pire cas · ' + v.flips + ' changent de signe.</p>';
       const bad = v.rows.filter((r) => r.fragile).sort((a, b) => b.spread - a.spread).slice(0, 12);

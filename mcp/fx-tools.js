@@ -19,7 +19,7 @@ module.exports = function fxTools(ctx) {
   // Listes partagées avec la page : toute modification par l'agent est notée (envoi automatique à la page après l'outil),
   // et ce qu'il supprime est inscrit dans les « tombes » (comme la page), pour que la suppression ne revienne pas d'un autre appareil.
   const KEY_OF = { 'batches.json': 'forexia.batches', 'fx.json': 'forexia.fx', 'eras.json': 'forexia.eras', 'wdPresets.json': 'forexia.wdPresets', 'events.json': 'forexia.events',
-    'stratVersions.json': 'forexia.stratVersions', 'deepEvals.json': 'forexia.deepEvals', 'agentGuide.json': 'forexia.agentGuide', 'stratNotes.json': 'forexia.stratNotes' };
+    'stratVersions.json': 'forexia.stratVersions', 'deepEvals.json': 'forexia.deepEvals', 'agentGuide.json': 'forexia.agentGuide', 'stratNotes.json': 'forexia.stratNotes', 'settings.json': 'forexia.settings' };
   const TOMB_LISTS = ['forexia.batches', 'forexia.fx', 'forexia.wdPresets', 'forexia.deepEvals', 'forexia.stratVersions'];
   let dirty = false, syncing = false;
   const itemKey = (x) => (x && (x.id || x.key || x.name)) || JSON.stringify(x);
@@ -49,6 +49,10 @@ module.exports = function fxTools(ctx) {
   // Guide de recherche choisi par l'utilisateur dans la page (bouton « 🧭 Guide agent ») :
   // { active: 'free' | 'forexia' | id, items: [{id, name, text}] } — clé « forexia.agentGuide » de la base de la passerelle.
   const guideStore = S('agentGuide.json', { active: 'free', items: [] });
+  // ⚙ Paramètres de la page (clé « forexia.settings ») : seuil de robustesse, règle bloquante pour publier.
+  const settingsStore = S('settings.json', {});
+  const robMin = () => { const v = Number((settingsStore.get() || {}).robustMin); return Number.isFinite(v) && v >= 0 && v <= 100 ? v : 70; };
+  const robBlock = () => (settingsStore.get() || {}).robustBlock !== false;
   /** Guide en vigueur : lu en direct dans la base de la passerelle si elle est configurée, sinon la dernière copie. */
   async function activeGuide() {
     let g = guideStore.get(), src = 'copie locale';
@@ -456,7 +460,7 @@ module.exports = function fxTools(ctx) {
   let lastMine = null;
 
   // ---------------------------------------------------------------- synchronisation avec la page (passerelle MT5, table kv)
-  const SYNC = { 'forexia.stratNotes': stratNotes, 'forexia.deepEvals': deepStore, 'forexia.stratVersions': verStore, 'forexia.agentGuide': guideStore, 'forexia.fx': fxs, 'forexia.batches': batches, 'forexia.eras': eraStore, 'forexia.wdPresets': wdp, 'forexia.events': evStore };
+  const SYNC = { 'forexia.settings': settingsStore, 'forexia.stratNotes': stratNotes, 'forexia.deepEvals': deepStore, 'forexia.stratVersions': verStore, 'forexia.agentGuide': guideStore, 'forexia.fx': fxs, 'forexia.batches': batches, 'forexia.eras': eraStore, 'forexia.wdPresets': wdp, 'forexia.events': evStore };
   const idOf = (x) => (x && (x.id || x.key || x.name)) || JSON.stringify(x);
   let deadIds = new Set(); // suppressions faites dans la page (clé « forexia.syncTomb » de la base)
   let curKey = '';
@@ -472,7 +476,7 @@ module.exports = function fxTools(ctx) {
 
   // Ce que l'utilisateur a mis en place dans la page et attend aussi de l'agent (rappelé par fx_method)
   const NOTIONS = [
-    'Source de référence : les simulations se jugent sur le serveur MT5 du compte réel (défaut « FxPro-MT5 », MT5 connecté en lecture seule avec le mot de passe investisseur) : démo et autres courtiers n\'ont pas les mêmes mèches au changement de jour (mesuré : ADX 19,8 en réel contre 27–31 en démo sur la même bougie). Chaque simulation garde son serveur (server). Celles faites ailleurs sont « à ajuster » : adjust_batch avant un FX, requalify_fx pour un FX déjà fait. Avant un FX, robustness sur le batch : une stratégie fragile aux mèches de minuit est à signaler. Remède : rolloverNeutral = 1 sur la stratégie (update_strategy, set) : en H4/H1… les indicateurs ignorent la mèche de la bougie de 00:00 (l\'EA fait le même calcul), puis resimuler. Publication chez les clients : robustesse ≥ 80 % exigée (requalify_fx la mesure).',
+    'Source de référence : les simulations se jugent sur le serveur MT5 du compte réel (défaut « FxPro-MT5 », MT5 connecté en lecture seule avec le mot de passe investisseur) : démo et autres courtiers n\'ont pas les mêmes mèches au changement de jour (mesuré : ADX 19,8 en réel contre 27–31 en démo sur la même bougie). Chaque simulation garde son serveur (server). Celles faites ailleurs sont « à ajuster » : adjust_batch avant un FX, requalify_fx pour un FX déjà fait. Avant un FX, robustness sur le batch : une stratégie fragile aux mèches de minuit est à signaler. Remède : rolloverNeutral = 1 sur la stratégie (modify_strategy, set) : en H4/H1… les indicateurs ignorent la mèche de la bougie de 00:00 (l\'EA fait le même calcul), puis resimuler. Publication chez les clients : robustesse au moins égale au seuil des ⚙ Paramètres de la page (70 % par défaut, réglable, bloquant ou non ; robustness et requalify_fx le donnent : minRobust, blocking). Remède automatique : robust_adjust (comme « 🧪 Ajuster avec la robustesse » de la page).',
     'Résultat actuel / d\'origine : une simulation modifiée (prolongée, raccourcie, capital changé, améliorée, resimulée) garde son résultat d\'origine (champ « extended », barre pleine dans la page) ; seul le RÉSULTAT ACTUEL compte partout (statistiques, FX, risque, confiance). Quand l\'utilisateur parle de « résultats », ce sont les résultats actuels.',
     'Versions de stratégie : chaque amélioration ajoutée crée une version (strategy_versions, journal partagé avec la page). Une amélioration se vérifie sur tout le batch (resimulate_batch) ; si elle n\'aide pas l\'ensemble : revert_strategy, et le noter.',
     'Avant un FX : si build_fx renvoie strategyOutdated (simulations faites avec une ancienne version), le dire à l\'utilisateur avec les changements, et ne mettre à jour (resimulate_batch replace=true) qu\'après son accord.',
@@ -531,7 +535,7 @@ module.exports = function fxTools(ctx) {
             'Levier au-delà de 1:30 : hors limite européenne pour les particuliers.',
           ],
           tools: ['modify_strategy', 'run_batch', 'vary_batch', 'improve_batch', 'subset_batch', 'list_batches', 'get_batch', 'compare_batches', 'time_analysis', 'get_eras', 'set_eras', 'auto_socle', 'fx_tracker', 'market_events', 'analyze_simulation', 'apply_proposal', 'era_analysis',
-            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'fx_tracker', 'archive_fx', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'adjust_batch', 'robustness', 'requalify_fx', 'restore_batch', 'strategy_versions', 'revert_strategy'],
+            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'fx_tracker', 'archive_fx', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'adjust_batch', 'robustness', 'robust_adjust', 'requalify_fx', 'restore_batch', 'strategy_versions', 'revert_strategy'],
           currentEras: erasNow(),
         };
       },
@@ -1244,6 +1248,25 @@ module.exports = function fxTools(ctx) {
       },
     },
     {
+      name: 'robust_adjust',
+      description: '« 🧪 Ajuster avec la robustesse » (comme la page) : mesure la robustesse d\'un batch (robustness) ; sous le seuil des ⚙ Paramètres (70 % par défaut), neutralise la mèche de minuit dans la stratégie (rolloverNeutral = 1, enregistrée : nouvelle version), resimule le batch (resimulate_batch, nouveau batch, l\'ancien reste) puis mesure à nouveau : avant → après.',
+      inputSchema: obj({ id: { type: 'string', description: 'batch' }, indexes: idx }, ['id']),
+      handler: async (a) => {
+        const b = getBatch(a.id), min = robMin();
+        const before = await callTool('robustness', { id: b.id, indexes: a.indexes });
+        if (before.score != null && before.score >= min) return { batch: b.name, minRobust: min, before: before.score, adjusted: false, note: 'Déjà au seuil : rien à ajuster.' };
+        const e0 = pickEntries(b, a.indexes)[0], saved = store.strategies().find((x) => x.name === e0.name);
+        const st = resolveStrategy(saved || e0.strategy);
+        if (Number(st.rolloverNeutral) > 0) return { batch: b.name, minRobust: min, before: before.score, adjusted: false, fragile: before.fragile, note: 'Mèche de minuit déjà neutralisée : le remède automatique ne suffit pas. Piste : une règle sur les hauts / bas (ADX, ATR, Stochastique…) au seuil trop serré.' };
+        const up = await callTool('modify_strategy', { strategy: strategyView(Object.assign({}, st, { name: e0.name })), set: { rolloverNeutral: 1 }, save: true });
+        const rs = await callTool('resimulate_batch', { id: b.id, indexes: a.indexes, strategy: up.strategy });
+        const nb = rs.newBatch || rs.batch || null, nid = nb && nb.id;
+        const after = nid ? await callTool('robustness', { id: nid }) : null;
+        return { batch: b.name, minRobust: min, blocking: robBlock(), before: before.score, after: after ? after.score : null, reachesThreshold: !!(after && after.score >= min), newBatch: nb, results: { before: rs.before, after: rs.after },
+          fragileAfter: after ? after.fragile : null, note: 'Nouvelle version de « ' + e0.name + ' » : mèche de minuit neutralisée. L\'ancien batch reste (comparer, ou restore_batch / revert_strategy pour revenir).' };
+      },
+    },
+    {
       name: 'requalify_fx',
       description: '« 🎯 Requalifier » un FX : retrouve ses simulations (son batch ou ses clés), refait sur la source de référence (serveur du compte réel, défaut FxPro-MT5, MT5 en lecture seule) celles faites ailleurs (adjust_batch), teste leur robustesse aux mèches de minuit (robustness), puis recalcule le FX avec sa mécanique de retrait. Le FX garde son id, son nom, sa mise en avant et son suiveur ; avant / après dans requal. Un FX publié n\'est pas renvoyé au client (l\'utilisateur republie depuis la page) ; relancer fx_tracker ensuite.',
       inputSchema: obj({ id: { type: 'string' }, server: { type: 'string', description: 'serveur de référence (défaut FxPro-MT5)' } }, ['id']),
@@ -1281,7 +1304,7 @@ module.exports = function fxTools(ctx) {
     },
     {
       name: 'robustness',
-      description: '« 🧪 Robustesse » : rejoue les simulations d\'un batch avec des mèches différentes sur les bougies de minuit (rollover du courtier, jusqu\'à maxPips), comme entre un compte démo et un compte réel. Une simulation « tient » si son résultat ne change pas de signe et ne bouge pas de plus de 25 % (2 points au moins). score = part des simulations qui tiennent (≥ 80 robuste, 50–80 moyen, < 50 fragile). À faire avant un FX, surtout avec des règles sur les hauts / bas (ADX, ATR, Stochastique…).',
+      description: '« 🧪 Robustesse » : rejoue les simulations d\'un batch avec des mèches différentes sur les bougies de minuit (rollover du courtier, jusqu\'à maxPips), comme entre un compte démo et un compte réel. Une simulation « tient » si son résultat ne change pas de signe et ne bouge pas de plus de 25 % (2 points au moins). score = part des simulations qui tiennent (robuste au-dessus du seuil des ⚙ Paramètres, 70 % par défaut : minRobust). À faire avant un FX, surtout avec des règles sur les hauts / bas (ADX, ATR, Stochastique…).',
       inputSchema: obj({ id: { type: 'string' }, indexes: idx, runs: { type: 'number', description: 'variantes par simulation (défaut 6)' }, maxPips: { type: 'number', description: 'mèche ajoutée au plus (défaut 8)' }, max: { type: 'number', description: 'simulations testées au plus (défaut 40)' } }, ['id']),
       handler: async (a) => {
         const b = getBatch(a.id), L = pickEntries(b, a.indexes).slice(-(Number(a.max) || 40)), runs = Math.max(2, Math.min(20, Number(a.runs) || 6)), maxPips = a.maxPips != null ? Number(a.maxPips) : 8;
@@ -1294,8 +1317,8 @@ module.exports = function fxTools(ctx) {
           for (let j = 1; j <= runs; j++) variants.push(run(F.broker.perturbRollover(c.sim.bars, { pip, maxPips, seed: j * 7919 + k })));
           rows.push({ index: b.entries.indexOf(L[k]), from: L[k].from, to: L[k].to, base, variants });
         }
-        const v = F.broker.robustVerdict(rows);
-        return { batch: b.name, simulations: v.n, score: v.score, verdict: { ok: 'robuste', watch: 'moyennement robuste', ko: 'fragile', none: 'pas de résultat' }[v.level], runs, maxPips,
+        const v = F.broker.robustVerdict(rows, robMin());
+        return { batch: b.name, simulations: v.n, score: v.score, minRobust: robMin(), blocking: robBlock(), verdict: { ok: 'robuste', watch: 'moyennement robuste', ko: 'fragile', none: 'pas de résultat' }[v.level], runs, maxPips,
           medianReturnPct: r2(v.medBase), medianWorstPct: r2(v.medWorst), medianSpreadPts: r2(v.medSpread), winsBase: v.winsBase, winsWorst: v.winsWorst, signFlips: v.flips,
           fragile: v.rows.filter((r) => r.fragile).sort((x, y) => y.spread - x.spread).slice(0, 15).map((r) => ({ index: r.index, from: r.from, to: r.to, returnPct: r2(r.base), minPct: r2(r.lo), maxPct: r2(r.hi), signFlip: r.flip })) };
       },
@@ -1385,6 +1408,7 @@ module.exports = function fxTools(ctx) {
             merged = dir === 'pull' || !rd ? (rd ? base : mine) : base;
             if (dir !== 'pull') for (const L of Object.values(merged)) (L || []).forEach((n) => { delete n.pending; });
           }
+          else if (k === 'forexia.settings') merged = rd && typeof rd === 'object' && !Array.isArray(rd) && (!local || !local.updatedAt || (rd.updatedAt || '') >= local.updatedAt) ? rd : local || {}; // réglages de la page
           else if (k === 'forexia.agentGuide') merged = rd && (dir !== 'push' || !local.updatedAt || (rd.updatedAt || '') >= local.updatedAt) ? rd : local; // le choix fait dans la page prime
           else merged = union(dir === 'push' ? [] : rd, local);
           if (k === 'forexia.eras' && dir !== 'push' && Array.isArray(rd) && rd.length) merged = rd; // les époques de l'utilisateur priment
@@ -1393,7 +1417,7 @@ module.exports = function fxTools(ctx) {
             const send = dir === 'push' && Array.isArray(merged) && Array.isArray(rd) ? union(rd, merged) : merged;
             if (JSON.stringify(send) !== JSON.stringify(rd)) { const p = await bridge('POST', '/db/kv/put', { key: k, data: send, updatedAt: new Date().toISOString() }); if (p.ok === false) (out.refused = out.refused || {})[k.replace('forexia.', '')] = p.message || 'écriture refusée'; }
           }
-          out[k.replace('forexia.', '')] = k === 'forexia.agentGuide' ? (merged.active || 'free') : k === 'forexia.stratNotes' ? Object.values(merged || {}).reduce((t, L) => t + (L || []).length, 0) : Array.isArray(merged) ? merged.length : (merged.items || []).length;
+          out[k.replace('forexia.', '')] = k === 'forexia.settings' ? { robustMin: robMin(), robustBlock: robBlock() } : k === 'forexia.agentGuide' ? (merged.active || 'free') : k === 'forexia.stratNotes' ? Object.values(merged || {}).reduce((t, L) => t + (L || []).length, 0) : Array.isArray(merged) ? merged.length : (merged.items || []).length;
         }
         // stratégies (table « strategies » de la base) : la plus récente l'emporte, nom par nom
         const rs = await bridge('POST', '/db/strategies/list', {}), remoteS = new Map(((rs && rs.items) || []).map((x) => [x.name, x])), localS = store.strategies();

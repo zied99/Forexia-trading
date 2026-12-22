@@ -373,6 +373,27 @@ const SYN = { pair: 'EUR/USD', source: 'synthetic', dateFrom: '2019-01-01', date
     const r = await call('robustness', { id: b.batch.id, runs: 3 });
     ok(r.simulations === 6 && r.score >= 0 && r.score <= 100 && ['robuste', 'moyennement robuste', 'fragile'].includes(r.verdict) && Array.isArray(r.fragile), JSON.stringify(r).slice(0, 300));
   });
+  await test('robust_adjust : seuil des paramètres, mèche neutralisée, nouvelle mesure', async () => {
+    const b = (await call('list_batches', {})).find((x) => x.name === 'robustesse');
+    const fs = require('fs'), path = require('path');
+    const dir = dataDir;
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ robustMin: 100, robustBlock: true }));
+    const r = await call('robust_adjust', { id: b.id });
+    ok(r.minRobust === 100, JSON.stringify(r).slice(0, 300));
+    if (r.adjusted === false) ok(/neutralisée|seuil/.test(r.note), JSON.stringify(r).slice(0, 300));
+    else ok(r.before != null && r.after != null && r.newBatch && r.newBatch.id, JSON.stringify(r).slice(0, 400));
+    const v = await call('strategy_versions', { name: (await call('get_batch', { id: b.id })).strategy.name }).catch(() => null);
+    if (r.adjusted !== false && v) ok(/minuit|rolloverNeutral/i.test(JSON.stringify(v)), JSON.stringify(v).slice(0, 400));
+    // stratégie fragile (seuil ADX) en H4 : ajustée (mèche neutralisée) puis mesurée à nouveau
+    const fb = await call('run_batch', { strategy: { name: 'ADX fragile', longEntry: 'ADX(14) > 22', longExit: 'ADX(14) < 22', shortEntry: '', shortExit: '' }, market: Object.assign({}, MK, { timeframe: 'H4' }), n: 4, months: 4, yearFrom: 2015, yearTo: 2018, seed: 5, name: 'fragile' });
+    const ra = await call('robust_adjust', { id: fb.batch.id });
+    if (ra.adjusted !== false) ok(ra.before < 100 && ra.after != null && ra.newBatch && ra.newBatch.id, JSON.stringify(ra).slice(0, 400));
+    if (ra.adjusted !== false) { const nb = await call('get_batch', { id: ra.newBatch.id }); ok(nb.strategy && Number(nb.strategy.rolloverNeutral) === 1, JSON.stringify(nb.strategy).slice(0, 300)); }
+    else ok(/neutralisée|seuil|H4|intraday/i.test(ra.note), JSON.stringify(ra).slice(0, 400));
+    fs.unlinkSync(path.join(dir, 'settings.json'));
+    const r2 = await call('robustness', { id: b.id, runs: 2 });
+    ok(r2.minRobust === 70 && r2.blocking === true, JSON.stringify(r2).slice(0, 200));
+  });
   await test('requalify_fx sans passerelle : message clair, FX intact', async () => {
     const b = (await call('list_batches', {})).find((x) => x.name === 'robustesse');
     const fx = await call('build_fx', { id: b.id, mechanic: 'none', save: true, name: 'FX à requalifier' });

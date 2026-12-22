@@ -27,7 +27,7 @@ const TICK_MS = 60000, REAL_EVERY_MS = 10 * 60000;
 const LEVELS = { ok: 0, watch: 1, alert: 2, stop: 3 };
 const LEVEL_TXT = { ok: '✅ Normal', watch: '👀 Surveillance', alert: '🚨 Alerte', stop: '⏹ Arrêt conseillé' };
 /** Règles par défaut (modifiables dans la page admin). */
-const DEFAULT_RULES = { minLevel: 'alert', drop: 15, below: 40, robust: 80, errors: true, losses: 3, ddPct: 70 };
+const DEFAULT_RULES = { minLevel: 'alert', drop: 15, below: 40, robust: 70, errors: true, losses: 3, ddPct: 70 };
 
 const log = (m) => console.log(new Date().toLocaleString('fr-FR') + '  ' + m);
 

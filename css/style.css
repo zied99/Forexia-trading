@@ -1365,3 +1365,8 @@ div.fx-trk { display: block; }
 .fx-rq-line.warn { background: rgba(245,158,11,.12); }
 .fx-rq-banner { margin: 8px 0; display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
 .fx-rq-banner table { max-width: 520px; }
+.set-row { display: flex; align-items: center; gap: 10px; margin: 10px 0; flex-wrap: wrap; }
+.set-in { display: inline-flex; align-items: center; gap: 6px; }
+.set-in input { width: 80px; font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: inherit; }
+#setModal h3 { margin: 4px 0 6px; font-size: 15px; }
+#setBtn { font-size: 17px; }

@@ -261,7 +261,8 @@
     });
   }
   /** Verdict à partir de [{base: résultat %, variants: [résultats %]}] (une ligne par simulation). */
-  function robustVerdict(rows) {
+  function robustVerdict(rows, min) {
+    const okMin = Number.isFinite(Number(min)) && min !== null && min !== '' ? Number(min) : 80, watchMin = Math.round(okMin * 0.6);
     const med = (a) => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); return v.length ? (v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2) : NaN; };
     const per = rows.filter((r) => Number.isFinite(r.base) && r.variants.length).map((r) => {
       const all = r.variants.filter(Number.isFinite), lo = Math.min(...all), hi = Math.max(...all);
@@ -272,7 +273,7 @@
     const n = per.length, fragile = per.filter((r) => r.fragile).length, flips = per.filter((r) => r.flip).length;
     const score = n ? Math.round(((n - fragile) / n) * 100) : null;
     const winsBase = per.filter((r) => r.base > 0).length, winsWorst = per.filter((r) => r.lo > 0).length;
-    return { n, fragile, flips, score, level: score == null ? 'none' : score >= 80 ? 'ok' : score >= 50 ? 'watch' : 'ko',
+    return { n, fragile, flips, score, level: score == null ? 'none' : score >= okMin ? 'ok' : score >= watchMin ? 'watch' : 'ko', min: okMin,
       medBase: med(per.map((r) => r.base)), medWorst: med(per.map((r) => r.lo)), medSpread: med(per.map((r) => r.spread)), winsBase, winsWorst, rows: per };
   }
 

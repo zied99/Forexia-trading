@@ -532,7 +532,7 @@
 
   // ---------- suiveur automatique (exécuteur du PC de simulation, mcp/suiveur.js) ----------
   const TRK_CTL = 'admin.tracker', TRK_WK = 'admin.trackerWorker';
-  const TRK_RULES = { minLevel: 'alert', drop: 15, below: 40, robust: 80, errors: true, losses: 3, ddPct: 70 };
+  const TRK_RULES = { minLevel: 'alert', drop: 15, below: 40, robust: 70, errors: true, losses: 3, ddPct: 70 };
   const DAYS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
   let trkCtl = null, trkWk = null, trkErr = '';
   async function loadTracker() {
