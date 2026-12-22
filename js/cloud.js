@@ -207,6 +207,7 @@
     async deletePortfolio(id) { await rest('DELETE', 'client_portfolio?id=eq.' + enc(id), undefined, 'return=minimal'); },
     // alertes (page admin) et préférences d'envoi par e-mail
     async listAlerts(limit) { return rest('GET', 'alerts?select=*&order=at.desc&limit=' + (limit || 200)); },
+    async deleteAlerts(ids) { for (let i = 0; i < ids.length; i += 100) await rest('DELETE', 'alerts?id=in.(' + ids.slice(i, i + 100).map(Number).join(',') + ')', undefined, 'return=minimal'); },
     async markAlertsRead() { await rest('PATCH', 'alerts?read_at=is.null', { read_at: now() }, 'return=minimal'); },
     async addAlert(a) { await rest('POST', 'alerts', [a], 'return=minimal'); },
     async getAdminPrefs() { const r = await rest('GET', 'admin_prefs?select=*'); return r[0] || null; },

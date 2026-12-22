@@ -161,3 +161,15 @@
 .ad-trk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 16px; align-items: end; margin-bottom: 10px; }
 .ad-trk .cl-field input, .ad-trk .cl-field select { width: 100%; padding: 8px 10px; border: 1px solid var(--pv-line, #d9d6cc); border-radius: 8px; font: inherit; background: var(--pv-card, #fff); color: inherit; }
 .ad-trk .cl-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
+.ad-summary { margin: 0 0 14px; }
+.ad-summary .ad-go { cursor: pointer; }
+.ad-summary .ad-go:hover { outline: 2px solid var(--pv-line, #d9d6cc); }
+.ad-ovf { margin-bottom: 14px; align-items: end; }
+.ad-fold { margin-left: 6px; font-size: 16px; }
+.ad-sub h3 small { font-weight: 400; }
+@media (max-width: 700px) {
+  #adNav { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  #adNav .cl-tab { flex: 0 0 auto; }
+  .ad-filters select, .ad-filters input { width: 100%; max-width: 100%; min-width: 0; }
+  .ad-filters .cl-field { flex: 1 1 100%; }
+}

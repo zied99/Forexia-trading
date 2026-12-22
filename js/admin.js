@@ -52,6 +52,13 @@
   }
   const ops = {}, lastAt = {}, snaps = {};
   const opsF = { machine: '', magic: '', q: '' };
+  // réglages d'affichage de l'admin (gardés sur cet appareil)
+  const VKEY = 'forexia.adminView';
+  const V = Object.assign({ mid: '', state: 'all', hideStopped: true, sort: 'magic', collapsed: {}, pq: '', ptrk: 'all', ppub: 'all', psort: 'date', alv: 'all', akind: 'all', aq: '', aunread: false },
+    (() => { try { return JSON.parse(localStorage.getItem(VKEY)) || {}; } catch (e) { return {}; } })());
+  const saveV = () => { try { localStorage.setItem(VKEY, JSON.stringify(V)); } catch (e) { /* ignoré */ } };
+  const opt = (v, cur, label) => '<option value="' + esc(v) + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + label + '</option>';
+  const isStopped = (a) => a && a.desired === 'stop' && a.status === 'arrêté';
   let linking = null;
 
   function toast(msg) { const t = $('adToast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 4000); }
@@ -146,7 +153,12 @@
       (i.tradeMode ? badge(i.tradeMode === 'réel' ? 'real' : 'demo', i.tradeMode === 'réel' ? 'Compte réel' : 'Compte ' + esc(i.tradeMode)) : '') +
       (i.marginMode ? badge(i.marginMode === 'hedging' ? 'ok' : 'warn', esc(i.marginMode[0].toUpperCase() + i.marginMode.slice(1))) : '') +
       (i.algoTrading != null ? badge(i.algoTrading ? 'ok' : 'warn', 'Trading algo ' + (i.algoTrading ? 'activé' : 'désactivé')) : '') +
-      (i.readOnly ? badge('', 'Lecture seule') : i.agent ? badge(i.pilot ? 'ok' : 'warn', i.pilot ? 'Pilote actif' : 'Pilote absent') : '') + '</div></header>';
+      (i.readOnly ? badge('', 'Lecture seule') : i.agent ? badge(i.pilot ? 'ok' : 'warn', i.pilot ? 'Pilote actif' : 'Pilote absent') : '') +
+      '<button type="button" class="ad-icon ad-fold" data-fold="' + esc(m.id) + '" title="' + (V.collapsed[m.id] ? 'Déplier' : 'Replier') + '" aria-expanded="' + !V.collapsed[m.id] + '">' + (V.collapsed[m.id] ? '▸' : '▾') + '</button></div></header>';
+    if (V.collapsed[m.id]) {
+      const run = acts.filter((a) => a.machine_id === m.id && a.mode === 'auto' && a.desired === 'run' && /en cours|démarrage/.test(a.status || '')).length;
+      return h + '<p class="ad-m-acc">' + (i.login ? 'Compte <b>' + esc(i.login) + '</b> · valeur ' + cur(i.equity, cy) + ' · latent <b class="' + tone(i.profit) + '">' + signed(i.profit || 0, cy) + '</b> · ' : '') + run + ' plan(s) en cours · ' + (m.positions || []).length + ' position(s)</p></article>';
+    }
     if (i.login) {
       h += '<p class="ad-m-acc">' + ['Compte <b>' + esc(i.login) + '</b>', esc(i.server || ''), esc(i.company || ''), i.leverage ? 'levier 1:' + esc(i.leverage) : '', esc(i.currency || '')].filter(Boolean).join(' · ') + '</p>';
       const k = (l, v, cls, sub) => '<div class="ad-kpi"><span>' + l + '</span><b class="' + (cls || '') + '">' + v + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>';
@@ -155,9 +167,30 @@
       h += spark(snaps[m.id] || [], cy);
     } else if (!off) h += '<p class="ad-m-acc">En attente du premier relevé de MT5.</p>';
     // plans par numéro magique
-    const s = byMagic(m);
-    h += '<div class="ad-sub"><h3>Plans sur cette machine</h3><button type="button" class="cl-ghost small" data-link-new="' + esc(m.id) + '">＋ Rattacher un numéro magique</button></div>';
-    if (!s.rows.length) h += '<p class="ad-empty">Aucune opération pour l\'instant. Ouvrez un EA Forexia dans MT5 : chaque EA a un « numéro magique » (paramètre InpMagic) qui permet de suivre ses opérations.</p>';
+    const s = byMagic(m), allRows = s.rows;
+    const cleanable = acts.filter((a) => a.machine_id === m.id && a.mode === 'auto' && isStopped(a) && !(m.positions || []).some((p) => Number(p.magic) === Number(a.magic)));
+    s.rows = allRows.filter((r) => {
+      const a = r.magic ? actOf(m.id, r.magic) : null;
+      if (V.hideStopped && isStopped(a) && !r.open) return false;
+      if (V.state === 'all') return true;
+      if (V.state === 'run') return a && /en cours|démarrage/.test(a.status || '') && a.desired === 'run';
+      if (V.state === 'issue') return a && (a.status === 'erreur' || a.status === 'attente' || a.status === 'à valider');
+      if (V.state === 'paused') return a && (a.status === 'pause' || a.desired === 'pause');
+      if (V.state === 'stopped') return a && isStopped(a);
+      if (V.state === 'loose') return r.magic && !a;
+      if (V.state === 'open') return r.open > 0;
+      return true;
+    });
+    const totOf = (r) => r.realized + r.floating;
+    if (V.sort === 'gain') s.rows.sort((a, b) => totOf(b) - totOf(a));
+    else if (V.sort === 'loss') s.rows.sort((a, b) => totOf(a) - totOf(b));
+    else if (V.sort === 'recent') s.rows.sort((a, b) => String(b.last || '').localeCompare(String(a.last || '')));
+    const hidden = allRows.length - s.rows.length;
+    h += '<div class="ad-sub"><h3>Plans sur cette machine' + (hidden ? ' <small class="ad-muted">(' + s.rows.length + ' affiché(s) sur ' + allRows.length + ', selon les filtres)</small>' : '') + '</h3><div class="ad-ctl">' +
+      (cleanable.length ? '<button type="button" class="cl-ghost small" data-clean="' + esc(m.id) + '" title="Efface de la liste les plans arrêtés sans position ouverte (leurs opérations restent dans le journal)">🧹 Effacer les ' + cleanable.length + ' plan(s) arrêté(s)</button>' : '') +
+      '<button type="button" class="cl-ghost small" data-link-new="' + esc(m.id) + '">＋ Rattacher un numéro magique</button></div></div>';
+    if (allRows.length && !s.rows.length) h += '<p class="ad-empty">Aucun plan ne correspond aux filtres (en haut de la page).</p>';
+    else if (!s.rows.length) h += '<p class="ad-empty">Aucune opération pour l\'instant. Ouvrez un EA Forexia dans MT5 : chaque EA a un « numéro magique » (paramètre InpMagic) qui permet de suivre ses opérations.</p>';
     else {
       h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Numéro magique</th><th class="l">Plan</th><th>Capital</th><th>Positions</th><th>Latent</th><th>Réalisé</th><th>Total</th><th>Trades</th><th>Dernière opération</th><th></th></tr></thead><tbody>';
       for (const r of s.rows) {
@@ -257,6 +290,24 @@
       '<form class="ad-claim" id="adClaim"><label class="cl-field">Code d\'appairage<input id="adCode" placeholder="ABCD-EFGH" autocomplete="off" maxlength="12" required></label><button type="submit" class="cl-primary">Relier</button></form></section>';
   }
 
+  /** Synthèse en haut de la vue d'ensemble. */
+  function summaryHtml() {
+    if (!machines.length) return '';
+    const on = machines.filter((m) => !silent(m) && (m.info || {}).mt5 !== false).length;
+    const auto = acts.filter((a) => a.mode === 'auto' && a.machine_id);
+    const run = auto.filter((a) => a.desired === 'run' && /en cours|démarrage/.test(a.status || ''));
+    const issues = auto.filter((a) => !isStopped(a) && (a.status === 'erreur' || a.status === 'à valider' || (a.status === 'attente' && a.desired === 'run')));
+    const cy = (machines[0].info || {}).currency || 'EUR';
+    let cap = 0, real = 0, flo = 0;
+    run.forEach((a) => { cap += Number(a.capital) || 0; });
+    machines.forEach((m) => byMagic(m).rows.forEach((r) => { if (r.magic && actOf(m.id, r.magic)) { real += r.realized; flo += r.floating; } }));
+    const unread = alerts.filter((a) => !a.read_at).length, bad = trackerBad().length, req = pending().length + stopRequests().length;
+    const t = (l, v, cls, sub, view) => '<div class="ad-kpi' + (view ? ' ad-go" data-go="' + view : '') + '"><span>' + l + '</span><b class="' + (cls || '') + '">' + v + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>';
+    return '<div class="ad-kpis ad-summary">' + t('Machines en ligne', on + ' / ' + machines.length, on < machines.length ? 'down' : '') +
+      t('Plans en cours', run.length, '', cap ? 'capital engagé ' + cur(cap, cy) : '') + t('À traiter', issues.length + req, issues.length + req ? 'down' : '', (req ? req + ' demande(s) client · ' : '') + issues.length + ' plan(s) bloqué(s)') +
+      t('Résultat des plans', signed(real + flo, cy), tone(real + flo), 'réalisé ' + signed(real, cy) + ' · latent ' + signed(flo, cy)) +
+      t('Suiveur', bad ? bad + ' en alerte' : 'RAS', bad ? 'down' : 'up', 'plans mis en avant', 'tracker') + t('Alertes non lues', unread, unread ? 'down' : '', '', 'alerts') + '</div>';
+  }
   function renderOverview() {
     const all = machines.flatMap(alertsOf);
     if (stopRequests().length) all.unshift(['warn', '<b>' + stopRequests().length + ' demande(s) d\'arrêt</b> d\'un client à traiter (ci-dessous).']);
@@ -270,7 +321,13 @@
     if (all.length) h += '<ul class="ad-alerts">' + all.map(([k, t]) => '<li class="' + k + '">' + t + '</li>').join('') + '</ul>';
     else if (machines.length) h += '<p class="ad-allgood">✓ Tout fonctionne : machines en ligne, MT5 connecté.</p>';
     h += requestsHtml();
-    h += machines.map(machineHtml).join('');
+    h += summaryHtml();
+    h += '<div class="ad-filters ad-ovf">' + (machines.length > 1 ? '<label class="cl-field">Machine<select data-vf="mid">' + opt('', V.mid, 'Toutes') + machines.map((m) => opt(m.id, V.mid, esc(m.name || m.id))).join('') + '</select></label>' : '') +
+      '<label class="cl-field">Plans<select data-vf="state">' + opt('all', V.state, 'Tous') + opt('run', V.state, 'En cours') + opt('open', V.state, 'Avec positions ouvertes') + opt('issue', V.state, 'En erreur / en attente / à valider') + opt('paused', V.state, 'En pause') + opt('stopped', V.state, 'Arrêtés') + opt('loose', V.state, 'Non rattachés') + '</select></label>' +
+      '<label class="cl-field">Trier<select data-vf="sort">' + opt('magic', V.sort, 'Numéro magique') + opt('gain', V.sort, 'Meilleur résultat') + opt('loss', V.sort, 'Pire résultat') + opt('recent', V.sort, 'Dernière opération') + '</select></label>' +
+      '<label class="ad-gen-check"><input type="checkbox" data-vf="hideStopped"' + (V.hideStopped ? ' checked' : '') + '> Masquer les plans arrêtés</label>' +
+      (machines.length > 1 ? '<button type="button" class="cl-ghost small" id="adFoldAll">' + (machines.every((m) => V.collapsed[m.id]) ? 'Tout déplier' : 'Tout replier') + '</button>' : '') + '</div>';
+    h += machines.filter((m) => !V.mid || m.id === V.mid).map(machineHtml).join('');
     h += addMachineHtml(!machines.length);
     const open = Array.from(document.querySelectorAll('#adOverview details[open]')).map((d) => d.closest('[data-mid]') && d.closest('[data-mid]').dataset.mid);
     const chosen = Array.from(document.querySelectorAll('#adOverview [data-acc]')).map((x) => [x.dataset.acc, x.value]);
@@ -385,9 +442,30 @@
     if (plansErr) h += '<p class="cl-warn">' + esc(plansErr) + '</p>';
     if (planStatusErr) h += '<p class="cl-warn">Suiveur : ' + esc(planStatusErr) + '</p>';
     if (!myPlans.length) return void ($('adPlans').innerHTML = h + '<p class="ad-empty">Aucun plan publié.</p>');
-    h += '<div class="ad-sub"><h3>' + myPlans.length + ' plan(s)</h3><button type="button" class="cl-ghost small ad-danger" id="adPlansAll">Tout retirer</button></div>';
+    const surv = (r) => { const k = planStatus[r.id]; if (!k || k.error || !k.ready) return 'none'; return Number(k.index) >= 70 ? 'alive' : Number(k.index) >= 40 ? 'fragile' : 'dying'; };
+    const q = V.pq.trim().toLowerCase();
+    let list = myPlans.filter((r) => {
+      const k = planStatus[r.id], d = r.data || {};
+      if (q && ![d.title, r.id, d.pitch].some((x) => String(x || '').toLowerCase().includes(q))) return false;
+      if (V.ppub === 'yes' && !r.published) return false;
+      if (V.ppub === 'no' && r.published) return false;
+      if (V.ptrk === 'bad') return k && k.ready && (k.level === 'alert' || k.level === 'stop');
+      if (V.ptrk !== 'all' && surv(r) !== V.ptrk) return false;
+      return true;
+    });
+    const idx = (r) => { const k = planStatus[r.id]; return k && k.ready ? Number(k.index) : 999; };
+    if (V.psort === 'name') list.sort((a, b) => String((a.data || {}).title || a.id).localeCompare(String((b.data || {}).title || b.id), 'fr'));
+    else if (V.psort === 'active') list.sort((a, b) => live(b.id).length - live(a.id).length);
+    else if (V.psort === 'index') list.sort((a, b) => idx(a) - idx(b));
+    else list.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+    h += '<div class="ad-filters"><label class="cl-field">Recherche<input type="search" data-vp="pq" value="' + esc(V.pq) + '" placeholder="nom du plan"></label>' +
+      '<label class="cl-field">Stratégie (suiveur)<select data-vp="ptrk">' + opt('all', V.ptrk, 'Toutes') + opt('alive', V.ptrk, '🟢 Vivante') + opt('fragile', V.ptrk, '🟠 Fragile') + opt('dying', V.ptrk, '🔴 En train de mourir') + opt('bad', V.ptrk, '🚨 Alerte ou arrêt conseillé') + opt('none', V.ptrk, '⚪ Non contrôlée') + '</select></label>' +
+      '<label class="cl-field">Mise en avant<select data-vp="ppub">' + opt('all', V.ppub, 'Tous') + opt('yes', V.ppub, 'Mis en avant') + opt('no', V.ppub, 'Retirés de la mise en avant') + '</select></label>' +
+      '<label class="cl-field">Trier<select data-vp="psort">' + opt('date', V.psort, 'Publication récente') + opt('name', V.psort, 'Nom') + opt('active', V.psort, 'Plans activés') + opt('index', V.psort, 'Indice du suiveur (le plus bas d\'abord)') + '</select></label></div>';
+    h += '<div class="ad-sub"><h3>' + (list.length === myPlans.length ? myPlans.length + ' plan(s)' : list.length + ' plan(s) sur ' + myPlans.length) + '</h3><div class="ad-ctl"><button type="button" class="cl-ghost small" id="trkRunPlans">🩺 Contrôler tous les plans mis en avant</button><button type="button" class="cl-ghost small ad-danger" id="adPlansAll">Tout retirer</button></div></div>';
+    if (!list.length) return void ($('adPlans').innerHTML = h + '<p class="ad-empty">Aucun plan ne correspond aux filtres.</p>');
     h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan</th><th>Publié le</th><th class="l">EA pour l\'agent</th><th>Dès</th><th>Plans activés</th><th class="l">État de la stratégie (suiveur)</th><th></th></tr></thead><tbody>' +
-      myPlans.map((r) => {
+      list.map((r) => {
         const d = r.data || {}, ea = planEas.find((x) => x.plan_id === r.id), n = live(r.id).length;
         return '<tr><td class="l"><b>' + esc(d.title || r.id) + '</b><small>' + esc(r.id) + (r.published ? '' : ' · <b>plus mis en avant</b>') + '</small></td><td>' + fdate(r.updated_at) + '</td>' +
           '<td class="l">' + (ea ? '<span class="ad-badge ok">Présent</span><small>' + esc(ea.fileName || '') + ' · ' + fdate(ea.updated_at) + '</small>' : '<span class="ad-badge warn">Absent</span><small>publié avant l\'étape 2 : à republier</small>') + '</td>' +
@@ -416,7 +494,17 @@
     const i = b.dataset.pact.indexOf('|');
     planAct(b.dataset.pact.slice(0, i), b.dataset.pact.slice(i + 1));
   });
-  $('adPlans').addEventListener('click', (ev) => {
+  $('adPlans').addEventListener('change', (ev) => {
+    const f = ev.target.closest('[data-vp]'); if (!f || f.dataset.vp === 'pq') return;
+    V[f.dataset.vp] = f.value; saveV(); renderPlans();
+  });
+  $('adPlans').addEventListener('input', (ev) => {
+    const f = ev.target.closest('[data-vp="pq"]'); if (!f) return;
+    V.pq = f.value; saveV(); clearTimeout(renderPlans.t);
+    renderPlans.t = setTimeout(() => { const pos = f.selectionStart; renderPlans(); const i = document.querySelector('#adPlans [data-vp="pq"]'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } }, 250);
+  });
+  $('adPlans').addEventListener('click', async (ev) => {
+    if (ev.target.id === 'trkRunPlans') { try { if (!trkCtl) await loadTracker(); await trackerRequest(null); } catch (e) { toast(e.message); } return; }
     const u = ev.target.closest('[data-unpub]');
     if (u) return unpublish([u.dataset.unpub]);
     if (ev.target.id === 'adPlansAll') return unpublish(myPlans.map((r) => r.id));
@@ -548,15 +636,46 @@
       '<li>Supabase → SQL Editor : <code>select vault.create_secret(\'re_VOTRE_CLE\', \'resend_api_key\');</code> → Run (une seule fois ; la clé reste chiffrée dans Supabase, jamais dans la page).</li>' +
       '<li>Ici : votre adresse, cochez « Envoyer », choisissez les niveaux, Enregistrer, puis « Envoyer un test » (regardez aussi les indésirables).</li></ol></details>';
     const unread = alerts.filter((a) => !a.read_at).length;
-    h += '<div class="ad-sub"><h3>' + alerts.length + ' alerte(s)' + (unread ? ' · ' + unread + ' non lue(s)' : '') + '</h3>' + (unread ? '<button type="button" class="cl-ghost small" id="adAlRead">Tout marquer comme lu</button>' : '') + '</div>';
+    const KIND = { tracker: '🩺 Suiveur', plan: '📈 Plans', machine: '🖥 Machines', request: '🙋 Demandes clients', test: 'Test' };
+    const kinds = [...new Set(alerts.map((a) => a.kind).filter(Boolean))].sort();
+    const q = V.aq.trim().toLowerCase();
+    const shown = alerts.filter((a) => (V.alv === 'all' || a.level === V.alv) && (V.akind === 'all' || a.kind === V.akind) && (!V.aunread || !a.read_at) &&
+      (!q || [a.title, a.body].some((x) => String(x || '').toLowerCase().includes(q))));
+    const old = alerts.filter((a) => a.read_at && Date.now() - new Date(a.at).getTime() > 7 * 86400e3);
+    h += '<div class="ad-filters"><label class="cl-field">Niveau<select data-va="alv">' + opt('all', V.alv, 'Tous') + opt('bad', V.alv, 'Critiques') + opt('warn', V.alv, 'Avertissements') + opt('info', V.alv, 'Infos') + '</select></label>' +
+      '<label class="cl-field">Type<select data-va="akind">' + opt('all', V.akind, 'Tous') + kinds.map((k) => opt(k, V.akind, esc(KIND[k] || k))).join('') + '</select></label>' +
+      '<label class="cl-field">Recherche<input type="search" data-va="aq" value="' + esc(V.aq) + '" placeholder="plan, machine, mot…"></label>' +
+      '<label class="ad-gen-check"><input type="checkbox" data-va="aunread"' + (V.aunread ? ' checked' : '') + '> Non lues seulement</label></div>';
+    h += '<div class="ad-sub"><h3>' + (shown.length === alerts.length ? alerts.length + ' alerte(s)' : shown.length + ' alerte(s) sur ' + alerts.length) + (unread ? ' · ' + unread + ' non lue(s)' : '') + '</h3><div class="ad-ctl">' +
+      (unread ? '<button type="button" class="cl-ghost small" id="adAlRead">Tout marquer comme lu</button>' : '') +
+      (old.length ? '<button type="button" class="cl-ghost small" id="adAlOld">🧹 Effacer les lues de plus de 7 jours (' + old.length + ')</button>' : '') +
+      (shown.length && shown.length < alerts.length ? '<button type="button" class="cl-ghost small ad-danger" id="adAlShown">Effacer les ' + shown.length + ' affichées</button>' : '') + '</div></div>';
     if (!alerts.length) h += '<p class="ad-empty">Aucune alerte pour l\'instant.</p>';
-    else h += '<ul class="ad-alist">' + alerts.map((a) => { const [cls, txt] = LEVEL[a.level] || LEVEL.info;
+    else if (!shown.length) h += '<p class="ad-empty">Aucune alerte ne correspond aux filtres.</p>';
+    else h += '<ul class="ad-alist">' + shown.map((a) => { const [cls, txt] = LEVEL[a.level] || LEVEL.info;
       return '<li class="' + cls + (a.read_at ? '' : ' unread') + '"><div class="ad-al-head"><span class="ad-badge ' + cls + '">' + txt + '</span><b>' + esc(a.title) + '</b><span class="ad-muted">' + fdate(a.at) +
         (a.machine_id ? ' · ' + esc(byM.get(a.machine_id) || a.machine_id) : '') + (a.emailed_at ? ' · ✉️' : '') + '</span></div>' + (a.body ? '<p>' + esc(a.body) + '</p>' : '') + '</li>'; }).join('') + '</ul>';
     $('adAlerts').innerHTML = h;
   }
+  $('adAlerts').addEventListener('change', (ev) => {
+    const f = ev.target.closest('[data-va]'); if (!f || f.dataset.va === 'aq') return;
+    V[f.dataset.va] = f.type === 'checkbox' ? f.checked : f.value; saveV(); renderAlerts();
+  });
+  $('adAlerts').addEventListener('input', (ev) => {
+    const f = ev.target.closest('[data-va="aq"]'); if (!f) return;
+    V.aq = f.value; saveV(); clearTimeout(renderAlerts.t);
+    renderAlerts.t = setTimeout(() => { const pos = f.selectionStart; renderAlerts(); const i = document.querySelector('#adAlerts [data-va="aq"]'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } }, 250);
+  });
   $('adAlerts').addEventListener('click', async (ev) => {
     const id = ev.target.id;
+    if (id === 'adAlOld' || id === 'adAlShown') {
+      const q = V.aq.trim().toLowerCase();
+      const L = id === 'adAlOld' ? alerts.filter((a) => a.read_at && Date.now() - new Date(a.at).getTime() > 7 * 86400e3)
+        : alerts.filter((a) => (V.alv === 'all' || a.level === V.alv) && (V.akind === 'all' || a.kind === V.akind) && (!V.aunread || !a.read_at) && (!q || [a.title, a.body].some((x) => String(x || '').toLowerCase().includes(q))));
+      if (!L.length || !confirm('Effacer ' + L.length + ' alerte(s) ? (définitif)')) return;
+      try { await C.deleteAlerts(L.map((a) => a.id)); await loadAlerts(); renderAlerts(); toast(L.length + ' alerte(s) effacée(s).'); } catch (e) { toast(e.message); }
+      return;
+    }
     if (id === 'adAlRead') { try { await C.markAlertsRead(); await loadAlerts(); renderAlerts(); } catch (e) { toast(e.message); } }
     if (id === 'adMailSave' || id === 'adMailTest') {
       const email = $('adMail').value.trim(), levels = Array.from(document.querySelectorAll('[data-lv]:checked')).map((x) => x.dataset.lv);
@@ -598,7 +717,7 @@
       if (needSnaps) snapAt = Date.now();
       $('adLive').classList.remove('err'); $('adLive').title = 'Actualisé à ' + new Date().toLocaleTimeString('fr-FR') + ' (toutes les ' + REFRESH_S + ' s)';
       if (view === 'tracker') await loadTracker().catch(() => {});
-      if (!document.querySelector('#adOps input:focus, #adOverview input:focus, #adOverview select:focus, #adAlerts input:focus, #adTracker input:focus, #adTracker select:focus') && $('adLink').hidden) render();
+      if (!document.querySelector('#adOps input:focus, #adOverview input:focus, #adOverview select:focus, #adAlerts input:focus, #adAlerts select:focus, #adPlans input:focus, #adPlans select:focus, #adTracker input:focus, #adTracker select:focus') && $('adLink').hidden) render();
     } catch (e) {
       if (e.code === 'auth') { stop(); show('login'); return; }
       $('adLive').classList.add('err'); $('adLive').title = e.message;
@@ -784,6 +903,28 @@
     const [cls, txt] = levFit(a, machines.find((x) => x.id === sel.value));
     f.className = 'ad-fit ' + cls; f.textContent = txt;
   }
+  $('adOverview').addEventListener('change', (ev) => {
+    const f = ev.target.closest && ev.target.closest('[data-vf]');
+    if (!f) return;
+    V[f.dataset.vf] = f.type === 'checkbox' ? f.checked : f.value; saveV(); renderOverview();
+  });
+  document.addEventListener('click', (ev) => {
+    const g = ev.target.closest && ev.target.closest('[data-go]');
+    if (g) { const b = document.querySelector('.cl-tab[data-view="' + g.dataset.go + '"]'); if (b) b.click(); }
+  });
+  $('adOverview').addEventListener('click', async (ev) => {
+    const fo = ev.target.closest('[data-fold]');
+    if (fo) { const id = fo.dataset.fold; if (V.collapsed[id]) delete V.collapsed[id]; else V.collapsed[id] = true; saveV(); return renderOverview(); }
+    if (ev.target.id === 'adFoldAll') { const all = machines.every((m) => V.collapsed[m.id]); V.collapsed = {}; if (!all) machines.forEach((m) => { V.collapsed[m.id] = true; }); saveV(); return renderOverview(); }
+    const cl = ev.target.closest('[data-clean]');
+    if (cl) {
+      const m = machines.find((x) => x.id === cl.dataset.clean);
+      const L = acts.filter((a) => a.machine_id === cl.dataset.clean && a.mode === 'auto' && isStopped(a) && !((m && m.positions) || []).some((p) => Number(p.magic) === Number(a.magic)));
+      if (!L.length || !confirm('Effacer de la liste les ' + L.length + ' plan(s) arrêté(s) de « ' + ((m && m.name) || cl.dataset.clean) + ' » ?\n\n' + L.map((a) => '• ' + (a.label || a.plan_id) + ' (n° ' + a.magic + ')').join('\n') + '\n\nLeurs opérations restent dans le journal (onglet Opérations).')) return;
+      try { for (const a of L) await C.deleteActivation(a.id); toast(L.length + ' plan(s) arrêté(s) effacé(s).'); } catch (e) { toast(e.message); }
+      return refresh();
+    }
+  });
   $('adOverview').addEventListener('change', async (ev) => {
     if (ev.target.dataset && ev.target.dataset.acc) return updateFit(ev.target);
     const k = ev.target.dataset && ev.target.dataset.set;
