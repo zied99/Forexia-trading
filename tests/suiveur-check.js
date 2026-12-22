@@ -30,7 +30,7 @@ check(!S.judge(k('watch', 38), k('watch', 35), fx, { drop: 0 }).some((a) => a.ke
 check(S.judge(null, k('stop', 10), fx, {})[0].level === 'bad', 'arrêt conseillé : alerte rouge');
 check(S.judge(null, { error: 'MT5 absent', at: '2026-12-22T07:00:00Z' }, fx, {})[0].key === 'trk-err:fx1:2026-12-22', 'contrôle impossible : signalé');
 check(!S.judge(null, { error: 'x' }, fx, { errors: false }).length, 'erreurs non signalées si coupé');
-check(S.judge(null, k('ok', 90), Object.assign({ requal: { at: '2026-12-20', robust: { score: 75 } } }, fx), {}).some((a) => a.key === 'trk-rob:fx1:2026-12-20'), 'robustesse 75 % < 80 : alerte');
+check(S.judge(null, k('ok', 90), Object.assign({ requal: { at: '2026-12-20', robust: { score: 65 } } }, fx), {}).some((a) => a.key === 'trk-rob:fx1:2026-12-20'), 'robustesse 65 % < 70 : alerte');
 
 // plan réel
 const op = (t, net, at) => ({ ticket: t, position_id: t, entry: 'out', profit: net, at: at });
