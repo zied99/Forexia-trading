@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.5"
+VERSION = "2.6"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -336,7 +336,7 @@ PILOT_MQ5 = r'''//+-------------------------------------------------------------
 //| Il ne passe aucun ordre : ce sont les EA des plans qui tradent.
 //+------------------------------------------------------------------+
 #property copyright "Forexia"
-#property version   "1.10"
+#property version   "1.11"
 #property description "Pilote Forexia : ouvre et ferme les graphiques des plans à la demande de l'agent Forexia."
 
 #define PILOT_DIR "Forexia\\pilot\\"
@@ -358,6 +358,14 @@ int OnInit()
    FolderCreate("Forexia", 0);
    FolderCreate("Forexia\\pilot", 0);
    FolderCreate("Forexia\\agent", 0);
+   // un seul pilote par MT5 : sinon chaque commande serait exécutée deux fois (deux EA pour un même plan)
+   long other = FxOtherPilot();
+   if(other != 0)
+     {
+      PrintFormat("Pilote : un autre pilote tourne déjà sur le graphique %I64d, celui-ci s'arrête (un seul pilote par MT5).", other);
+      return INIT_FAILED;
+     }
+   FxClaim();
    if(!EventSetMillisecondTimer(1000)) return INIT_FAILED;
    Print("Pilote Forexia démarré : en attente des commandes de l'agent Forexia.");
    FxWriteState();
@@ -367,6 +375,25 @@ int OnInit()
 void OnDeinit(const int reason)
   {
    EventKillTimer();
+   if(GlobalVariableCheck("ForexiaPilote_chart") && (long)GlobalVariableGet("ForexiaPilote_chart") == ChartID())
+      GlobalVariableDel("ForexiaPilote_chart");
+  }
+
+// Graphique d'un autre pilote encore vivant (battement de moins de 10 s), 0 sinon.
+long FxOtherPilot()
+  {
+   if(!GlobalVariableCheck("ForexiaPilote_chart") || !GlobalVariableCheck("ForexiaPilote_beat")) return 0;
+   long c = (long)GlobalVariableGet("ForexiaPilote_chart");
+   if(c == ChartID()) return 0;
+   if((double)TimeLocal() - GlobalVariableGet("ForexiaPilote_beat") > 10.0) return 0;
+   if(ChartSymbol(c) == "") return 0;  // graphique fermé
+   return c;
+  }
+
+void FxClaim()
+  {
+   GlobalVariableSet("ForexiaPilote_chart", (double)ChartID());
+   GlobalVariableSet("ForexiaPilote_beat", (double)TimeLocal());
   }
 
 void OnTick()
@@ -375,17 +402,35 @@ void OnTick()
 
 void OnTimer()
   {
+   long other = FxOtherPilot();
+   if(other != 0)
+     {
+      PrintFormat("Pilote : un autre pilote tourne sur le graphique %I64d, celui-ci s'arrête.", other);
+      ExpertRemove();
+      return;
+     }
+   FxClaim();
    FxCheckPending();
    string name;
+   string names[];
    long h = FileFindFirst(PILOT_DIR + "cmd_*.txt", name, 0);
    if(h != INVALID_HANDLE)
      {
       do
         {
-         FxHandle(name);
+         int n = ArraySize(names);
+         ArrayResize(names, n + 1);
+         names[n] = name;
         }
       while(FileFindNext(h, name));
       FileFindClose(h);
+     }
+   for(int i = 0; i < ArraySize(names); i++)
+     {
+      // la commande est d'abord « prise » (renommée) : une commande n'est jamais exécutée deux fois
+      string run = "run_" + IntegerToString(ChartID()) + "_" + names[i];
+      if(!FileMove(PILOT_DIR + names[i], 0, PILOT_DIR + run, 0)) continue;
+      FxHandle(run);
      }
    if(GetTickCount64() - g_lastState >= 3000)
      {
@@ -506,7 +551,7 @@ bool FxNextTemplate(const int i)
       if(ok)
         {
          ChartRedraw(g_pend[i].chart);
-         g_pend[i].until = TimeLocal() + 8;
+         g_pend[i].until = TimeLocal() + 20;
          return true;
         }
      }
@@ -917,6 +962,23 @@ class PlanManager:
                     log("Graphique %s (%s) fermé : plus aucune activation ne le demande." % (cid, ch["expert"]))
                 except AgentError as e:
                     log("⚠ " + str(e))
+        # un même EA de plan sur plusieurs graphiques (commande exécutée deux fois, MT5 qui rouvre ses graphiques…) :
+        # on garde celui de l'activation et on ferme les autres (les positions restent, gérées par l'EA gardé)
+        if pilot["alive"]:
+            for a in acts:
+                ast = a.get("agent_state") or {}
+                c0, ex = str(ast.get("chart") or ""), ast.get("expert")
+                if not ex or c0 not in pilot["charts"] or pilot["charts"][c0]["expert"] != ex:
+                    continue
+                for cid, ch in list(pilot["charts"].items()):
+                    if cid != c0 and cid not in known and ch["expert"] == ex:
+                        try:
+                            self.trader.pilot_cmd("close", chart=cid)
+                            log("Doublon : l'EA %s tournait aussi sur le graphique %s (en plus du %s) : graphique fermé." % (ex, cid, c0))
+                            self.agent.alert("plan:%s:dup:%s" % (a["id"], cid), "plan", "warn", "EA en double fermé : " + (a.get("label") or a.get("plan_id") or "plan"),
+                                             "L'EA du plan tournait sur deux graphiques MT5 (%s et %s). Le doublon a été fermé ; vérifiez les positions du plan." % (c0, cid), a["id"])
+                        except AgentError as e:
+                            log("⚠ " + str(e))
         live = [c for c in opened if c in pilot["charts"]] if pilot["alive"] else opened
         if live != opened:
             self.agent.cfg["opened"] = live
@@ -951,6 +1013,19 @@ class PlanManager:
                                  "L'EA n'a pas pu ouvrir de position : la taille calculée sur le capital du plan (%s) est inférieure au minimum du courtier (0,01 lot). "
                                  "Augmentez le capital du plan ou le levier du FX." % a.get("capital"), a["id"])
             st["lotsSeen"] = skipped
+        if not on_chart and pilot["alive"] and st.get("expert") and a.get("desired") == "run":
+            # MT5 redémarré : il rouvre ses graphiques avec leurs EA, mais sous de nouveaux numéros. On reprend le graphique
+            # qui fait déjà tourner l'EA du plan au lieu d'en ouvrir un second (deux EA pour un même plan).
+            claimed = {str((x.get("agent_state") or {}).get("chart")) for x in acts if x.get("id") != a.get("id")}
+            same = [cid for cid, c in pilot["charts"].items() if c["expert"] == st["expert"] and cid not in claimed]
+            if same:
+                log("Plan n° %d : EA %s retrouvé sur le graphique %s (au lieu du %s) : repris, pas de relance." % (magic, st["expert"], same[0], chart or "?"))
+                chart = same[0]
+                st["chart"], ch, on_chart = chart, pilot["charts"][chart], True
+                opened = self.agent.cfg.setdefault("opened", [])
+                if chart not in opened:
+                    opened.append(chart)
+                    save_config(self.agent.cfg)
         if a.get("desired") == "stop" and a.get("status") == "arrêté" and not on_chart:
             return None  # plan terminé : plus rien à faire
         # plan lié à un compte : si ce MT5 est connecté à un autre compte, on ne touche à rien (sauf retirer l'EA)
@@ -1055,7 +1130,7 @@ class PlanManager:
         self.report(a, "démarrage", "Ouverture de l'EA sur %s" % symbol, st)
         a["status"], a["reason"], a["agent_state"] = "démarrage", "Ouverture de l'EA sur %s" % symbol, dict(st)
         t0 = time.time()
-        r = tr.pilot_cmd("open", timeout=45, symbol=symbol, period=period, template=tpl, template2=tpl2, template3=tpl3, expert=expert)
+        r = tr.pilot_cmd("open", timeout=90, symbol=symbol, period=period, template=tpl, template2=tpl2, template3=tpl3, expert=expert)
         if not r["ok"]:
             st["errorAt"] = time.time()
             ex5 = tr.ea_file(expert)

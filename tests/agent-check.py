@@ -397,6 +397,26 @@ time.sleep(0.2)
 run()
 check("EA disparu : relancé", act["status"] == "en cours" and str(act["agent_state"].get("chart")) in PILOT["charts"] and str(act["agent_state"].get("chart")) != chart)
 
+# MT5 redémarré : il rouvre le graphique de l'EA sous un autre numéro → repris, pas de second EA
+c1 = str(act["agent_state"].get("chart"))
+v = PILOT["charts"].pop(c1)
+PILOT["next"] += 1
+c2 = str(PILOT["next"])
+PILOT["charts"][c2] = v
+nb = len(PILOT["charts"])
+time.sleep(0.2)
+run()
+check("MT5 redémarré : EA repris sur son nouveau graphique, pas relancé", str(act["agent_state"].get("chart")) == c2 and len(PILOT["charts"]) == nb and act["status"] == "en cours",
+      (act["agent_state"].get("chart"), PILOT["charts"]))
+# le même EA sur un second graphique (commande exécutée deux fois) → doublon fermé
+PILOT["next"] += 1
+dup = str(PILOT["next"])
+PILOT["charts"][dup] = v
+time.sleep(0.2)
+run()
+time.sleep(0.2)
+check("EA en double : doublon fermé, alerte", dup not in PILOT["charts"] and c2 in PILOT["charts"] and any(k.startswith("plan:a1:dup") for k in DB.get("alerts", {})), (PILOT["charts"], list(DB.get("alerts", {}))))
+
 # lancements ratés : erreur avec la raison, nouvel essai, Pause/Reprendre remet à zéro
 act["desired"] = "pause"; run(); act["desired"] = "run"
 PILOT["fail"] = True
