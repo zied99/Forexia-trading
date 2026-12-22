@@ -271,6 +271,8 @@ create table if not exists public.machine_settings (
   halt              boolean     not null default false,
   updated_at        timestamptz not null default now()
 );
+-- mise à jour de l'agent demandée depuis la page admin
+alter table public.machine_settings add column if not exists update_request timestamptz;
 alter table public.machine_settings enable row level security;
 drop policy if exists "Forexia : réglages machine (propriétaire)" on public.machine_settings;
 drop policy if exists "Forexia : réglages machine (agent lit)"    on public.machine_settings;

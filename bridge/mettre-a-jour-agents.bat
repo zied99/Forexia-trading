@@ -69,6 +69,7 @@ endlocal
 echo.
 echo Termine : agent %OLD% -^> %NEW%, agents relances (fenetres reduites dans la barre des taches).
 echo Verifiez la page admin : chaque machine doit afficher "agent %NEW%" en moins d'une minute.
+if exist mettre-a-jour-agents.bat.lock del mettre-a-jour-agents.bat.lock
 timeout /t 15
 exit /b 0
 
@@ -79,5 +80,7 @@ echo Verifiez la connexion Internet puis relancez ce fichier.
 if exist forexia_agent.py.new del forexia_agent.py.new
 if exist demarrer-agent.bat.new del demarrer-agent.bat.new
 if exist ajouter-compte.bat.new del ajouter-compte.bat.new
+if exist mettre-a-jour-agents.bat.lock del mettre-a-jour-agents.bat.lock
+if /i "%~1"=="/auto" exit /b 1
 pause
 exit /b 1

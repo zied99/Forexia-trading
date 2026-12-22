@@ -482,6 +482,17 @@ check("arrêt d'urgence : pas de lancement", act5["status"] == "attente" and "ur
 DB["settings"][MID]["halt"] = False
 act5["desired"] = "stop"
 
+# mise à jour demandée depuis l'admin (hors Windows : signalée, une seule fois)
+import datetime as dt
+req = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+DB["settings"][MID]["update_request"] = req
+run()
+run()
+check("mise à jour demandée : traitée une fois", agent.cfg.get("updateDone") == req and sum(1 for k in DB.get("alerts", {}) if k.startswith("update:")) == 1, (agent.cfg.get("updateDone"), list(DB.get("alerts", {}))))
+DB["settings"][MID]["update_request"] = "2020-01-01T00:00:00.000Z"
+run()
+check("demande de mise à jour trop ancienne : ignorée", agent.cfg.get("updateDone") == "2020-01-01T00:00:00.000Z" and sum(1 for k in DB.get("alerts", {}) if k.startswith("update:")) == 1)
+
 # perte maximale atteinte (l'EA s'est arrêté seul)
 SDIR = os.path.join(MT5_DATA, "MQL5", "Files", "Forexia", "agent")  # EA 2.1 : dossier du terminal
 os.makedirs(SDIR, exist_ok=True)

@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.6"
+VERSION = "2.7"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -949,6 +949,7 @@ class PlanManager:
         acts = cloud.rest("GET", "activations?select=*&mode=eq.auto&machine_id=eq." + mid + "&order=started_at.asc") or []
         rows = cloud.rest("GET", "machine_settings?select=*&machine_id=eq." + mid) or []
         settings = rows[0] if rows else {}
+        self.maybe_update(settings)
         pilot = self.trader.pilot_state()
         info = {"pilot": pilot["alive"], "pilotBuilt": pilot_built, "pilotError": "" if pilot_built else pilot_msg, "plans": len(acts)}
         # graphiques de plans qui n'ont plus d'activation : on les ferme (les positions restent, visibles dans l'admin)
@@ -995,6 +996,38 @@ class PlanManager:
                 state = dict(a.get("agent_state") or {}, errorAt=time.time())
                 self.report(a, "erreur", "Erreur de l'agent : %s" % e, state)
         return info
+
+    def maybe_update(self, settings):
+        """Mise à jour demandée depuis la page admin (machine_settings.update_request) : lance mettre-a-jour-agents.bat,
+        qui télécharge la dernière version, arrête puis relance tous les agents du PC."""
+        req = settings.get("update_request")
+        if not req or req == self.agent.cfg.get("updateDone"):
+            return False
+        self.agent.cfg["updateDone"] = req
+        save_config(self.agent.cfg)
+        try:
+            t = dt.datetime.fromisoformat(str(req).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            t = 0
+        if time.time() - t > 1800:
+            return False  # demande trop ancienne (agent réinstallé, PC éteint…) : ignorée
+        bat = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mettre-a-jour-agents.bat")
+        if os.name != "nt" or not os.path.exists(bat):
+            log("⚠ Mise à jour demandée depuis l'admin, mais %s est introuvable : mettez-le à côté de forexia_agent.py." % bat)
+            self.agent.alert("update:%s" % req, "machine", "warn", "Mise à jour de l'agent impossible",
+                             "Le fichier mettre-a-jour-agents.bat est absent du dossier de l'agent sur ce PC : placez-le à côté de forexia_agent.py.")
+            return False
+        lock = bat + ".lock"
+        if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < 300:
+            log("Mise à jour déjà en cours (lancée par un autre agent de ce PC).")
+            return False
+        with open(lock, "w") as f:
+            f.write(str(time.time()))
+        log("Mise à jour demandée depuis l'admin : lancement de mettre-a-jour-agents.bat (les agents vont redémarrer).")
+        import subprocess
+        subprocess.Popen('start "Mise a jour Forexia" /min cmd /c ""%s" /auto"' % bat, shell=True, cwd=os.path.dirname(bat),
+                         creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        return True
 
     def one(self, a, acc, positions, settings, pilot, eas, acts):
         tr = self.trader

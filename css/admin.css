@@ -152,3 +152,5 @@
 .ad-fit.ok { color: var(--pv-up); } .ad-fit.warn { color: var(--pv-warn); } .ad-fit.bad { color: var(--pv-down); font-weight: 600; }
 .ad-ctl.ad-ctl-left { justify-content: flex-start; margin-top: 6px; }
 .ad-trk-why { color: inherit !important; font-weight: 600; }
+.ad-upd { display: inline-flex; flex-direction: column; gap: 2px; align-self: center; margin-left: 8px; }
+.ad-upd small { color: var(--pv-muted, #888); font-size: 12px; max-width: 280px; }

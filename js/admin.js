@@ -25,6 +25,21 @@
 
   let machines = [], acts = [], plans = [], settings = [], view = 'overview', timer = null, snapAt = 0;
   const setOf = (mid) => settings.find((x) => x.machine_id === mid) || {};
+  // dernière version de l'agent publiée (lue sur GitHub, comme mettre-a-jour-agents.bat)
+  const AGENT_SRC = 'https://raw.githubusercontent.com/zied99/Forexia-trading/ccr-c3454898-ixmbff/bridge/forexia_agent.py';
+  let agentLatest = null;
+  fetch(AGENT_SRC, { cache: 'no-store' }).then((r) => r.text()).then((t) => { const m = /^VERSION\s*=\s*"([^"]+)"/m.exec(t); if (m) { agentLatest = m[1]; try { render(); } catch (e) { /* page pas encore prête */ } } }).catch(() => {});
+  const verCmp = (a, b) => { const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number); for (let k = 0; k < Math.max(x.length, y.length); k++) { const d = (x[k] || 0) - (y[k] || 0); if (d) return d; } return 0; };
+  function updateHtml(m, i, sg) {
+    const have = i.agent, old = have && agentLatest && verCmp(have, agentLatest) < 0;
+    const reqAge = sg.update_request ? (Date.now() - new Date(sg.update_request).getTime()) / 1000 : null;
+    let st = '';
+    if (reqAge != null && reqAge < 900) st = old ? '⏳ mise à jour demandée ' + ago(sg.update_request) + ' : l\'agent redémarre (1 à 2 minutes)' : '✅ à jour (' + esc(have) + ')';
+    else if (reqAge != null && reqAge < 3600 && old) st = '⚠ mise à jour demandée ' + ago(sg.update_request) + ' mais toujours en ' + esc(have) + ' : vérifiez mettre-a-jour-agents.bat sur le PC';
+    else if (old) st = 'nouvelle version ' + esc(agentLatest) + ' disponible (installée : ' + esc(have) + ')';
+    else if (have && agentLatest) st = 'à jour (' + esc(have) + ')';
+    return '<span class="ad-upd"><button type="button" class="' + (old ? 'cl-primary' : 'cl-ghost') + ' small" data-upd="' + esc(m.id) + '">⬆ Mettre à jour l\'agent</button>' + (st ? '<small>' + st + '</small>' : '') + '</span>';
+  }
   const STATUS = {
     attente: ['warn', 'En attente'], 'à valider': ['warn', 'À valider'], 'démarrage': ['info', 'Démarrage'], 'en cours': ['ok', 'En cours'],
     pause: ['', 'En pause'], 'arrêt': ['warn', 'Arrêt en cours'], 'arrêté': ['', 'Arrêté'], erreur: ['bad', 'Erreur'], manuel: ['', 'Manuel'],
@@ -173,7 +188,7 @@
     h += '<div class="ad-settings">' + tg('allow_real', 'Autoriser le compte réel', 'Sinon, les plans ne démarrent que sur un compte démo.') +
 
       (sg.halt ? '<button type="button" class="cl-primary ad-halt off" data-halt="' + esc(m.id) + '|0">Lever l\'arrêt d\'urgence</button>'
-        : '<button type="button" class="cl-ghost ad-halt" data-halt="' + esc(m.id) + '|1">⏻ Arrêt d\'urgence</button>') + '</div>';
+        : '<button type="button" class="cl-ghost ad-halt" data-halt="' + esc(m.id) + '|1">⏻ Arrêt d\'urgence</button>') + (i.agent ? updateHtml(m, i, sg) : '') + '</div>';
     h += '<details class="ad-more"><summary>Plus</summary><p class="ad-muted">Machine <code>' + esc(m.id) + '</code> · enregistrée le ' + fdate(m.created_at) +
       (i.serverOffsetKnown ? ' · heure du courtier UTC' + (i.serverOffsetH >= 0 ? '+' : '') + i.serverOffsetH : i.login ? ' · heure du courtier pas encore détectée' : '') + (i.terminalBuild ? ' · MT5 build ' + esc(i.terminalBuild) : '') + '</p>' +
       '<button type="button" class="cl-ghost small ad-danger" data-forget="' + esc(m.id) + '">Retirer cette machine</button> <span class="ad-muted">(efface aussi ses opérations relevées ; MT5 n\'est pas touché)</span></details>';
@@ -636,6 +651,15 @@
         toast({ run: 'Reprise demandée.', pause: 'Pause demandée : l\'agent retire l\'EA, les positions restent.', stop: 'Arrêt demandé.', approve: 'Plan validé : il démarre au prochain relevé.', close: 'Fermeture des positions demandée.', delete: 'Effacé.' }[what]);
         await refresh();
       } catch (e) { toast(e.message); }
+      return;
+    }
+    const ub = t.closest('[data-upd]');
+    if (ub) {
+      const m = machines.find((x) => x.id === ub.dataset.upd);
+      if (!confirm('Mettre à jour l\'agent de « ' + ((m && m.name) || ub.dataset.upd) + ' » ?\n\nL\'agent télécharge la dernière version' + (agentLatest ? ' (' + agentLatest + ')' : '') + ' puis redémarre, avec les autres agents du même PC. Les EA et les positions continuent pendant ce temps.')) return;
+      try { await C.putSettings2(ub.dataset.upd, { update_request: new Date().toISOString() }); toast('Mise à jour demandée : l\'agent la lance au prochain relevé (30 s), puis redémarre.'); }
+      catch (e) { toast(/update_request/.test(e.message) ? 'Colonne manquante dans la base : exécutez dans Supabase (SQL Editor) : alter table public.machine_settings add column if not exists update_request timestamptz;' : e.message); }
+      await refresh();
       return;
     }
     const hb = t.closest('[data-halt]');
