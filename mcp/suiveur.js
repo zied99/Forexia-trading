@@ -248,23 +248,57 @@ async function tick(cloud, st) {
   const c = loadCfg(); c.state = { doneRequest: st.doneRequest, lastDay: st.lastDay, last: st.last }; c.refresh_token = cloud.cfg.refresh_token; saveCfg(c);
 }
 
-async function setup() {
-  const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
-  const ask = (q, hide) => new Promise((res) => {
-    if (!hide) return rl.question(q, res);
+readLine.buf = '';
+/** Lit une ligne au clavier ; hide = mot de passe (rien n'est affiché, * à la place). */
+function readLine(q, hide) {
+  return new Promise((resolve) => {
+    const inp = process.stdin;
     process.stdout.write(q);
-    rl._writeToOutput = () => {}; // mot de passe non affiché
-    rl.question('', (a) => { rl._writeToOutput = (s) => process.stdout.write(s); process.stdout.write('\n'); res(a); });
+    if (!inp.isTTY) { // entrée redirigée : une ligne à la fois (le reste est gardé pour la question suivante)
+      const take = () => { const i = readLine.buf.search(/\r?\n/); if (i < 0) return false; const l = readLine.buf.slice(0, i); readLine.buf = readLine.buf.slice(i).replace(/^\r?\n/, ''); process.stdout.write('\n'); resolve(l); return true; };
+      if (take()) return;
+      const on = (d) => { readLine.buf += d.toString('utf8'); if (take()) { inp.removeListener('data', on); inp.pause(); } };
+      inp.on('data', on); inp.resume(); return;
+    }
+    let val = '';
+    inp.setRawMode(true); inp.resume(); inp.setEncoding('utf8');
+    const done = () => { inp.removeListener('data', on); inp.setRawMode(false); inp.pause(); process.stdout.write('\n'); resolve(val); };
+    const on = (chunk) => {
+      for (const ch of chunk) {
+        if (ch === '\r' || ch === '\n') { if (val.length || !hide) return done(); continue; } // ligne vide ignorée pour le mot de passe
+        if (ch === '\u0003') { process.stdout.write('\n'); process.exit(130); }
+        if (ch === '\u0008' || ch === '\u007f') { if (val.length) { val = val.slice(0, -1); process.stdout.write('\b \b'); } continue; }
+        if (ch < ' ') continue;
+        val += ch; process.stdout.write(hide ? '*' : ch);
+      }
+    };
+    inp.on('data', on);
   });
-  console.log('Exécuteur du suiveur Forexia : connexion au compte admin (le même que la page Forexia).');
+}
+
+async function setup() {
+  console.log('Exécuteur du suiveur Forexia : connexion au compte admin (le même que pour la page admin de Forexia).');
   console.log('Le mot de passe n\'est pas enregistré : seul un jeton de session est gardé dans ' + CFG_FILE + '.\n');
-  const email = (await ask('E-mail du compte : ')).trim(), pw = await ask('Mot de passe : ', true);
-  rl.close();
-  const cfg = loadCfg(); cfg.email = email;
-  const cloud = new Cloud(cfg);
-  await cloud.auth('password', { email: email, password: pw });
-  await cloud.putKv(WK_KEY, { seenAt: new Date().toISOString(), host: os.hostname(), version: VERSION, last: null });
-  console.log('\nConnecté. Lancez maintenant : node mcp/suiveur.js (ou demarrer-suiveur.bat).');
+  for (let tries = 1; tries <= 3; tries++) {
+    let login = (await readLine('Identifiant ou e-mail du compte admin : ')).trim().toLowerCase();
+    if (!login) { tries--; continue; }
+    const email = login.includes('@') ? login : login + '@forexia.app'; // même règle que la page : « zied » -> zied@forexia.app
+    const pw = await readLine('Mot de passe : ', true);
+    const cfg = loadCfg(); cfg.email = email;
+    const cloud = new Cloud(cfg);
+    try {
+      await cloud.auth('password', { email: email, password: pw });
+    } catch (e) {
+      console.log('\n✗ Connexion refusée (' + (e.message || e) + ').' + (/invalid login/i.test(e.message || '') ? ' Identifiant ou mot de passe incorrect : utilisez exactement ceux de la page admin (si vous vous connectez avec un identifiant sans @, tapez cet identifiant).' : '') + (tries < 3 ? ' Réessayez.\n' : ''));
+      continue;
+    }
+    await cloud.putKv(WK_KEY, { seenAt: new Date().toISOString(), host: os.hostname(), version: VERSION, last: null });
+    console.log('\n✓ Connecté (' + email + ').');
+    return true;
+  }
+  console.log('\nConfiguration non faite. Relancez demarrer-suiveur.bat pour réessayer.');
+  process.exitCode = 1;
+  return false;
 }
 
 async function main() {
@@ -281,5 +315,5 @@ async function main() {
   }
 }
 
-if (require.main === module) main().catch((e) => { console.error('Erreur : ' + (e.message || e)); process.exit(1); });
-module.exports = { due, nextRun, judge, realChecks, closedTrades, runTracker, runReal, tick, DEFAULT_RULES, localDay, VERSION, CTL_KEY, WK_KEY };
+if (require.main === module) main().catch((e) => { console.error('Erreur : ' + (e.message || e)); process.exitCode = 1; });
+module.exports = { readLine, due, nextRun, judge, realChecks, closedTrades, runTracker, runReal, tick, DEFAULT_RULES, localDay, VERSION, CTL_KEY, WK_KEY };

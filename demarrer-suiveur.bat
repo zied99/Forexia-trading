@@ -4,7 +4,7 @@ rem  Forexia : executeur du suiveur (PC de simulation).
 rem  Lance le suiveur des FX mis en avant quand la page admin le demande (bouton, programmation)
 rem  et cree les alertes de degradation. Relance automatiquement par agent-gardien.ps1.
 rem
-rem  Premiere fois : double-clic, puis e-mail et mot de passe du compte admin Forexia
+rem  Premiere fois : double-clic, puis identifiant (ou e-mail) et mot de passe du compte admin Forexia
 rem  (le mot de passe n'est pas enregistre, seulement un jeton de session).
 rem  "auto" : lance par le chien de garde (pas de question).
 rem =====================================================================================
@@ -22,7 +22,8 @@ if exist "%APPDATA%\Forexia\suiveur.json" goto :lancer
 if "%AUTO%"=="1" exit /b 0
 echo === Premiere configuration ===
 node mcp\suiveur.js --setup
-if errorlevel 1 goto :fin
+if not exist "%APPDATA%\Forexia\suiveur.json" goto :fin
+echo.
 :lancer
 echo Executeur du suiveur en marche : laissez cette fenetre ouverte (reduite).
 node mcp\suiveur.js
