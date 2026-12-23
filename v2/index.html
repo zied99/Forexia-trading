@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="fr" data-version="1.2.169">
+<head>
+  <!-- Fichier généré par tools/build-v2.js à partir de index.html : ne pas modifier à la main. -->
+  <base href="../">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Forexia · v2</title>
+  <meta name="description" content="Backtesting de stratégies de trading Forex basées sur RSI, MACD, stochastique, moyennes mobiles…">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232563eb'/><path d='M6 22l6-7 5 4 9-11' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
+  <link rel="stylesheet" href="css/style.css?v=1.2.169">
+  <link rel="stylesheet" href="css/planview.css?v=1.2.169">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="v2/v2.css?v=1.2.169">
+</head>
+<body class="v2">
+  <div class="auth-gate" id="authGate" hidden>
+    <form class="auth-card" id="authForm" novalidate>
+      <div class="brand"><span class="logo" aria-hidden="true"></span>Forexia</div>
+      <h1 id="authTitle">Connexion</h1>
+      <p class="hint" id="authSub">Connectez-vous pour retrouver vos stratégies, simulations et votre journal sur tous vos appareils.</p>
+      <label class="field">Identifiant
+        <input id="authLogin" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ex. zied" required>
+      </label>
+      <label class="field">Mot de passe
+        <input id="authPassword" type="password" autocomplete="current-password" minlength="6" required>
+      </label>
+      <label class="field" id="authConfirmField" hidden>Confirmer le mot de passe
+        <input id="authConfirm" type="password" autocomplete="new-password" minlength="6">
+      </label>
+      <p class="err" id="authError" role="alert"></p>
+      <button type="submit" class="primary" id="authSubmit">Se connecter</button>
+      <p class="auth-switch"><span id="authSwitchText">Pas encore de compte ?</span> <button type="button" class="link" id="authSwitch">Créer mon compte</button></p>
+      <p class="auth-guest"><button type="button" class="link" id="authGuest">Continuer sans compte</button> <span class="hint">(données sur cet appareil seulement)</span></p>
+    </form>
+  </div>
+
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>Forexia <small>Backtest Forex</small></div>
+    <div class="top-actions">
+    <div class="user-chip" id="userChip" hidden>
+      <span class="avatar" id="userAvatar" aria-hidden="true"></span><span id="userName"></span>
+      <span class="sync" id="syncState" title=""></span>
+      <button type="button" class="link" id="logoutBtn">Se déconnecter</button>
+    </div>
+    <button type="button" class="ghost" id="loginBtn" hidden>Se connecter</button>
+    <button type="button" class="ghost eval-btn" id="dbBtn">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Base de données <span class="dot off" id="dbDot"></span><span class="db-sync" id="dbSyncState">passerelle off</span></button>
+    <button type="button" class="ghost eval-btn" id="evalBtn" title="Tableau de toutes vos simulations">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Évaluation <span class="count" id="evalCount">0</span></button>
+    <button type="button" class="ghost eval-btn fx-btn" id="fxBtn" title="Vos plans d'investissement (FX)">💼 FX <span class="count" id="fxCount">0</span></button>
+    <button type="button" class="ghost eval-btn deep-btn" id="deepBtn" title="Deep évaluation d'un FX : le rejouer sur toute sa période, une évaluation toutes les « écart type » jours, chacune de la durée recommandée"><span class="deep-ico">🔬</span> Deep éval FX</button>
+    <button type="button" class="ghost eval-btn pat-btn" id="patBtn" title="Analyse des patterns : retrouver dans l'historique les formes qui ressemblent aux dernières bougies, et ce qui a suivi"><span>🧩</span> Patterns</button>
+    <button type="button" class="ghost eval-btn ag-btn" id="agBtn" title="Guide de recherche de l'agent IA : votre démarche, ou sa propre méthode"><span class="ag-ico">🧭</span> Guide agent <span class="ag-now" id="agNow">libre</span></button>
+    <a class="admin-link" href="admin.html" target="_blank" rel="noopener" title="Page admin : machines MT5 reliées par l'agent, plans en cours, opérations">🖥 Trading réel</a>
+    <a class="ghost small" href="v2/" title="Essayer la nouvelle interface (mêmes données)">✨ v2</a>
+    <button type="button" class="ghost theme" id="setBtn" aria-label="Paramètres" title="Paramètres (règles de publication…)">⚙</button>
+    <button type="button" class="ghost theme" id="themeToggle" aria-label="Basculer thème clair / sombre" title="Thème clair / sombre"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z"/></svg></button>
+    </div>
+  </header>
+
+  <div class="cloud-banner" id="cloudBanner" role="alert" hidden>
+    <div>
+      <b>Votre compte en ligne n'est pas encore prêt : rien n'est enregistré en ligne pour l'instant.</b>
+      <ol>
+        <li>Copiez le script SQL de Forexia.</li>
+        <li>Ouvrez l'éditeur SQL de votre projet Supabase, collez le script, puis cliquez sur <b>Run</b>.</li>
+        <li>Revenez ici et cliquez sur « J'ai exécuté le script ». Ce qui est en attente sur cet appareil sera envoyé.</li>
+      </ol>
+      <p class="err" id="cloudBannerMsg"></p>
+    </div>
+    <div class="cloud-actions">
+      <button type="button" class="secondary" id="copySql">1. Copier le script SQL</button>
+      <a class="secondary btn-link" id="openSql" target="_blank" rel="noopener">2. Ouvrir l'éditeur SQL de Supabase</a>
+      <button type="button" class="primary" id="retryCloud">3. J'ai exécuté le script : réessayer</button>
+    </div>
+  </div>
+
+  <main class="layout">
+    <form id="form" class="panel form" novalidate>
+      <section>
+        <h2>1. Stratégie</h2>
+        <div class="model-row">
+          <div class="field">
+            <span id="presetLabel">Modèle</span>
+            <select id="preset" hidden aria-hidden="true" tabindex="-1"></select>
+            <div class="pick" id="presetPick">
+              <button type="button" class="pick-btn" id="presetBtn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="presetLabel presetBtn"></button>
+              <div class="pick-list" id="presetList" role="listbox" aria-labelledby="presetLabel" hidden></div>
+            </div>
+          </div>
+          <button type="button" class="dice" id="randomBtn" title="Tirer une stratégie au hasard et la tester">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.4"/><circle cx="16" cy="8" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="8" cy="16" r="1.4"/><circle cx="16" cy="16" r="1.4"/></svg>
+            Stratégie aléatoire
+          </button>
+        </div>
+        <p class="hint" id="presetDesc"></p>
+        <label class="field">Style de trading
+          <select id="style">
+            <option value="none">Aucun (réglages du modèle)</option>
+            <option value="scalping">Scalping</option>
+            <option value="short">Court terme</option>
+            <option value="medium">Moyen terme</option>
+            <option value="long">Long terme</option>
+          </select>
+        </label>
+        <div class="style-hint" id="styleHint" hidden>
+          <p class="hint" id="styleDesc"></p>
+          <button type="button" class="secondary small" id="adaptStyle" hidden>Adapter ma stratégie à ce style</button>
+        </div>
+        <label class="field">Nom de la stratégie
+          <input id="stratName" type="text" placeholder="Ma stratégie" maxlength="80">
+        </label>
+
+        <label class="field">Ma stratégie en français
+          <textarea id="frenchText" class="prose" rows="5" spellcheck="true" placeholder="Acheter quand le RSI 14 passe au-dessus de 30 et que le prix est au-dessus de la moyenne mobile 200.&#10;Vendre dans le cas inverse.&#10;Sortir de l'achat quand le RSI dépasse 70.&#10;Stop loss 50 pips, take profit 100 pips."></textarea>
+        </label>
+        <div class="row buttons">
+          <button type="button" class="secondary" id="translateBtn">Traduire en règles</button>
+          <details class="help inline">
+            <summary>Exemples de phrases</summary>
+            <ul class="examples">
+              <li>Acheter quand le RSI est en zone de survente.</li>
+              <li>Acheter quand la MME 9 croise à la hausse la MME 21. Vendre à l'inverse.</li>
+              <li>Vendre quand le MACD croise sa ligne de signal à la baisse et que le prix est sous la moyenne mobile 200.</li>
+              <li>Acheter quand le stochastique sort de la zone de survente.</li>
+              <li>Acheter quand le prix passe sous la bande de Bollinger basse. Sortir quand le prix dépasse la bande médiane.</li>
+              <li>Position longue quand le RSI est entre 40 et 60 et que le MACD est positif.</li>
+              <li>Stop loss 40 pips, objectif 120 pips.</li>
+            </ul>
+            <p class="hint">Mots reconnus : RSI, MACD (ligne de signal, histogramme), stochastique, moyenne mobile (simple, exponentielle, MM, MME), bandes de Bollinger, CCI, Williams %R, prix. Verbes : passe au-dessus / en dessous, croise à la hausse / à la baisse, est supérieur / inférieur à, est entre… et…, survente / surachat, positif / négatif. Vous pouvez dire « vendre dans le cas inverse ».</p>
+          </details>
+        </div>
+        <div id="frenchResult" class="translation" aria-live="polite"></div>
+
+        <details class="rules" id="rulesDetails">
+          <summary>Règles techniques <span class="hint-inline">(générées depuis le français, modifiables)</span></summary>
+        <div class="rule-group long">
+          <h3>Achat (long)</h3>
+          <label class="field">Entrer quand…
+            <textarea id="longEntry" rows="2" spellcheck="false" placeholder="ex. CROSS_UP(RSI(14), 30)"></textarea>
+            <span class="err" data-for="longEntry"></span>
+          </label>
+          <label class="field"><span>Sortir quand… <em>(facultatif)</em></span>
+            <textarea id="longExit" rows="2" spellcheck="false" placeholder="ex. RSI(14) > 70"></textarea>
+            <span class="err" data-for="longExit"></span>
+          </label>
+        </div>
+        <div class="rule-group short">
+          <h3>Vente (short)</h3>
+          <label class="field">Entrer quand…
+            <textarea id="shortEntry" rows="2" spellcheck="false" placeholder="ex. CROSS_DOWN(RSI(14), 70)"></textarea>
+            <span class="err" data-for="shortEntry"></span>
+          </label>
+          <label class="field"><span>Sortir quand… <em>(facultatif)</em></span>
+            <textarea id="shortExit" rows="2" spellcheck="false" placeholder="ex. RSI(14) < 30"></textarea>
+            <span class="err" data-for="shortExit"></span>
+          </label>
+        </div>
+        </details>
+
+        <div class="row">
+          <label class="field">Stop-loss (pips)
+            <input id="stopLoss" type="number" min="0" step="1" placeholder="aucun">
+          </label>
+          <label class="field">Take-profit (pips)
+            <input id="takeProfit" type="number" min="0" step="1" placeholder="aucun">
+          </label>
+        </div>
+        <details class="rules" id="tradeMgmt">
+          <summary>Gestion des trades <span class="hint-inline">(stops selon la volatilité, stop suiveur, équilibre, durée, pause)</span></summary>
+          <p class="hint">L'ATR mesure la volatilité moyenne d'une bougie. Une distance en ATR remplace la distance en pips ; 0 ou vide = non utilisé.</p>
+          <div class="row">
+            <label class="field">Stop-loss (× ATR)
+              <input id="stopAtr" type="number" min="0" step="0.1" placeholder="—">
+            </label>
+            <label class="field">Take-profit (× ATR)
+              <input id="takeAtr" type="number" min="0" step="0.1" placeholder="—">
+            </label>
+            <label class="field">Période de l'ATR
+              <input id="atrPeriod" type="number" min="2" max="200" step="1" placeholder="14">
+            </label>
+          </div>
+          <div class="row">
+            <label class="field">Stop suiveur (pips)
+              <input id="trailPips" type="number" min="0" step="1" placeholder="—">
+            </label>
+            <label class="field">Stop suiveur (× ATR)
+              <input id="trailAtr" type="number" min="0" step="0.1" placeholder="—">
+            </label>
+          </div>
+          <div class="row">
+            <label class="field">Stop à l'entrée après un gain de (pips)
+              <input id="breakevenPips" type="number" min="0" step="1" placeholder="—">
+            </label>
+            <label class="field">… ou de (× ATR)
+              <input id="breakevenAtr" type="number" min="0" step="0.1" placeholder="—">
+            </label>
+          </div>
+          <div class="row">
+            <label class="field">Fermer après (bougies)
+              <input id="maxBars" type="number" min="0" step="1" placeholder="jamais">
+            </label>
+            <label class="field">Pause après (pertes de suite)
+              <input id="pauseLosses" type="number" min="0" step="1" placeholder="—">
+            </label>
+            <label class="field">Durée de la pause (bougies)
+              <input id="pauseBars" type="number" min="0" step="1" placeholder="—">
+            </label>
+          </div>
+          <div class="row">
+            <label class="field" title="En H4, H1… la bougie de 00:00 (bascule du courtier) a des mèches qui changent d'un serveur à l'autre. Activé : les indicateurs n'utilisent que son corps (ouverture / clôture). Les stops restent sur les vrais prix. L'EA fait le même calcul.">Mèche de minuit
+              <select id="rolloverNeutral"><option value="">prise en compte</option><option value="1">neutralisée (indicateurs)</option></select>
+            </label>
+          </div>
+        </details>
+        <label class="field">Indicateurs à afficher sur le graphique
+          <input id="plots" type="text" spellcheck="false" placeholder="ex. SMA(20), SMA(50), RSI(14)">
+        </label>
+
+        <div class="row buttons">
+          <button type="button" class="secondary save" id="saveStrat">Enregistrer la stratégie</button>
+          <button type="button" class="secondary danger" id="deleteStrat" hidden>Supprimer</button>
+        </div>
+        <details class="help import-ea" id="importBox">
+          <summary>Importer un EA Forexia (.mq5)</summary>
+          <p class="hint">Retrouvez une stratégie à partir d'un EA généré par Forexia (téléchargé ou déployé dans MT5) : règles, texte, stop-loss, take-profit, paire, levier et période.</p>
+          <div class="row buttons">
+            <label class="secondary file-btn">Choisir un fichier .mq5<input type="file" id="importFile" accept=".mq5,text/plain" hidden></label>
+          </div>
+          <div id="importMt5" hidden>
+            <p class="hint">Ou un EA déjà installé dans MetaTrader 5 (le plus récent en premier) :</p>
+            <div class="row buttons">
+              <select id="importList"></select>
+              <button type="button" class="secondary" id="importFromMt5">Importer</button>
+            </div>
+          </div>
+          <p class="notice" id="importNotice"></p>
+          <p class="err" id="importError"></p>
+        </details>
+
+        <details class="help">
+          <summary>Aide : syntaxe des règles techniques</summary>
+          <p>Combinez indicateurs, nombres et opérateurs <code>&gt; &lt; &gt;= &lt;= == + - * /</code>
+            avec <code>AND</code> / <code>OR</code> / <code>NOT</code> (ou <code>ET</code> / <code>OU</code> / <code>NON</code>).
+            Cliquez sur un élément pour l'insérer dans le dernier champ utilisé.</p>
+          <div class="chips" id="chips"></div>
+          <p class="hint">Les signaux sont calculés à la clôture d'une bougie et exécutés à l'ouverture de la suivante.
+            Un signal d'entrée inverse ferme la position et la retourne.
+            <code>SMA(RSI(14), 9)</code> : un indicateur peut prendre une autre série comme source.
+            <code>EMA(50)@H4</code> : l'indicateur calculé sur une unité de temps supérieure (bougies closes seulement, sans regarder le futur).
+            <code>WEEKDAY</code> : 1 = lundi … 5 = vendredi ; <code>HOUR</code> : heure de la bougie.
+            Seuils relatifs à la volatilité : <code>CLOSE - PREV(CLOSE, 1) <code>SMA(RSI(14), 9)</code> : un indicateur peut prendre une autre série comme source.</p>gt; 1.5 * ATR(14)</code>.</p>
+        </details>
+      </section>
+
+      <section>
+        <h2>2. Marché et capital</h2>
+        <div class="row">
+          <label class="field">Paire de devises
+            <select id="pair"></select>
+          </label>
+          <label class="field">Levier
+            <select id="leverage"></select>
+          </label>
+        </div>
+        <div class="row">
+          <label class="field">Capital initial
+            <input id="capital" type="number" min="100" step="100" value="10000" required>
+          </label>
+          <label class="field">Exposition (% du capital)
+            <input id="exposure" type="number" min="1" max="100" step="1" value="100">
+          </label>
+        </div>
+        <div class="row">
+          <label class="field" title="Comme l'EA d'un plan : quand la valeur (positions ouvertes et retraits compris) descend à cette perte par rapport au capital de départ, la position est fermée et plus aucun trade n'est pris jusqu'à la fin de la période. 0 = jamais.">Perte maximale (% du capital)
+            <input id="maxLoss" type="number" min="0" max="99" step="1" value="50">
+          </label>
+        </div>
+        <div class="row">
+            <label class="field">Taille des positions
+              <select id="brokerSizing">
+                <option value="backtest">Capital × exposition × levier</option>
+                <option value="fixed">Lots fixes</option>
+                <option value="risk">% du capital risqué (jusqu'au stop-loss)</option>
+              </select>
+            </label>
+            <label class="field" id="brokerLotsField" hidden>Lots
+              <input id="brokerLots" type="number" min="0.01" step="0.01" value="0.10">
+            </label>
+            <label class="field" id="brokerRiskField" hidden>Risque (%)
+              <input id="brokerRisk" type="number" min="0.1" max="10" step="0.1" value="1">
+            </label>
+            <label class="field">Commission par lot
+              <input id="commission" type="number" min="0" step="0.5" value="0" title="Aller-retour, dans la devise du compte (ex. 7 pour un compte ECN)">
+            </label>
+        </div>
+        <fieldset class="field">
+          <legend>Période de backtesting</legend>
+          <div class="segmented periods">
+            <label><input type="radio" name="period" value="1m"><span>1 mois</span></label>
+            <label><input type="radio" name="period" value="2m"><span>2 mois</span></label>
+            <label><input type="radio" name="period" value="3m"><span>3 mois</span></label>
+            <label><input type="radio" name="period" value="6m"><span>6 mois</span></label>
+            <label><input type="radio" name="period" value="1y" checked><span>1 an</span></label>
+            <label><input type="radio" name="period" value="2y"><span>2 ans</span></label>
+            <label class="wide"><input type="radio" name="period" value="custom"><span>Dates</span></label>
+            <label class="full"><input type="radio" name="period" value="random"><span>🎲 Période aléatoire</span></label>
+          </div>
+          <label class="field random-span">Durée de la période aléatoire
+            <select id="randomSpan">
+              <option value="">Toutes durées (1 mois à 2 ans)</option>
+              <optgroup label="Durée fixe (seule la date est aléatoire)" id="randomFixedGroup">
+                <option value="exact:1">1 mois</option>
+                <option value="exact:2">2 mois</option>
+                <option value="exact:3">3 mois</option>
+                <option value="exact:6">6 mois</option>
+                <option value="exact:12">1 an</option>
+                <option value="exact:x">x mois…</option>
+              </optgroup>
+              <optgroup label="Au moins (long terme)">
+                <option value="min:3">Au moins 3 mois</option>
+                <option value="min:6">Au moins 6 mois</option>
+                <option value="min:12">Au moins 1 an</option>
+                <option value="min:24">Au moins 2 ans</option>
+              </optgroup>
+              <optgroup label="Au plus (court terme)">
+                <option value="max:3">Au plus 3 mois</option>
+                <option value="max:6">Au plus 6 mois</option>
+                <option value="max:12">Au plus 1 an</option>
+                <option value="max:24">Au plus 2 ans</option>
+              </optgroup>
+            </select>
+          </label>
+          <p class="hint" id="randomPeriodNote" hidden></p>
+          <div class="row batch-row">
+            <label class="field">Lot de tests aléatoires
+              <input id="batchCount" type="number" min="1" max="100" step="1" value="10" aria-describedby="batchStatus">
+            </label>
+            <label class="field batch-years">Plage : de
+              <input id="randomYFrom" type="number" min="1971" max="2100" step="1" placeholder="année" aria-label="Première année du lot">
+            </label>
+            <label class="field batch-years">à
+              <input id="randomYTo" type="number" min="1971" max="2100" step="1" placeholder="année" aria-label="Dernière année du lot">
+            </label>
+            <button type="button" class="secondary" id="batchRun">Lancer le lot</button>
+          </div>
+          <p class="hint" id="batchStatus">Lance plusieurs backtests de la stratégie, chacun sur une période aléatoire (avec la durée choisie ci-dessus), tous enregistrés dans « Évaluation » et dans un nouveau batch. Plage : années entre lesquelles les périodes sont tirées (vide = tout l'historique disponible), ex. de 1997 à 2005 pour tester une époque.</p>
+          <div class="row date-range" id="customRange" hidden>
+            <label class="field">Du
+              <input id="dateFrom" type="date" min="1999-01-04">
+            </label>
+            <label class="field">Au
+              <input id="dateTo" type="date" min="1999-01-04">
+            </label>
+          </div>
+          <div class="quick-ranges" id="quickRanges" hidden>
+            <button type="button" class="chip" data-years="3">3 ans</button>
+            <button type="button" class="chip" data-years="5">5 ans</button>
+            <button type="button" class="chip" data-years="10">10 ans</button>
+            <button type="button" class="chip" data-year="last">Année dernière</button>
+            <button type="button" class="chip" data-year="ytd">Depuis janvier</button>
+          </div>
+        </fieldset>
+        <label class="field" id="spreadModeField" hidden>Spread avec les données MT5
+          <select id="spreadMode">
+            <option value="real">Réel du courtier, bougie par bougie (comme le testeur MT5)</option>
+            <option value="fixed">Fixe : la valeur ci-dessous</option>
+            <option value="add">Réel + marge : spread réel plus la valeur ci-dessous</option>
+          </select>
+        </label>
+        <label class="field">Spread (pips par trade)
+          <input id="spread" type="number" min="0" step="0.1" value="1">
+        </label>
+        <p class="hint" id="spreadHint" hidden></p>
+        <label class="check"><input type="checkbox" id="withdrawOn">
+          <span>Retrait fictif des gains <small>(simule l'argent que vous retirez du compte : il est mis à l'abri et ne sert plus à trader)</small></span></label>
+        <label class="field wd-preset-field" hidden>Mécanique enregistrée
+          <select id="wdPresetPick"><option value="">Mécanique enregistrée…</option></select>
+        </label>
+        <label class="field" id="withdrawModeField" hidden>Type de retrait
+          <select id="withdrawMode">
+            <option value="threshold">Quand le gain atteint un seuil</option>
+            <option value="periodic">Régulier : chaque mois ou tous les X jours</option>
+          </select>
+        </label>
+        <div id="withdrawPeriodic" hidden>
+          <div class="row">
+            <label class="field">Fréquence
+              <select id="withdrawEvery">
+                <option value="month">Chaque mois (1er jour de cotation)</option>
+                <option value="days">Tous les X jours</option>
+              </select>
+            </label>
+            <label class="field" id="withdrawDaysField" hidden>Tous les (jours, 15 minimum)
+              <input id="withdrawDays" type="number" min="15" max="366" step="1" value="30">
+            </label>
+          </div>
+          <div class="row">
+            <label class="field">Montant retiré
+              <select id="withdrawType">
+                <option value="pct">% du capital du compte</option>
+                <option value="fixed">Somme fixe</option>
+                <option value="excess">% de l'excédent sur le capital de départ</option>
+              </select>
+            </label>
+            <label class="field"><span id="withdrawValueLabel">Pourcentage (%)</span>
+              <input id="withdrawValue" type="number" min="0" step="1" value="5">
+            </label>
+          </div>
+        </div>
+        <div class="row" id="withdrawFields" hidden>
+          <label class="field">Retirer quand le gain atteint (%)
+            <input id="withdrawPct" type="number" min="1" max="1000" step="1" value="20">
+          </label>
+          <label class="field">Part du gain retirée (%)
+            <input id="withdrawShare" type="number" min="1" max="100" step="5" value="100">
+          </label>
+        </div>
+        <label class="field" id="withdrawWhenField" hidden>Moment du retrait
+          <select id="withdrawWhen">
+            <option value="immediate">Dès que le seuil est atteint (la position est clôturée)</option>
+            <option value="close">À la clôture du trade (le gain peut dépasser le seuil)</option>
+          </select>
+        </label>
+        <p class="hint" id="withdrawHint" hidden></p>
+        <label class="check"><input type="checkbox" id="newsOn">
+          <span>Éviter les annonces économiques <small>(calendrier économique de MetaTrader 5, via la passerelle)</small></span></label>
+        <div id="newsFields" hidden>
+          <div class="row">
+            <label class="field">Pendant une annonce
+              <select id="newsMode">
+                <option value="block">Ne pas entrer</option>
+                <option value="close">Fermer les positions et ne pas entrer</option>
+              </select>
+            </label>
+            <label class="field">Importance
+              <select id="newsImpact">
+                <option value="high">Fort impact</option>
+                <option value="medium">Impact moyen et fort</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label class="field">Minutes avant
+              <input id="newsBefore" type="number" min="0" max="1440" step="5" value="30">
+            </label>
+            <label class="field">Minutes après
+              <input id="newsAfter" type="number" min="0" max="1440" step="5" value="30">
+            </label>
+          </div>
+          <p class="hint" id="newsHint">Seules les annonces des deux devises de la paire comptent.</p>
+          <div class="row buttons"><button type="button" class="secondary" id="newsExport">Mettre à jour le calendrier depuis MT5</button></div>
+          <p class="notice" id="newsStatus"></p>
+        </div>
+      </section>
+
+      <section>
+        <h2>3. Données</h2>
+        <fieldset class="field">
+          <legend class="sr-only">Source des cours</legend>
+          <label class="radio"><input type="radio" name="source" value="broker" checked>
+            <span><b>Mon courtier (MetaTrader 5)</b><br><small>Bougies, spreads et swaps de votre courtier via la passerelle : simulation identique au testeur MT5</small></span></label>
+          <label class="radio"><input type="radio" name="source" value="online">
+            <span><b>Cours réels en ligne</b><br><small>Taux de référence BCE, journaliers (API Frankfurter)</small></span></label>
+          <label class="radio"><input type="radio" name="source" value="csv">
+            <span><b>Mon fichier CSV</b><br><small>date, open, high, low, close (export MT4/MT5…)</small></span></label>
+          <label class="radio"><input type="radio" name="source" value="synthetic">
+            <span><b>Données simulées</b><br><small>Marche aléatoire, pour tester hors ligne</small></span></label>
+        </fieldset>
+        <div id="brokerField" class="broker-panel" hidden>
+          <div class="bridge-head"><b>Passerelle MT5</b><span class="pill" id="brokerState">…</span></div>
+          <p class="broker-acct" id="brokerAcct" hidden></p>
+          <div class="bridge-dl">
+            <span>Télécharger la passerelle (dernière version : <b id="bridgeLatest">1.10.2</b>), les deux fichiers dans un même dossier :</span><span class="bridge-upd" id="bridgeUpd" hidden></span>
+            <a class="dl-link" href="bridge/forexia_bridge.py?v=1.2.169" download="forexia_bridge.py">⬇ forexia_bridge.py</a>
+            <a class="dl-link" href="bridge/demarrer-passerelle.bat?v=1.2.169" download="demarrer-passerelle.bat">⬇ demarrer-passerelle.bat</a>
+            <small>Double-cliquez ensuite sur <code>demarrer-passerelle.bat</code> (Python requis) et laissez la fenêtre ouverte.</small>
+          </div>
+          <div id="brokerConnectBox" hidden>
+            <p class="hint">Une fois la passerelle lancée, collez le code d'appairage affiché dans sa fenêtre :</p>
+            <div class="row buttons">
+              <input id="brokerToken" type="text" placeholder="ABCD-EFGH" maxlength="9" autocomplete="off" spellcheck="false">
+              <button type="button" class="secondary" id="brokerConnect">Connecter</button>
+            </div>
+          </div>
+          <div class="row">
+            <label class="field">Symbole dans MT5
+              <input id="brokerSymbol" type="text" spellcheck="false" maxlength="30" placeholder="ex. GBPUSD">
+            </label>
+            <label class="field">Unité de temps
+              <select id="brokerTf">
+                <option value="M15">M15</option><option value="M30">M30</option><option value="H1">H1</option>
+                <option value="H4">H4</option><option value="D1" selected>D1</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label class="field">Plafond (lots)
+              <input id="brokerMaxLots" type="number" min="0.01" step="0.01" value="1">
+            </label>
+            <label class="field">Spread max (pips)
+              <input id="brokerMaxSpread" type="number" min="0" step="0.5" value="5">
+            </label>
+          </div>
+          <label class="check"><input type="checkbox" id="brokerIntrabar" checked>
+            <span>Déroulé à l'intérieur des bougies <small>(bougies plus fines, comme le mode « 1 minute OHLC » de MT5 : ordre réel des stop-loss et take-profit)</small></span></label>
+          <p class="hint">Ces réglages sont repris par l'EA au déploiement. MT5 doit être installé et connecté à votre compte ; il s'ouvre au besoin pour fournir les données.</p>
+        </div>
+        <div id="csvField" hidden>
+          <label class="field">Fichier CSV
+            <input id="csvFile" type="file" accept=".csv,.txt,text/csv">
+          </label>
+          <p class="notice" id="csvInfo"></p>
+          <details class="help">
+            <summary>Exporter les bougies de MetaTrader 5</summary>
+            <ol class="steps">
+              <li>Dans MT5 : menu <i>Affichage → Symboles</i> (<kbd>Ctrl+U</kbd>), onglet <i>Barres</i>.</li>
+              <li>Choisissez le symbole (ex. GBPUSD), l'unité de temps (D1, H1…) et une période qui commence <b>au moins un an avant</b> la période à tester (historique des indicateurs), puis <i>Demander</i>.</li>
+              <li><i>Exporter des barres</i> : enregistrez le fichier CSV et chargez-le ici. Choisissez la même paire dans « Paire de devises ».</li>
+            </ol>
+            <p class="hint">Forexia utilise alors exactement les bougies de votre courtier (plus hauts, plus bas, spread) : c'est le moyen le plus fiable d'obtenir les mêmes résultats que le testeur de MT5.</p>
+          </details>
+        </div>
+        <label class="check" id="wicksField">
+          <input type="checkbox" id="estimateWicks" checked>
+          <span>Estimer les mèches des bougies <small>(recommandé : les cours BCE n'ont pas de plus haut ni de plus bas, les stop-loss seraient sous-estimés)</small></span>
+        </label>
+      </section>
+
+      <div class="run-bar sticky-run">
+        <button type="submit" class="primary" id="runBtn">Lancer le backtest</button>
+        <button type="button" class="stop-btn" id="runStop" hidden title="Arrêter le lot de tests en cours (les simulations déjà faites sont gardées)">■ Arrêter</button>
+      </div>
+      <div class="mt5-off" id="mt5Off" hidden></div>
+      <p class="err global" id="formError" role="alert"></p>
+    </form>
+
+    <section class="results" id="results" aria-live="polite">
+      <div class="panel empty" id="emptyState">
+        <h2>Prêt à tester votre stratégie</h2>
+        <p>Choisissez un modèle ou écrivez vos propres règles, réglez la paire, le levier, le capital
+          et la période, puis lancez le backtest.</p>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal" id="pubModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="pubTitle">
+    <header class="modal-head"><div><h2 id="pubTitle">⭐ Mettre en avant sur la page client</h2><p class="hint">Le FX est publié comme plan d'investissement : le client ne voit que ce qui est ci-dessous (ni levier, ni règles, ni stratégie).</p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body pub-body" id="pubBody"></div>
+    <footer class="modal-foot"><div class="modal-actions"><a class="secondary small pub-open" href="client.html?apercu" target="_blank" rel="noopener">👁 Voir la page client (aperçu)</a><button type="button" class="ghost" id="pubOff" hidden>Retirer de la page client</button><button type="button" class="primary" id="pubOk">Publier</button></div></footer>
+  </div>
+</div>
+  <div class="modal" id="fxModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="fxTitle">
+    <header class="modal-head"><div><h2 id="fxTitle">💼 Vos FX</h2><p class="hint">Plans d'investissement à présenter à un client. Cliquez sur le nom d'un FX pour le modifier.</p>
+      <button type="button" class="primary small fx-miner-btn" id="fxMinerBtn">⛏️ Chercheur de FX</button></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body"><div id="fxMiner" hidden></div><div id="fxBody"></div></div>
+    <footer class="modal-foot"><div></div><div class="modal-actions"><button type="button" class="primary" data-close>Fermer</button></div></footer>
+  </div>
+</div>
+<div class="modal" id="deepModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="deepTitle">
+    <header class="modal-head"><div><h2 id="deepTitle">🔬 Deep évaluation d'un FX</h2><p class="hint">Rejoue le FX sur toute sa période : une évaluation à intervalles réguliers (l'écart type entre ses simulations), chacune de la durée recommandée par le FX.</p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body" id="deepBody"></div>
+    <footer class="modal-foot"><div></div><div class="modal-actions"><button type="button" class="primary" data-close>Fermer</button></div></footer>
+  </div>
+</div>
+<div class="modal" id="patModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="patTitle">
+    <header class="modal-head"><div><h2 id="patTitle">🧩 Analyse des patterns</h2><p class="hint">Les dernières bougies d'une paire comparées à toutes les formes de son historique : les plus ressemblantes, ce qui les a suivies, et l'avis qu'on peut en tirer.</p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body" id="patBody"></div>
+    <footer class="modal-foot"><div class="hint">Analyse statistique des formes passées : pas une garantie.</div><div class="modal-actions"><button type="button" class="primary" data-close>Fermer</button></div></footer>
+  </div>
+</div>
+<div class="modal" id="agModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="agTitle">
+    <header class="modal-head"><div><h2 id="agTitle">🧭 Guide de recherche de l'agent</h2><p class="hint">Comment l'agent IA cherche vos stratégies et vos FX. Un seul guide est appliqué : le vôtre, la Démarche Forexia, ou sa propre méthode (par défaut).</p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body" id="agBody"></div>
+    <footer class="modal-foot"><div class="hint" id="agStatus"></div><div class="modal-actions"><button type="button" class="primary" data-close>Fermer</button></div></footer>
+  </div>
+</div>
+<div class="modal" id="wdModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="wdTitle">
+    <header class="modal-head"><div><h2 id="wdTitle">💸 Resimuler avec un retrait</h2><p class="hint">Les simulations affichées, relancées avec un retrait fictif des gains.</p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body" id="wdBody"></div>
+    <footer class="modal-foot"><div></div><div class="modal-actions"><button type="button" class="primary" data-close>Fermer</button></div></footer>
+  </div>
+</div>
+<div class="modal" id="evModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="evTitle">
+    <header class="modal-head"><div><h2 id="evTitle">Événements de marché</h2><p class="hint">Grands événements connus, mouvements exceptionnels détectés automatiquement dans les cours, et les vôtres. Ils sont affichés sur les graphiques et utilisés par l'analyse temporelle.</p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body" id="evBody"></div>
+    <footer class="modal-foot"><div></div><div class="modal-actions"><button type="button" class="primary" data-close>Fermer</button></div></footer>
+  </div>
+</div>
+<div class="modal" id="eraModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="eraTitle">
+    <header class="modal-head"><div><h2 id="eraTitle">Analyseur d'époque</h2><p class="hint">Qu'est-ce qui a fait la différence entre vos époques ?</p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body" id="eraBody"></div>
+    <footer class="modal-foot"><div></div><div class="modal-actions"><button type="button" class="secondary" data-close>Fermer</button></div></footer>
+  </div>
+</div>
+<div class="modal" id="cmpModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="cmpTitle">
+    <header class="modal-head"><div><h2 id="cmpTitle">🔬 Comparer deux courtiers</h2><p class="hint" id="cmpSub"></p><p class="hint">Même stratégie, deux comptes MT5 : où les bougies, les prix, les indicateurs et les signaux de l'EA divergent, et pourquoi.</p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body">
+      <div id="cmpStep1"></div>
+      <div class="cmp-drop" id="cmpDrop"><label class="secondary small cmp-pick">📂 Charger les 2 fichiers Compare_….csv<input type="file" id="cmpIn" accept=".csv,text/csv" multiple hidden></label> <span class="hint">ou glissez-les ici</span>
+        <div id="cmpFiles"></div></div>
+      <div id="cmpOut"></div>
+    </div>
+  </div>
+</div>
+<div class="modal" id="noteModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box note-box" role="dialog" aria-modal="true" aria-labelledby="noteTitle">
+    <header class="modal-head"><div><h2 id="noteTitle">Notes</h2><p class="hint">Vos notes sur cette stratégie : ce que vous observez, ce que vous avez essayé, ce que vous décidez.</p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body" id="noteBody"></div>
+    <footer class="modal-foot"><div></div><div class="modal-actions"><button type="button" class="secondary" data-close>Fermer</button></div></footer>
+  </div>
+</div>
+<div class="modal" id="setModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box note-box" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <header class="modal-head"><div><h2 id="setTitle">⚙ Paramètres</h2><p class="hint">Vos règles, gardées dans la base (mêmes réglages sur vos PC et pour l'agent IA).</p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body">
+      <h3>Robustesse (mèches de minuit)</h3>
+      <p class="hint">Part des simulations qui gardent leur résultat quand on change les mèches des bougies de minuit (test « 🧪 Robustesse »). Sert au verdict des tests, à « 🧪 Ajuster avec la robustesse » et à la publication chez les clients.</p>
+      <label class="set-row">Seuil de robustesse <span class="set-in"><input type="number" id="setRobMin" min="0" max="100" step="5"> %</span></label>
+      <label class="set-row"><input type="checkbox" id="setRobBlock"> Règle bloquante : un FX sous ce seuil ne peut pas être mis en avant chez les clients</label>
+      <p class="hint" id="setRobHint"></p>
+    </div>
+    <footer class="modal-foot"><div></div><div class="modal-actions"><button type="button" class="secondary" data-close>Annuler</button><button type="button" class="primary" id="setSave">Enregistrer</button></div></footer>
+  </div>
+</div>
+<div class="modal" id="anaModal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="anaTitle">
+    <header class="modal-head"><div><h2 id="anaTitle">Analyseur de la simulation</h2><p class="hint" id="anaSub"></p></div>
+      <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button></header>
+    <div class="modal-body" id="anaBody"></div>
+    <footer class="modal-foot"><div id="anaBest" class="combined"></div>
+      <div class="modal-actions"><button type="button" class="secondary" data-close>Fermer</button>
+      <button type="button" class="secondary" id="anaApplyBestAll" hidden disabled>Appliquer à tout le batch</button>
+      <button type="button" class="primary" id="anaApplyBest" disabled>Appliquer la meilleure combinaison</button></div></footer>
+  </div>
+</div>
+<div class="modal" id="enhanceModal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="enhanceTitle">
+      <header class="modal-head">
+        <div>
+          <h2 id="enhanceTitle">Améliorer la stratégie</h2>
+          <p class="hint" id="enhanceSub"></p>
+        </div>
+        <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button>
+      </header>
+      <div class="modal-body" id="enhanceBody"></div>
+      <footer class="modal-foot">
+        <div id="enhanceCombined" class="combined"></div>
+        <div class="modal-actions">
+          <button type="button" class="secondary" data-close>Annuler</button>
+          <button type="button" class="primary" id="enhanceApply" disabled>Appliquer et relancer</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+    <span id="toastMsg"></span>
+    <button type="button" class="link" id="toastUndo" hidden>Annuler (Ctrl+Z)</button>
+  </div>
+
+  <div class="modal" id="monthlyModal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="monthlyTitle">
+      <header class="modal-head">
+        <div>
+          <h2 id="monthlyTitle">Rentabilité mensuelle</h2>
+          <p class="hint" id="monthlySub"></p>
+        </div>
+        <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button>
+      </header>
+      <div class="modal-body" id="monthlyBody"></div>
+      <footer class="modal-foot"><div class="modal-actions"><button type="button" class="primary" data-close>Fermer</button></div></footer>
+    </div>
+  </div>
+
+  <div class="modal" id="dbModal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="dbTitle">
+      <header class="modal-head">
+        <div>
+          <h2 id="dbTitle">Base de données</h2>
+          <p class="hint">Stratégies, simulations (avec leurs trades) et journal de toutes vos actions : dans votre compte en ligne, et sur votre PC si la passerelle est lancée.</p>
+        </div>
+        <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button>
+      </header>
+      <div class="modal-body">
+        <div id="dbStatus"></div>
+        <div class="row buttons db-tools">
+          <label class="field">Journal
+            <select id="dbFilter">
+              <option value="">Toutes les actions</option>
+              <option value="strategy">Stratégies</option>
+              <option value="simulation">Simulations</option>
+              <option value="mt5">MetaTrader 5</option>
+              <option value="ea">EA téléchargés</option>
+            </select>
+          </label>
+        </div>
+        <div id="dbBody"></div>
+      </div>
+      <footer class="modal-foot">
+        <div class="modal-actions">
+          <button type="button" class="secondary" id="dbRefresh">Actualiser</button>
+          <button type="button" class="secondary" id="dbExport">Exporter tout (JSON)</button>
+          <button type="button" class="primary" data-close>Fermer</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal" id="evalModal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="evalTitle">
+      <header class="modal-head">
+        <div>
+          <h2 id="evalTitle">Évaluation des simulations</h2>
+          <p class="hint">Chaque backtest lancé s'ajoute à ce tableau (dans ce navigateur, et dans la base de données quand la passerelle est connectée). « Gain moyen » : écart entre le capital moyen sur la période et le capital de départ.</p>
+        </div>
+        <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button>
+      </header>
+      <div class="eval-scope" role="tablist" aria-label="Simulations affichées">
+        <button type="button" role="tab" class="scope-tab" id="evalScopeCurrent" aria-selected="true">Stratégie en cours <span class="count" id="evalScopeCurrentN">0</span></button>
+        <button type="button" role="tab" class="scope-tab" id="evalScopeAll" aria-selected="false">Historique complet <span class="count" id="evalScopeAllN">0</span></button>
+        <button type="button" role="tab" class="scope-tab" id="evalScopeBatch" aria-selected="false">Batchs <span class="count" id="evalScopeBatchN">0</span></button>
+      </div>
+      <div class="eval-filters" id="evalFilters">
+        <label class="field" id="evalFStratField">Stratégie
+          <select id="evalFStrat"><option value="">Toutes</option></select>
+        </label>
+        <label class="field">Recherche
+          <input id="evalFSearch" type="search" placeholder="ex. MACD, Zied3…" autocomplete="off">
+        </label>
+        <label class="field">Paire
+          <select id="evalFPair"><option value="">Toutes</option></select>
+        </label>
+        <label class="field">Données
+          <select id="evalFData"><option value="">Toutes</option></select>
+        </label>
+        <label class="field time-field" id="evalFEraField">Époque
+          <select id="evalFEra"><option value="">Toutes</option></select>
+        </label>
+        <label class="field time-field" id="evalFYearsField">Années
+          <span class="yr-range"><input id="evalFY0" type="number" min="1971" max="2100" step="1" placeholder="de" inputmode="numeric" aria-label="Année de début"><span>–</span><input id="evalFY1" type="number" min="1971" max="2100" step="1" placeholder="à" inputmode="numeric" aria-label="Année de fin"></span>
+        </label>
+        <label class="field">Résultat
+          <select id="evalFResult"><option value="">Tous</option><option value="win">Gagnantes</option><option value="loss">Perdantes</option></select>
+        </label>
+        <button type="button" class="filter-chip" id="evalSelChip" hidden title="Retirer ce filtre"></button>
+        <button type="button" class="secondary small" id="evalFReset" hidden>Effacer les filtres</button>
+        <button type="button" class="secondary small danger" id="evalResetAll" title="Effacer toutes les simulations du tableau">Réinitialiser</button>
+      </div>
+      <div class="eval-scope eval-views" role="tablist" aria-label="Affichage">
+        <button type="button" role="tab" class="scope-tab" data-view="table" aria-selected="true">Tableau</button>
+        <button type="button" role="tab" class="scope-tab" data-view="charts" aria-selected="false">Graphiques</button>
+        <button type="button" role="tab" class="scope-tab" data-view="reco" aria-selected="false">Recommandations</button>
+        <button type="button" role="tab" class="scope-tab" data-view="time" aria-selected="false">📅 Analyse temporelle</button>
+        <button type="button" role="tab" class="scope-tab" data-view="versions" aria-selected="false" title="Ajouts et ajustements successifs de la stratégie ; revenir à une version">🧬 Versions</button>
+        <button type="button" class="scope-tab resim-tab" id="evalResimBtn" title="Relancer les simulations affichées (ou sélectionnées) avec la stratégie actuelle du formulaire, sur les mêmes dates">🔄 Resimuler</button>
+        <button type="button" class="scope-tab adj-tab" id="evalAdjBtn" title="Relancer les simulations affichées qui n'ont pas été faites sur la source de référence (compte réel du courtier, MT5 en lecture seule)">🎯 Ajuster</button>
+        <button type="button" class="scope-tab rob-tab" id="evalRobBtn" title="Rejouer les simulations affichées avec d'autres mèches de minuit (rollover) : la stratégie tient-elle ?">🧪 Robustesse</button>
+        <button type="button" class="scope-tab rob-tab" id="evalRobAdjBtn" title="Mesure la robustesse des simulations affichées ; sous le seuil (⚙ Paramètres), neutralise la mèche de minuit dans la stratégie, resimule, et mesure à nouveau (avant → après, à garder ou non)">🧪 Ajuster avec la robustesse</button>
+        <button type="button" class="scope-tab wd-tab" id="evalWdBtn" title="Relancer les simulations affichées avec un retrait fictif des gains">💸 Resimuler avec un retrait</button>
+        <button type="button" class="scope-tab fx-tab" id="evalFxBtn" title="Plan d'investissement à partir des simulations affichées (ou sélectionnées), sans retrait partiel pendant la période">💼 Enregistrer un FX</button>
+        <button type="button" class="scope-tab note-tab" id="evalNoteBtn" title="Vos notes sur cette stratégie (observations, idées, décisions)">📝 Notes</button>
+      </div>
+      <div class="modal-body" id="evalBody"></div>
+      <footer class="modal-foot">
+        <div class="bridge-confirm" id="evalConfirm" hidden>
+          <p><b id="evalConfirmQ">Effacer les <span id="evalConfirmN"></span> simulations du tableau ?</b> <span id="evalConfirmWho">Toutes les stratégies sont concernées</span> (Ctrl+Z juste après pour annuler).</p>
+          <div class="row buttons"><button type="button" class="primary" id="evalClearGo">Tout effacer</button><button type="button" class="secondary" id="evalClearCancel">Annuler</button></div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="secondary danger" id="evalClear">Tout effacer</button>
+          <button type="button" class="secondary batch-save" id="evalSaveBatch" title="Enregistrer les simulations affichées comme un lot (Batch) que vous pourrez recharger">💾 Enregistrer un batch</button>
+          <button type="button" class="secondary" id="evalExport">Exporter en CSV</button>
+          <button type="button" class="primary" data-close>Fermer</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="modal" id="deployModal" hidden>
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="deployTitle">
+      <header class="modal-head">
+        <div>
+          <h2 id="deployTitle">Déployer sur MetaTrader 5</h2>
+          <p class="hint" id="deploySub"></p>
+        </div>
+        <button type="button" class="ghost close" data-close aria-label="Fermer">✕</button>
+      </header>
+      <div class="modal-body">
+        <div class="row">
+          <label class="field">Unité de temps
+            <select id="depTimeframe">
+              <option value="PERIOD_M1">M1 (1 minute)</option>
+              <option value="PERIOD_M5">M5 (5 minutes)</option>
+              <option value="PERIOD_M15">M15 (15 minutes)</option>
+              <option value="PERIOD_M30">M30 (30 minutes)</option>
+              <option value="PERIOD_H1">H1 (1 heure)</option>
+              <option value="PERIOD_H4">H4 (4 heures)</option>
+              <option value="PERIOD_D1" selected>D1 (1 jour, comme le backtest)</option>
+              <option value="PERIOD_W1">W1 (1 semaine)</option>
+            </select>
+          </label>
+          <label class="field">Taille des positions
+            <select id="depSizing">
+              <option value="backtest">Comme le backtest</option>
+              <option value="fixed">Lots fixes</option>
+              <option value="risk">% du capital risqué</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint" id="depSizingHint"></p>
+        <div class="row">
+          <label class="field" id="depLotsField">Lots par position
+            <input id="depLots" type="number" min="0.01" step="0.01" value="0.01">
+          </label>
+          <label class="field" id="depRiskField">Risque par trade (%)
+            <input id="depRisk" type="number" min="0.1" max="10" step="0.1" value="1">
+          </label>
+          <label class="field">Plafond (lots)
+            <input id="depMaxLots" type="number" min="0.01" step="0.01" value="1">
+          </label>
+          <label class="field">Spread max (pips)
+            <input id="depSpread" type="number" min="0" step="0.5" value="5">
+          </label>
+        </div>
+        <section class="bridge" id="bridgeBox">
+          <div class="bridge-head"><b>Envoi direct dans MetaTrader 5</b><span class="pill" id="bridgeState">recherche…</span></div>
+          <div id="bridgeSetup" hidden>
+            <p class="hint">La passerelle est un petit programme qui tourne sur votre PC : elle dépose l'EA dans MT5, le compile, lance le testeur et peut l'ouvrir sur un graphique. Installation unique :</p>
+            <ol class="steps">
+              <li>Installez <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python</a> (cochez « Add python.exe to PATH »).</li>
+              <li>Téléchargez <a href="bridge/forexia_bridge.py?v=1.2.169" download="forexia_bridge.py">forexia_bridge.py</a> et <a href="bridge/demarrer-passerelle.bat?v=1.2.169" download="demarrer-passerelle.bat">demarrer-passerelle.bat</a> dans un même dossier.</li>
+              <li>Double-cliquez sur <code>demarrer-passerelle.bat</code> et laissez la fenêtre ouverte. Si le navigateur demande l'accès au « réseau local », acceptez.</li>
+              <li>Collez le code d'appairage affiché dans cette fenêtre :</li>
+            </ol>
+            <div class="row buttons">
+              <input id="bridgeToken" type="text" placeholder="ABCD-EFGH" maxlength="9" autocomplete="off" spellcheck="false">
+              <button type="button" class="secondary" id="bridgeConnect">Connecter</button>
+            </div>
+          </div>
+          <div id="bridgeReady" hidden>
+            <div class="row">
+              <label class="field">Terminal MT5
+                <select id="bridgeTerminal"></select>
+              </label>
+              <label class="field">Symbole dans MT5
+                <input id="bridgeSymbol" type="text" spellcheck="false" maxlength="30">
+              </label>
+            </div>
+            <label class="check"><input type="checkbox" id="bridgeTest" checked>
+              <span>Lancer le testeur MT5 sur la même période <small>(MT5 doit être fermé : il s'ouvre, teste puis se referme)</small></span></label>
+            <div class="row" id="bridgeTestOpts">
+              <label class="field">Devise du dépôt
+                <select id="bridgeCurrency"><option>EUR</option><option>USD</option><option>GBP</option><option>CHF</option><option>JPY</option></select>
+              </label>
+              <label class="field">Modélisation
+                <select id="bridgeModel">
+                  <option value="1" selected>1 minute OHLC (recommandé)</option>
+                  <option value="2">Prix d'ouverture uniquement (rapide)</option>
+                  <option value="0">Chaque tick</option>
+                  <option value="4">Ticks réels (lent)</option>
+                </select>
+              </label>
+            </div>
+            <label class="check"><input type="checkbox" id="bridgeAttach">
+              <span>Ensuite, ouvrir l'EA sur un graphique <small>(MT5 redémarre ; l'EA refuse de trader sur un compte réel sauf autorisation dans ses paramètres)</small></span></label>
+            <button type="button" class="primary" id="bridgeDeploy">Déployer dans MetaTrader 5</button>
+            <div class="bridge-confirm" id="bridgeConfirm" hidden>
+              <p><b>MetaTrader 5 est ouvert.</b> Il doit être fermé pour lancer le testeur ou ouvrir le graphique. Vos graphiques seront sauvegardés normalement.</p>
+              <div class="row buttons"><button type="button" class="primary" id="bridgeCloseGo">Fermer MT5 et continuer</button><button type="button" class="secondary" id="bridgeCloseCancel">Annuler</button></div>
+            </div>
+            <div class="bridge-log" id="bridgeLog"></div>
+          </div>
+        </section>
+
+        <div class="row buttons deploy-buttons">
+          <button type="button" class="primary" id="depDownload">Télécharger l'EA (.mq5)</button>
+          <button type="button" class="secondary" id="depCopy">Copier le code</button>
+        </div>
+        <p class="notice" id="depNotice"></p>
+        <p class="err" id="depError"></p>
+        <details class="help">
+          <summary>Installer et lancer l'EA dans MetaTrader 5</summary>
+          <ol class="steps">
+            <li><b>Copier le fichier.</b> Dans MT5 : menu <i>Fichier → Ouvrir le dossier des données</i>, puis ouvrez <code>MQL5\Experts</code> et copiez-y le fichier <code id="depFileName">.mq5</code>.</li>
+            <li><b>Compiler.</b> Ouvrez MetaEditor (touche <kbd>F4</kbd> dans MT5), ouvrez le fichier puis <i>Compiler</i> (<kbd>F7</kbd>). Il doit indiquer « 0 errors ». Les « warnings » sont sans gravité.</li>
+            <li><b>Backtester dans MT5.</b> Menu <i>Affichage → Testeur de stratégie</i> (<kbd>Ctrl+R</kbd>) : choisissez l'EA, le symbole <span class="dep-pair"></span>, l'unité de temps et la même période qu'ici, modèle « Prix d'ouverture uniquement ». Comparez avec le résultat Forexia.</li>
+            <li><b>Compte démo.</b> Glissez l'EA depuis le Navigateur sur un graphique <span class="dep-pair"></span>, cochez « Autoriser le trading algorithmique », puis activez le bouton <i>Algo Trading</i> de la barre d'outils (il devient vert). Le coin du graphique affiche l'état de l'EA.</li>
+            <li><b>Laisser tourner.</b> L'EA ne travaille que si MT5 est ouvert : ordinateur allumé, ou VPS (MT5 en propose un : clic droit sur le compte → <i>Enregistrer un serveur virtuel</i>).</li>
+          </ol>
+        </details>
+        <details class="help">
+          <summary>Voir le code</summary>
+          <pre class="code" id="depCode"></pre>
+        </details>
+        <p class="modal-note" id="depNote">Le backtest Forexia utilise les cours de référence BCE (un cours par jour, sans plus haut ni plus bas). En réel, les prix, le spread, le swap et l'exécution de votre courtier changent les résultats : testez d'abord dans MT5 puis sur un compte démo.</p>
+      </div>
+    </div>
+  </div>
+
+  <footer class="foot">
+    Simulation à but éducatif : les performances passées ne préjugent pas des performances futures.
+    Les données BCE sont des taux journaliers de référence (pas de haut/bas intra-journalier).
+    <br>Forexia <span id="appVersion">1.2</span>
+  </footer>
+
+  <script src="js/cloud.js?v=1.2.169"></script>
+  <script src="js/indicators.js?v=1.2.169"></script>
+  <script src="js/expr.js?v=1.2.169"></script>
+  <script src="js/trade.js?v=1.2.169"></script>
+  <script src="js/advisor.js?v=1.2.169"></script>
+  <script src="js/events.js?v=1.2.169"></script>
+  <script src="js/confidence.js?v=1.2.169"></script>
+  <script src="js/tracker.js?v=1.2.169"></script>
+  <script src="js/backtest.js?v=1.2.169"></script>
+  <script src="js/data.js?v=1.2.169"></script>
+  <script src="js/presets.js?v=1.2.169"></script>
+  <script src="js/french.js?v=1.2.169"></script>
+  <script src="js/enhancer.js?v=1.2.169"></script>
+  <script src="js/analyzer.js?v=1.2.169"></script>
+  <script src="js/fxcore.js?v=1.2.169"></script>
+  <script src="js/mql5.js?v=1.2.169"></script>
+  <script src="js/broker.js?v=1.2.169"></script>
+  <script src="js/chart.js?v=1.2.169"></script>
+  <script src="js/planview.js?v=1.2.169"></script>
+  <script src="js/compare.js?v=1.2.169"></script>
+  <script src="js/app.js?v=1.2.169"></script>
+  <script src="js/patterns.js?v=1.2.169"></script>
+  <script src="js/patterns-ui.js?v=1.2.169"></script>
+  <script src="js/windows.js?v=1.2.169"></script>
+  <script src="v2/v2.js?v=1.2.169"></script>
+</body>
+</html>
