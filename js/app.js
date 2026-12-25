@@ -391,24 +391,7 @@
     } else if (del) deleteSavedStrategy(+del.dataset.del.slice(6));
     else if (ren) renameSavedStrategy(+ren.dataset.ren.slice(6));
   });
-  function deleteSavedStrategy(i) {
-    const list = storage.get(), s = list[i];
-    if (!s || !confirm('Supprimer la stratégie « ' + s.name + ' » ? (Ctrl+Z juste après pour annuler)')) return;
-    undoable('Suppression de « ' + s.name + ' »', () => {
-      const cur = $('preset').value, wasSelected = cur === 'saved:' + i;
-      list.splice(i, 1);
-      storage.set(list);
-      dbPush('strategies/delete', { name: s.name }); cloudPush(() => C.deleteStrategy(s.name));
-      logEvent('strategy.deleted', 'Stratégie supprimée : ' + s.name, { strategy: s });
-      if (wasSelected) { refreshPresetSelect('preset:' + F.presets.list[0].id); applyPresetSelection(); $('presetDesc').textContent = '« ' + s.name + ' » supprimée.'; }
-      else {
-        const k = cur.startsWith('saved:') ? +cur.slice(6) : -1;
-        refreshPresetSelect(k > i ? 'saved:' + (k - 1) : cur);
-      }
-    });
-    toast('« ' + s.name + ' » supprimée.', true);
-    openPresetPick(true);
-  }
+  function deleteSavedStrategy(i) { openDelStrat(i, true); }
   function renameSavedStrategy(i) {
     const list = storage.get(), s = list[i];
     if (!s) return;
@@ -953,17 +936,81 @@
     toast('« ' + nm + ' » créée (' + (all ? 'copie complète' : 'configuration seule') + ').', true);
   });
   $('dupName').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('dupOk').click(); } });
-  $('deleteStrat').addEventListener('click', () => undoable('Suppression de la stratégie', () => {
-    const v = $('preset').value;
-    if (!v.startsWith('saved:')) return;
-    const list = storage.get();
-    const [removed] = list.splice(+v.slice(6), 1);
-    storage.set(list);
-    if (removed) { dbPush('strategies/delete', { name: removed.name }); cloudPush(() => C.deleteStrategy(removed.name)); logEvent('strategy.deleted', 'Stratégie supprimée : ' + removed.name, { strategy: removed }); toast('« ' + removed.name + ' » supprimée.', true); }
-    refreshPresetSelect('preset:' + F.presets.list[0].id);
-    applyPresetSelection();
-    $('presetDesc').textContent = '« ' + (removed && removed.name) + ' » supprimée.';
-  }));
+  $('deleteStrat').addEventListener('click', () => { const v = $('preset').value; if (v.startsWith('saved:')) openDelStrat(+v.slice(6), false); });
+  // ---------- Supprimer une stratégie : on choisit ce qui part avec elle (simulations, batchs, FX, notes, versions) ----------
+  let delStrat = null;
+  function delStratItems(name) {
+    const sims = evalList().filter((e) => e.name === name), bats = batchStore.get().filter((b) => b.entries.some((e) => e.name === name));
+    const mixed = bats.filter((b) => b.entries.some((e) => e.name !== name)).length;
+    const fxs = fxList().filter((f) => f.strategy && f.strategy.name === name), pub = fxs.filter(fxIsPub), fxDel = fxs.filter((f) => !fxIsPub(f));
+    const fxIds = new Set(fxDel.map((f) => f.id)), deeps = deepList().filter((d) => fxIds.has(d.fxId));
+    const plural = (n, w) => n + ' ' + w + (n > 1 ? 's' : '');
+    return [
+      { k: 'sims', n: sims.length, t: plural(sims.length, 'simulation'), d: 'du tableau d\'évaluation' },
+      { k: 'bats', n: bats.length, t: plural(bats.length, 'batch'), d: mixed ? mixed + ' mélangé' + (mixed > 1 ? 's' : '') + ' avec d\'autres stratégies : seules ses simulations en sont retirées' : 'lots de simulations' },
+      { k: 'fx', n: fxDel.length, t: plural(fxDel.length, 'FX'), d: (deeps.length ? 'avec ' + plural(deeps.length, 'deep évaluation') + ' · ' : '') + (pub.length ? pub.length + ' FX mis en avant chez les clients gardé' + (pub.length > 1 ? 's' : '') + ' (retirez-le d\'abord de la page client)' : 'plans d\'investissement') },
+      { k: 'notes', n: notesOf(name).length, t: plural(notesOf(name).length, 'note'), d: 'notes sur la stratégie' },
+      { k: 'vers', n: verList().filter((v) => v.name === name).length, t: plural(verList().filter((v) => v.name === name).length, 'version'), d: 'historique des versions' },
+    ];
+  }
+  function openDelStrat(i, fromList) {
+    const s = storage.get()[i]; if (!s) return;
+    delStrat = { i: i, name: s.name, fromList: fromList };
+    if (fromList) openPresetPick(false);
+    const items = delStratItems(s.name), any = items.some((x) => x.n);
+    $('delStratSub').textContent = '« ' + s.name + ' »';
+    $('delStratList').innerHTML = (any ? '<label class="radio del-all"><input type="checkbox" id="delStratAll"><span>Tout supprimer avec la stratégie</span></label>' : '<p class="hint">Rien d\'autre n\'est lié à cette stratégie.</p>') +
+      items.filter((x) => x.n).map((x) => '<label class="radio"><input type="checkbox" data-del-k="' + x.k + '"><span><b>' + esc(x.t) + '</b><br><small>' + esc(x.d) + '</small></span></label>').join('') +
+      items.filter((x) => !x.n && x.k === 'fx' && /mis en avant/.test(x.d)).map((x) => '<label class="radio off"><input type="checkbox" disabled><span><b>FX</b><br><small>' + esc(x.d) + '</small></span></label>').join('');
+    $('delStratModal').hidden = false; document.body.style.overflow = 'hidden';
+  }
+  function closeDelStrat() { $('delStratModal').hidden = true; document.body.style.overflow = ''; }
+  $('delStratModal').addEventListener('change', (ev) => {
+    const boxes = [...$('delStratList').querySelectorAll('input[data-del-k]')];
+    if (ev.target.id === 'delStratAll') boxes.forEach((b) => { b.checked = ev.target.checked; });
+    else if ($('delStratAll')) $('delStratAll').checked = boxes.every((b) => b.checked);
+  });
+  $('delStratModal').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-close]')) return closeDelStrat();
+    if (ev.target.id !== 'delStratOk' || !delStrat) return;
+    const what = new Set([...$('delStratList').querySelectorAll('input[data-del-k]:checked')].map((b) => b.dataset.delK));
+    const d = delStrat; closeDelStrat();
+    const list0 = storage.get(), idx = list0.findIndex((x) => x.name === d.name); if (idx < 0) return;
+    undoable('Suppression de « ' + d.name + ' »', () => deleteStrategyWith(idx, d.name, what));
+    if (d.fromList) openPresetPick(true);
+  });
+  function deleteStrategyWith(i, name, what) {
+    const list = storage.get(), cur = $('preset').value, wasSelected = cur === 'saved:' + i;
+    const [removed] = list.splice(i, 1); storage.set(list);
+    dbPush('strategies/delete', { name: name }); cloudPush(() => C.deleteStrategy(name));
+    const done = [];
+    if (what.has('sims')) {
+      const gone = evalList().filter((e) => e.name === name);
+      if (gone.length) { evalSave(evalList().filter((e) => e.name !== name)); for (const e of gone) if (e.key) { dbPush('simulations/delete', { key: e.key }); cloudPush(() => C.deleteSimulation(e.key)); } done.push(gone.length + ' simulation' + (gone.length > 1 ? 's' : '')); }
+    }
+    if (what.has('bats')) {
+      let n = 0; const bl = [];
+      for (const b of batchStore.get()) {
+        if (!b.entries.some((e) => e.name === name)) { bl.push(b); continue; }
+        n++; const rest = b.entries.filter((e) => e.name !== name);
+        if (rest.length) bl.push(Object.assign({}, b, { entries: rest }));
+        else { if (evalBatch && evalBatch.id === b.id) evalBatch = null; if (activeBatchId === b.id) activeBatchId = ''; }
+      }
+      if (n) { batchStore.set(bl); updateBatchCount(); done.push(n + ' batch' + (n > 1 ? 's' : '')); }
+    }
+    if (what.has('fx')) {
+      const del = fxList().filter((f) => f.strategy && f.strategy.name === name && !fxIsPub(f)), ids = new Set(del.map((f) => f.id));
+      if (del.length) { setFxList(fxList().filter((f) => !ids.has(f.id))); setDeepList(deepList().filter((x) => !ids.has(x.fxId))); done.push(del.length + ' FX'); }
+    }
+    if (what.has('notes')) { const N = allNotes(); if (N[name]) { delete N[name]; saveNotes(N); done.push('notes'); } }
+    if (what.has('vers')) { const V = verList(), keep = V.filter((v) => v.name !== name); if (keep.length !== V.length) { localStorage.setItem(VER_KEY, JSON.stringify(keep)); done.push('versions'); } }
+    logEvent('strategy.deleted', 'Stratégie supprimée : ' + name + (done.length ? ' (avec ' + done.join(', ') + ')' : ''), { strategy: removed, with: [...what] });
+    if (wasSelected) { refreshPresetSelect('preset:' + F.presets.list[0].id); applyPresetSelection(); }
+    else { const k = cur.startsWith('saved:') ? +cur.slice(6) : -1; refreshPresetSelect(k > i ? 'saved:' + (k - 1) : cur); }
+    const msg = '« ' + name + ' » supprimée' + (done.length ? ' avec ' + done.join(', ') : '') + '.';
+    $('presetDesc').textContent = msg; toast(msg, true);
+    if (!$('evalModal').hidden) renderEvaluation();
+  }
 
   // ---------- Validation en direct ----------
   function validateField(f) {

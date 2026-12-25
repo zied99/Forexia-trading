@@ -1370,3 +1370,10 @@ div.fx-trk { display: block; }
 .set-in input { width: 80px; font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: inherit; }
 #setModal h3 { margin: 4px 0 6px; font-size: 15px; }
 #setBtn { font-size: 17px; }
+
+/* fenêtre « Supprimer la stratégie » */
+.del-list { display: grid; gap: 6px; }
+.del-list .radio { align-items: center; }
+.del-list .radio.off { opacity: .55; cursor: default; }
+.del-list .del-all { font-weight: 600; background: var(--panel-2); }
+button.primary.danger, button.primary.danger:hover { background: var(--down); border-color: var(--down); color: #fff; }
