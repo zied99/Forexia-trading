@@ -345,6 +345,7 @@
   function renderPresetPick() {
     const sel = $('preset'), opt = sel.selectedOptions[0];
     $('presetBtn').textContent = opt ? opt.textContent : 'Choisir…';
+    if ($('dupStrat')) $('dupStrat').hidden = !(opt && opt.value.startsWith('saved:'));
     if ($('presetList').hidden) return;
     let html = '';
     const item = (o) => {
@@ -859,7 +860,12 @@
     const s = Object.assign({}, strat || currentStrategy());
     if (!strat && frenchDirty && s.frenchText) { translateFrench(); Object.assign(s, currentStrategy()); }
     s.config = config || currentConfig();
-    if (!stats && lastRun && lastRun.key === runKey(s, s.config)) stats = lastRun.stats;
+    // Renommée puis enregistrée : une nouvelle stratégie (règles + configuration), l'originale reste telle quelle.
+    const selV = $('preset').value, from = !strat && selV.startsWith('saved:') ? (storage.get()[+selV.slice(6)] || {}).name : '';
+    const asCopy = !!from && from !== s.name;
+    if (asCopy && storage.get().some((x) => x.name === s.name) && !confirm('Une stratégie « ' + s.name + ' » existe déjà : la remplacer par celle-ci ?')) return null;
+    if (asCopy) stats = null; // sans les enregistrements de l'originale
+    else if (!stats && lastRun && lastRun.key === runKey(s, s.config)) stats = lastRun.stats;
     s.lastResult = stats ? { returnPct: stats.returnPct, trades: stats.trades, winRate: stats.winRate, maxDrawdownPct: stats.maxDrawdownPct, finalEquity: stats.finalEquity } : null;
     s.savedAt = new Date().toISOString();
     if (!strat && !validateAll()) { $('formError').textContent = 'Corrigez les règles en rouge avant d\'enregistrer.'; return null; }
@@ -875,13 +881,78 @@
     if ($('stratName').value.trim() === s.name || !$('stratName').value.trim()) {
       refreshPresetSelect('saved:' + (idx >= 0 ? idx : list.length - 1));
       $('deleteStrat').hidden = false;
-      $('presetDesc').textContent = '« ' + s.name + ' » est enregistrée avec sa configuration (' + describeConfig(s.config) + '). Retrouvez-la dans Modèle → Mes stratégies.';
+      $('presetDesc').textContent = asCopy
+        ? 'Nouvelle stratégie « ' + s.name + ' » créée à partir de « ' + from + ' » : règles et configuration (' + describeConfig(s.config) + '), sans les simulations. « ' + from + ' » reste dans Mes stratégies.'
+        : '« ' + s.name + ' » est enregistrée avec sa configuration (' + describeConfig(s.config) + '). Retrouvez-la dans Modèle → Mes stratégies.';
+      if (asCopy) toast('Nouvelle stratégie « ' + s.name + ' » (copie de « ' + from + ' », sans les simulations).', true);
     } else {
       refreshPresetSelect($('preset').value);
     }
     return s;
   }
   $('saveStrat').addEventListener('click', () => undoable('Enregistrement de « ' + ($('stratName').value.trim() || 'Ma stratégie') + ' »', () => { $('formError').textContent = ''; saveStrategy(); }));
+  // ---------- Dupliquer une stratégie enregistrée (configuration seule, ou tout) ----------
+  function dupSource() { const v = $('preset').value; return v.startsWith('saved:') ? storage.get()[+v.slice(6)] : null; }
+  function freeName(base) { base = base.replace(/ \(copie(?: \d+)?\)$/, ''); const have = new Set(storage.get().map((x) => x.name)); let n = base + ' (copie)', k = 2; while (have.has(n)) n = base + ' (copie ' + k++ + ')'; return n.slice(0, 80); }
+  $('dupStrat').addEventListener('click', () => {
+    const src = dupSource(); if (!src) return;
+    const sims = evalList().filter((e) => e.name === src.name).length, bats = batchStore.get().filter((b) => b.entries.some((e) => e.name === src.name)).length, notes = notesOf(src.name).length;
+    $('dupSub').textContent = 'Copie de « ' + src.name + ' ». L\'originale n\'est pas modifiée.';
+    $('dupAllHint').textContent = 'Règles et configuration, plus ' + sims + ' simulation' + (sims > 1 ? 's' : '') + ', ' + bats + ' batch' + (bats > 1 ? 's' : '') + ', ' + notes + ' note' + (notes > 1 ? 's' : '') + ' et l\'historique des versions.';
+    $('dupName').value = freeName(src.name); $('dupErr').textContent = '';
+    document.querySelector('input[name=dupWhat][value=config]').checked = true;
+    $('dupModal').hidden = false; document.body.style.overflow = 'hidden';
+    setTimeout(() => $('dupName').select(), 0);
+  });
+  function closeDup() { $('dupModal').hidden = true; document.body.style.overflow = ''; }
+  function duplicateStrategy(src, nm, all) {
+    const now = new Date().toISOString();
+    const s = Object.assign(JSON.parse(JSON.stringify(src)), { name: nm, savedAt: now, duplicatedFrom: src.name });
+    if (!all) s.lastResult = null;
+    const list = storage.get(); list.push(s); storage.set(list);
+    dbPush('strategies/put', { name: s.name, data: s, updatedAt: now }); cloudPush(() => C.putStrategy(s));
+    let nSim = 0, nBat = 0;
+    if (all) {
+      const ev = evalList(), keyMap = new Map(), copies = [];
+      for (const e of ev.filter((x) => x.name === src.name)) {
+        const c = Object.assign(JSON.parse(JSON.stringify(e)), { name: nm, key: e.at + '|' + nm, copyOf: e.key });
+        if (c.strategy) c.strategy.name = nm;
+        keyMap.set(e.key, c); copies.push(c);
+      }
+      if (copies.length) { evalSave(ev.concat(copies)); dbPush('simulations/put', { items: copies }); cloudPush(() => C.putSimulations(copies)); nSim = copies.length; }
+      const bl = batchStore.get(), add = [];
+      for (const b of bl.filter((x) => x.entries.some((e) => e.name === src.name))) {
+        const nb = Object.assign(JSON.parse(JSON.stringify(b)), { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: now, name: (b.name || 'Batch').split(src.name).join(nm) + (String(b.name || '').includes(src.name) ? '' : ' (copie)') });
+        delete nb.fx;
+        nb.entries = b.entries.map((e) => (e.name === src.name ? JSON.parse(JSON.stringify(keyMap.get(e.key) || Object.assign({}, e, { name: nm, key: e.at + '|' + nm, strategy: e.strategy ? Object.assign({}, e.strategy, { name: nm }) : e.strategy }))) : e));
+        add.push(nb);
+      }
+      if (add.length) { batchStore.set(bl.concat(add)); updateBatchCount(); nBat = add.length; }
+      const N = allNotes(); if ((N[src.name] || []).length) { N[nm] = JSON.parse(JSON.stringify(N[src.name])); saveNotes(N); }
+      const V = verList(), vc = V.filter((v) => v.name === src.name).map((v) => Object.assign(JSON.parse(JSON.stringify(v)), { id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), name: nm }));
+      if (vc.length) localStorage.setItem(VER_KEY, JSON.stringify(V.concat(vc).slice(-3000)));
+    }
+    logVersion(s, 'Copie de « ' + src.name + ' »');
+    logEvent('strategy.duplicated', 'Stratégie dupliquée : ' + src.name + ' → ' + nm + (all ? ' (tout)' : ' (configuration)'), { from: src.name, to: nm, all: all, sims: nSim, batches: nBat });
+    refreshPresetSelect('saved:' + (list.length - 1));
+    applyPresetSelection();
+    $('presetDesc').textContent = '« ' + nm + ' » créée à partir de « ' + src.name + ' » : ' + (all ? 'règles, configuration, ' + nSim + ' simulation' + (nSim > 1 ? 's' : '') + ' et ' + nBat + ' batch' + (nBat > 1 ? 's' : '') + ' copiés.' : 'règles et configuration, sans simulation.');
+    if (!$('evalModal').hidden) renderEvaluation();
+    return s;
+  }
+  $('dupModal').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-close]')) return closeDup();
+    if (ev.target.id !== 'dupOk') return;
+    const src = dupSource(), nm = $('dupName').value.trim().slice(0, 80);
+    if (!src) return closeDup();
+    if (!nm) { $('dupErr').textContent = 'Donnez un nom à la copie.'; return; }
+    if (storage.get().some((x) => x.name === nm)) { $('dupErr').textContent = 'Une stratégie « ' + nm + ' » existe déjà : choisissez un autre nom.'; return; }
+    const all = document.querySelector('input[name=dupWhat]:checked').value === 'all';
+    closeDup();
+    undoable('Duplication de « ' + src.name + ' »', () => duplicateStrategy(src, nm, all));
+    toast('« ' + nm + ' » créée (' + (all ? 'copie complète' : 'configuration seule') + ').', true);
+  });
+  $('dupName').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); $('dupOk').click(); } });
   $('deleteStrat').addEventListener('click', () => undoable('Suppression de la stratégie', () => {
     const v = $('preset').value;
     if (!v.startsWith('saved:')) return;
