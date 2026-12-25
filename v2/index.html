@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr" data-version="1.2.171">
+<html lang="fr" data-version="1.2.172">
 <head>
   <!-- Fichier généré par tools/build-v2.js à partir de index.html : ne pas modifier à la main. -->
   <base href="../">
@@ -8,12 +8,12 @@
   <title>Forexia · v2</title>
   <meta name="description" content="Backtesting de stratégies de trading Forex basées sur RSI, MACD, stochastique, moyennes mobiles…">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%232563eb'/><path d='M6 22l6-7 5 4 9-11' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>">
-  <link rel="stylesheet" href="css/style.css?v=1.2.171">
-  <link rel="stylesheet" href="css/planview.css?v=1.2.171">
+  <link rel="stylesheet" href="css/style.css?v=1.2.172">
+  <link rel="stylesheet" href="css/planview.css?v=1.2.172">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="v2/v2.css?v=1.2.171">
+  <link rel="stylesheet" href="v2/v2.css?v=1.2.172">
 </head>
 <body class="v2">
   <div class="auth-gate" id="authGate" hidden>
@@ -476,8 +476,8 @@
           <p class="broker-acct" id="brokerAcct" hidden></p>
           <div class="bridge-dl">
             <span>Télécharger la passerelle (dernière version : <b id="bridgeLatest">1.10.2</b>), les deux fichiers dans un même dossier :</span><span class="bridge-upd" id="bridgeUpd" hidden></span>
-            <a class="dl-link" href="bridge/forexia_bridge.py?v=1.2.171" download="forexia_bridge.py">⬇ forexia_bridge.py</a>
-            <a class="dl-link" href="bridge/demarrer-passerelle.bat?v=1.2.171" download="demarrer-passerelle.bat">⬇ demarrer-passerelle.bat</a>
+            <a class="dl-link" href="bridge/forexia_bridge.py?v=1.2.172" download="forexia_bridge.py">⬇ forexia_bridge.py</a>
+            <a class="dl-link" href="bridge/demarrer-passerelle.bat?v=1.2.172" download="demarrer-passerelle.bat">⬇ demarrer-passerelle.bat</a>
             <small>Double-cliquez ensuite sur <code>demarrer-passerelle.bat</code> (Python requis) et laissez la fenêtre ouverte.</small>
           </div>
           <div id="brokerConnectBox" hidden>
@@ -826,6 +826,7 @@
         <button type="button" class="scope-tab adj-tab" id="evalAdjBtn" title="Relancer les simulations affichées qui n'ont pas été faites sur la source de référence (compte réel du courtier, MT5 en lecture seule)">🎯 Ajuster</button>
         <button type="button" class="scope-tab rob-tab" id="evalRobBtn" title="Rejouer les simulations affichées avec d'autres mèches de minuit (rollover) : la stratégie tient-elle ?">🧪 Robustesse</button>
         <button type="button" class="scope-tab rob-tab" id="evalRobAdjBtn" title="Mesure la robustesse des simulations affichées ; sous le seuil (⚙ Paramètres), neutralise la mèche de minuit dans la stratégie, resimule, et mesure à nouveau (avant → après, à garder ou non)">🧪 Ajuster avec la robustesse</button>
+        <button type="button" class="scope-tab" id="evalInvBtn" title="Prend l'inverse de la stratégie (achats ↔ ventes, stop-loss ↔ objectif) et refait les simulations affichées avec elle, en nouvelles lignes : utile quand presque tout est rouge">🔄 Inverser</button>
         <button type="button" class="scope-tab wd-tab" id="evalWdBtn" title="Relancer les simulations affichées avec un retrait fictif des gains">💸 Resimuler avec un retrait</button>
         <button type="button" class="scope-tab fx-tab" id="evalFxBtn" title="Plan d'investissement à partir des simulations affichées (ou sélectionnées), sans retrait partiel pendant la période">💼 Enregistrer un FX</button>
         <button type="button" class="scope-tab note-tab" id="evalNoteBtn" title="Vos notes sur cette stratégie (observations, idées, décisions)">📝 Notes</button>
@@ -899,7 +900,7 @@
             <p class="hint">La passerelle est un petit programme qui tourne sur votre PC : elle dépose l'EA dans MT5, le compile, lance le testeur et peut l'ouvrir sur un graphique. Installation unique :</p>
             <ol class="steps">
               <li>Installez <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python</a> (cochez « Add python.exe to PATH »).</li>
-              <li>Téléchargez <a href="bridge/forexia_bridge.py?v=1.2.171" download="forexia_bridge.py">forexia_bridge.py</a> et <a href="bridge/demarrer-passerelle.bat?v=1.2.171" download="demarrer-passerelle.bat">demarrer-passerelle.bat</a> dans un même dossier.</li>
+              <li>Téléchargez <a href="bridge/forexia_bridge.py?v=1.2.172" download="forexia_bridge.py">forexia_bridge.py</a> et <a href="bridge/demarrer-passerelle.bat?v=1.2.172" download="demarrer-passerelle.bat">demarrer-passerelle.bat</a> dans un même dossier.</li>
               <li>Double-cliquez sur <code>demarrer-passerelle.bat</code> et laissez la fenêtre ouverte. Si le navigateur demande l'accès au « réseau local », acceptez.</li>
               <li>Collez le code d'appairage affiché dans cette fenêtre :</li>
             </ol>
@@ -974,30 +975,30 @@
     <br>Forexia <span id="appVersion">1.2</span>
   </footer>
 
-  <script src="js/cloud.js?v=1.2.171"></script>
-  <script src="js/indicators.js?v=1.2.171"></script>
-  <script src="js/expr.js?v=1.2.171"></script>
-  <script src="js/trade.js?v=1.2.171"></script>
-  <script src="js/advisor.js?v=1.2.171"></script>
-  <script src="js/events.js?v=1.2.171"></script>
-  <script src="js/confidence.js?v=1.2.171"></script>
-  <script src="js/tracker.js?v=1.2.171"></script>
-  <script src="js/backtest.js?v=1.2.171"></script>
-  <script src="js/data.js?v=1.2.171"></script>
-  <script src="js/presets.js?v=1.2.171"></script>
-  <script src="js/french.js?v=1.2.171"></script>
-  <script src="js/enhancer.js?v=1.2.171"></script>
-  <script src="js/analyzer.js?v=1.2.171"></script>
-  <script src="js/fxcore.js?v=1.2.171"></script>
-  <script src="js/mql5.js?v=1.2.171"></script>
-  <script src="js/broker.js?v=1.2.171"></script>
-  <script src="js/chart.js?v=1.2.171"></script>
-  <script src="js/planview.js?v=1.2.171"></script>
-  <script src="js/compare.js?v=1.2.171"></script>
-  <script src="js/app.js?v=1.2.171"></script>
-  <script src="js/patterns.js?v=1.2.171"></script>
-  <script src="js/patterns-ui.js?v=1.2.171"></script>
-  <script src="js/windows.js?v=1.2.171"></script>
-  <script src="v2/v2.js?v=1.2.171"></script>
+  <script src="js/cloud.js?v=1.2.172"></script>
+  <script src="js/indicators.js?v=1.2.172"></script>
+  <script src="js/expr.js?v=1.2.172"></script>
+  <script src="js/trade.js?v=1.2.172"></script>
+  <script src="js/advisor.js?v=1.2.172"></script>
+  <script src="js/events.js?v=1.2.172"></script>
+  <script src="js/confidence.js?v=1.2.172"></script>
+  <script src="js/tracker.js?v=1.2.172"></script>
+  <script src="js/backtest.js?v=1.2.172"></script>
+  <script src="js/data.js?v=1.2.172"></script>
+  <script src="js/presets.js?v=1.2.172"></script>
+  <script src="js/french.js?v=1.2.172"></script>
+  <script src="js/enhancer.js?v=1.2.172"></script>
+  <script src="js/analyzer.js?v=1.2.172"></script>
+  <script src="js/fxcore.js?v=1.2.172"></script>
+  <script src="js/mql5.js?v=1.2.172"></script>
+  <script src="js/broker.js?v=1.2.172"></script>
+  <script src="js/chart.js?v=1.2.172"></script>
+  <script src="js/planview.js?v=1.2.172"></script>
+  <script src="js/compare.js?v=1.2.172"></script>
+  <script src="js/app.js?v=1.2.172"></script>
+  <script src="js/patterns.js?v=1.2.172"></script>
+  <script src="js/patterns-ui.js?v=1.2.172"></script>
+  <script src="js/windows.js?v=1.2.172"></script>
+  <script src="v2/v2.js?v=1.2.172"></script>
 </body>
 </html>

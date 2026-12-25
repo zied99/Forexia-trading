@@ -6908,6 +6908,55 @@
     renderEvaluation();
   }
   $('evalRobAdjBtn').addEventListener('click', robustAdjust);
+  // ---------- « 🔄 Inverser » : l'inverse de la stratégie sur les mêmes simulations (nouvelles lignes, les originales restent) ----------
+  async function invertShown() {
+    if (checkRunning || batchRunning) return toast('Un calcul est déjà en cours : attendez la fin ou arrêtez-le.', false);
+    const shown = evalFiltered(evalList()).map((x) => x.e).filter((e) => e.strategy && e.config && !e.tag);
+    const sel = shown.filter((e) => barSel.has(e.key)), T = (sel.length ? sel : shown).slice(-60);
+    if (!T.length) return toast('Aucune simulation à inverser.', false);
+    const names = [...new Set(T.map((e) => e.name))];
+    if (names.length > 1) return toast('Les simulations affichées viennent de ' + names.length + ' stratégies : filtrez sur une seule (ou sélectionnez ses barres) pour l\'inverser.', false);
+    const fromBatch = !!evalBatch;
+    const base = T[T.length - 1].strategy, r = F.enhancer.invert(Object.assign({}, base, { name: names[0] })), inv = r.strat;
+    inv.frenchText = F.french.toFrench(inv) || '';
+    const winB = T.filter((e) => e.returnPct > 0).length;
+    if (!confirm('Inverser « ' + names[0] + ' » ?\n\n• Achats ↔ ventes (règles d\'entrée et de sortie échangées)\n• Stop-loss ↔ objectif' + (r.notes.length ? '\n• ' + r.notes.join('\n• ') : '') +
+      '\n\nCrée la stratégie « ' + inv.name + ' » et refait les ' + T.length + ' simulation' + (T.length > 1 ? 's' : '') + ' avec elle, en nouvelles lignes (les originales restent).\n\nÀ savoir : l\'inverse paie aussi le spread, il n\'est donc pas le « miroir » exact des pertes.')) return;
+    pushUndo('Inversion de « ' + names[0] + ' »');
+    saveStrategy(inv, T[T.length - 1].config);
+    logEvent('strategy.inverted', 'Stratégie inversée : ' + names[0] + ' → ' + inv.name, { from: names[0], to: inv.name, notes: r.notes });
+    const before = new Set(evalList().map((e) => e.key)), saved = captureForm();
+    checkRunning = 'upd'; checkStop = false; renderEvaluation();
+    try {
+      for (let k = 0; k < T.length && !checkStop; k++) {
+        const e = T[k], d = datesOf(e);
+        checkCurrentKey = e.key; setRunLabel('Inverse : simulation ' + (k + 1) + ' / ' + T.length);
+        await rerunEntry(e, d.from, d.to, '', false, null, inv);
+        if (!$('evalModal').hidden && evalView === 'charts') renderEvaluation();
+        await new Promise((res) => setTimeout(res, 80));
+      }
+    } finally {
+      checkRunning = ''; checkCurrentKey = ''; setRunLabel('');
+      restoring = true;
+      try { loadStrategy(inv); applyConfig(saved.config); const i = storage.get().findIndex((x) => x.name === inv.name); refreshPresetSelect(i >= 0 ? 'saved:' + i : 'mine'); }
+      finally { restoring = false; }
+    }
+    const N = evalList().filter((e) => !before.has(e.key) && e.name === inv.name), winA = N.filter((e) => e.returnPct > 0).length;
+    const msg = '« ' + inv.name + ' » : ' + winA + ' gagnante' + (winA > 1 ? 's' : '') + ' sur ' + N.length + ' (l\'original : ' + winB + ' sur ' + T.length + ')' + (checkStop ? ' — arrêté avant la fin' : '') + '.';
+    $('presetDesc').textContent = msg + ' Les simulations de l\'inverse sont affichées ; celles de l\'original restent dans « Historique complet ».';
+    // l'original était un batch : l'inverse a le sien (pour comparer, ou en faire un FX)
+    let bTxt = '';
+    if (fromBatch && N.length) {
+      const nb = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: new Date().toISOString(), name: '🔄 ' + inv.name + ' · lot de ' + N.length, entries: N.map((e) => Object.assign({}, e)) };
+      const bl = batchStore.get(); bl.push(nb); batchStore.set(bl); updateBatchCount(); bTxt = ' Batch « ' + nb.name + ' » enregistré.';
+    }
+    $('presetDesc').textContent += bTxt;
+    toast(msg + bTxt, true);
+    evalSelFilter = null; barSel = new Set();
+    setEvalScope('current');
+  }
+  $('evalInvBtn').addEventListener('click', invertShown);
+  $('evalModal').addEventListener('click', (ev) => { if (ev.target.closest('[data-inv]')) invertShown(); });
   /** Rejoue T avec d'autres mèches de minuit (ctx : {runs, maxPips, rows, k}). */
   async function robustRun(T, ctx, onStep) {
     const saved = captureForm();
@@ -7146,7 +7195,8 @@
       '<text x="50" y="63" text-anchor="middle" class="donut-sub">' + (pv ? 'aperçu' : 'de réussite') + '</text></svg>' +
       '<div class="donut-legend"><span><i style="background:var(--up)"></i>' + win + ' gagnante' + (win > 1 ? 's' : '') + '</span><span><i style="background:var(--down)"></i>' + lose + ' perdante' + (lose > 1 ? 's' : '') + '</span>' +
       '<span class="donut-avg">Gain moyen : <b class="' + cls(avg) + '">' + big(avg) + '</b></span>' +
-      (pv ? '<span class="hint donut-before">Avant l\'amélioration : ' + before.rate + ' % de réussite, gain moyen ' + big(before.avg) + '</span>' : '') + '</div></div>';
+      (pv ? '<span class="hint donut-before">Avant l\'amélioration : ' + before.rate + ' % de réussite, gain moyen ' + big(before.avg) + '</span>' : '') +
+      (!pv && n >= 5 && rate <= 35 && avg < 0 && !checkRunning ? '<button type="button" class="ghost small inv-sugg" data-inv title="Presque tout est rouge : tester l\'inverse (acheter quand elle vend, vendre quand elle achète)">🔄 Inverser la stratégie ?</button>' : '') + '</div></div>';
   }
   /** Écart dans le temps entre deux simulations (dates de début rangées dans l'ordre) : moyenne, écart type, extrêmes,
    *  et part des simulations qui chevauchent la suivante. */

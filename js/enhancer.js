@@ -659,5 +659,28 @@
     return { runs: runs, tested: ok.length, positive: pos, robust: ok.length >= 3 && pos * 3 >= ok.length * 2 };
   }
 
-  F.enhancer = { STYLES, adaptToStyle, scaleStrategy, suggest, combine, score, run, customSuggestion, customChange, makeFolds, validateOn, robustness, ORDER, andWith, orWith };
+  /** Inverse une stratégie : on achète quand elle vendait et inversement (entrées et sorties échangées), stop-loss et
+   *  objectif échangés (le stop touché par l'original devient l'objectif de l'inverse). Les protections qui ne se
+   *  retournent pas (stop suiveur, seuil de rentabilité) sont retirées. -> { strat, notes } */
+  function invert(st) {
+    const s = Object.assign({}, st), notes = [];
+    const sw = (a, b) => { const t = s[a]; s[a] = s[b]; s[b] = t; };
+    sw('longEntry', 'shortEntry'); sw('longExit', 'shortExit');
+    sw('stopLossPips', 'takeProfitPips'); sw('stopAtr', 'takeAtr');
+    if (!Number(s.stopLossPips) && !Number(s.stopAtr) && (Number(st.stopLossPips) || Number(st.stopAtr))) {
+      // l'original n'avait pas d'objectif : son miroir n'aurait pas de stop-loss -> on garde le stop d'origine
+      s.stopLossPips = Number(st.stopLossPips) || 0; s.stopAtr = Number(st.stopAtr) || 0;
+      notes.push('L\'original n\'avait pas d\'objectif : l\'inverse garde son stop-loss (' + (s.stopLossPips ? s.stopLossPips + ' pips' : s.stopAtr + ' × ATR') + ') au lieu de n\'en avoir aucun.');
+    }
+    const prot = ['trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr'].filter((k) => Number(s[k]));
+    if (prot.length) { prot.forEach((k) => { s[k] = 0; }); notes.push('Stop suiveur et seuil de rentabilité retirés : ils ne se retournent pas.'); }
+    if (!s.longEntry && s.shortEntry) notes.push('L\'original n\'achetait jamais : l\'inverse ne fait que vendre.');
+    if (s.longEntry && !s.shortEntry) notes.push('L\'original ne vendait jamais : l\'inverse ne fait qu\'acheter.');
+    const nm = String(st.name || 'Ma stratégie');
+    s.name = / \(inversée\)$/.test(nm) ? nm.replace(/ \(inversée\)$/, '') : (nm + ' (inversée)').slice(0, 80);
+    delete s.lastResult; delete s.savedAt; delete s.description;
+    return { strat: s, notes: notes };
+  }
+
+  F.enhancer = { STYLES, invert, adaptToStyle, scaleStrategy, suggest, combine, score, run, customSuggestion, customChange, makeFolds, validateOn, robustness, ORDER, andWith, orWith };
 })(typeof window !== 'undefined' ? window : globalThis);

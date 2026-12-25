@@ -1377,3 +1377,4 @@ div.fx-trk { display: block; }
 .del-list .radio.off { opacity: .55; cursor: default; }
 .del-list .del-all { font-weight: 600; background: var(--panel-2); }
 button.primary.danger, button.primary.danger:hover { background: var(--down); border-color: var(--down); color: #fff; }
+.inv-sugg { margin-top: 6px; border: 1px dashed var(--warn); color: var(--warn); font-weight: 600; }
