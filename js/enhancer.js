@@ -660,18 +660,16 @@
   }
 
   /** Inverse une stratégie : on achète quand elle vendait et inversement (entrées et sorties échangées), stop-loss et
-   *  objectif échangés (le stop touché par l'original devient l'objectif de l'inverse). Les protections qui ne se
-   *  retournent pas (stop suiveur, seuil de rentabilité) sont retirées. -> { strat, notes } */
+   *  objectif échangés (le stop touché par l'original devient l'objectif de l'inverse) : chaque trade est le miroir de
+   *  l'original (mêmes moments, sens opposé). Les protections qui ne se retournent pas (stop suiveur, seuil de
+   *  rentabilité) sont retirées. -> { strat, notes } */
   function invert(st) {
     const s = Object.assign({}, st), notes = [];
     const sw = (a, b) => { const t = s[a]; s[a] = s[b]; s[b] = t; };
     sw('longEntry', 'shortEntry'); sw('longExit', 'shortExit');
     sw('stopLossPips', 'takeProfitPips'); sw('stopAtr', 'takeAtr');
-    if (!Number(s.stopLossPips) && !Number(s.stopAtr) && (Number(st.stopLossPips) || Number(st.stopAtr))) {
-      // l'original n'avait pas d'objectif : son miroir n'aurait pas de stop-loss -> on garde le stop d'origine
-      s.stopLossPips = Number(st.stopLossPips) || 0; s.stopAtr = Number(st.stopAtr) || 0;
-      notes.push('L\'original n\'avait pas d\'objectif : l\'inverse garde son stop-loss (' + (s.stopLossPips ? s.stopLossPips + ' pips' : s.stopAtr + ' × ATR') + ') au lieu de n\'en avoir aucun.');
-    }
+    if (!Number(s.stopLossPips) && !Number(s.stopAtr) && (Number(st.stopLossPips) || Number(st.stopAtr)))
+      notes.push('L\'original n\'avait pas d\'objectif : son miroir exact n\'a pas de stop-loss (seule la perte max du compte protège).');
     const prot = ['trailPips', 'trailAtr', 'breakevenPips', 'breakevenAtr'].filter((k) => Number(s[k]));
     if (prot.length) { prot.forEach((k) => { s[k] = 0; }); notes.push('Stop suiveur et seuil de rentabilité retirés : ils ne se retournent pas.'); }
     if (!s.longEntry && s.shortEntry) notes.push('L\'original n\'achetait jamais : l\'inverse ne fait que vendre.');
