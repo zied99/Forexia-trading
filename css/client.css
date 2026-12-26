@@ -1,4 +1,4 @@
-@import url("planview.css?v=1.2.175");
+@import url("planview.css?v=1.2.176");
 :root {
   --pv-bg: #f5f3ee; --pv-panel: #ffffff; --pv-soft: #f1efe9; --pv-text: #13231f; --pv-muted: #5f6b67; --pv-border: #e4e0d6;
   --pv-accent: #0f6e56; --pv-accent-ink: #ffffff; --pv-accent-ink2: #0f6e56; --pv-accent-soft: #d5ece4;
@@ -195,3 +195,25 @@ button { font: inherit; }
 .cl-cmp th.l { text-align: left; font-weight: 600; }
 .cl-cmp td.cl-best { color: var(--pv-up); font-weight: 700; }
 @media (max-width: 700px) { .cl-filters .cl-field { flex: 1 1 100%; } }
+
+/* catalogue : cartes / tableau */
+.cl-layout { display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--pv-border); border-radius: 99px; background: var(--pv-panel); margin-left: auto; align-self: flex-end; }
+.cl-lay { border: 0; background: none; padding: 6px 12px; border-radius: 99px; font: inherit; font-size: 13px; font-weight: 600; color: var(--pv-muted); cursor: pointer; }
+.cl-lay.on { background: var(--pv-accent, #0f6e55); color: #fff; }
+.cl-lay:focus-visible, .cl-sortbtn:focus-visible { outline: 2px solid var(--pv-accent, #0f6e55); outline-offset: 2px; }
+.cl-grid.is-table { display: block; }
+.cl-plans td { vertical-align: middle; }
+.cl-plans .cl-pname { min-width: 220px; max-width: 360px; }
+.cl-plans .cl-pname .cl-link { text-align: left; text-decoration: none; color: inherit; font-weight: 700; }
+.cl-plans .cl-pname .cl-link:hover { text-decoration: underline; }
+.cl-plans .cl-mine { color: var(--pv-accent-ink2, #0f6e55); font-weight: 600; }
+.cl-plans .cl-big { font-weight: 800; font-size: 16px; }
+.cl-plans .pos { color: var(--pv-up, #0f7a4f); } .cl-plans .neg { color: var(--pv-down, #b42318); }
+.cl-plans .cl-acts { display: flex; flex-wrap: nowrap; gap: 6px; justify-content: flex-end; }
+.cl-plans .pv-btn.small { padding: 6px 12px; font-size: 13px; min-height: 0; width: auto; flex: 0 0 auto; white-space: nowrap; }
+.cl-plans .pv-fav { font-size: 18px; }
+.cl-sortbtn { all: unset; cursor: pointer; text-transform: inherit; letter-spacing: inherit; }
+.cl-sortbtn.on, .cl-sortbtn:hover { color: var(--pv-accent-ink2, #0f6e55); }
+.cl-plans th { white-space: normal; vertical-align: bottom; padding: 10px 8px; }
+.cl-plans td { padding: 10px 8px; }
+.cl-plans th small { display: block; text-transform: none; letter-spacing: 0; font-weight: 500; }

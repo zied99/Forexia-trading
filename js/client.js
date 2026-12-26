@@ -61,7 +61,7 @@
   }
   // réglages d'affichage du client (gardés sur cet appareil) : filtres, tri, favoris, comparaison
   const VKEY = 'forexia.clientView';
-  const V = Object.assign({ budget: '', dur: 'all', risk: 'all', sort: 'gain', favOnly: false, favs: [], cmp: [], fstate: 'all', fsort: 'date', showDone: false },
+  const V = Object.assign({ budget: '', dur: 'all', risk: 'all', sort: 'gain', favOnly: false, favs: [], cmp: [], fstate: 'all', fsort: 'date', showDone: false, layout: 'cards' },
     (() => { try { return JSON.parse(localStorage.getItem(VKEY)) || {}; } catch (e) { return {}; } })());
   const saveV = () => { try { localStorage.setItem(VKEY, JSON.stringify(V)); } catch (e) { /* ignoré */ } };
   const opt = (v, cur, label) => '<option value="' + PV.esc(v) + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + label + '</option>';
@@ -81,16 +81,46 @@
         '<label class="cl-field">Durée<select data-cv="dur">' + opt('all', V.dur, 'Toutes') + opt('s', V.dur, '6 mois ou moins') + opt('m', V.dur, '6 mois à 1 an') + opt('l', V.dur, 'Plus d\'un an') + '</select></label>' +
         '<label class="cl-field">Risque<select data-cv="risk">' + opt('all', V.risk, 'Tous') + opt('2', V.risk, 'Faible (jusqu\'à 2/7)') + opt('4', V.risk, 'Modéré (jusqu\'à 4/7)') + opt('5', V.risk, 'Jusqu\'à 5/7') + '</select></label>' +
         '<label class="cl-field">Trier par<select data-cv="sort">' + opt('gain', V.sort, 'Gain en un an') + opt('risk', V.sort, 'Risque le plus faible') + opt('conf', V.sort, 'Confiance') + opt('min', V.sort, 'Montant minimum') + opt('dur', V.sort, 'Durée la plus courte') + '</select></label>' +
-        '<label class="cl-check"><input type="checkbox" data-cv="favOnly"' + (V.favOnly ? ' checked' : '') + '> ★ Mes favoris</label>';
-    } else $('clPlansBar').innerHTML = '';
+        '<label class="cl-check"><input type="checkbox" data-cv="favOnly"' + (V.favOnly ? ' checked' : '') + '> ★ Mes favoris</label>' + layoutHtml();
+    } else $('clPlansBar').innerHTML = plans.length ? layoutHtml() : '';
     const L = shownPlans();
     $('clGrid').innerHTML = !plans.length ? '<div class="cl-empty"><b>Aucun plan disponible pour le moment.</b><br>' + (PREVIEW ? 'Dans Forexia, ouvrez « 💼 FX » et cliquez « ⭐ Mettre en avant » sur un FX.' : 'Revenez bientôt : de nouveaux plans seront proposés.') + '</div>'
       : !L.length ? '<div class="cl-empty"><b>Aucun plan ne correspond à vos critères.</b><br><button type="button" class="cl-link" id="clResetF">Effacer les filtres</button></div>'
+      : V.layout === 'table' ? plansTableHtml(L, chosen)
       : L.map((p) => PV.summaryHtml(p, { chosen: !PREVIEW && chosen.has(p.fxId), fav: V.favs.includes(p.fxId), cmp: plans.length > 1 ? V.cmp.includes(p.fxId) : null })).join('');
+    $('clGrid').classList.toggle('is-table', V.layout === 'table' && L.length > 0);
     const n = V.cmp.length;
     $('clCmpBar').hidden = !n;
     $('clCmpBar').innerHTML = n ? '<span>' + n + ' plan(s) à comparer' + (n < 2 ? ' : cochez-en un autre' : '') + '</span><button type="button" class="cl-primary small" id="clCmpGo"' + (n < 2 ? ' disabled' : '') + '>Comparer</button><button type="button" class="cl-ghost small" id="clCmpClear">Vider</button>' : '';
   }
+  /** Affichage du catalogue : cartes ou tableau (gardé sur cet appareil). */
+  function layoutHtml() {
+    const b = (v, l, t) => '<button type="button" class="cl-lay' + (V.layout === v ? ' on' : '') + '" data-cl-layout="' + v + '" aria-pressed="' + (V.layout === v) + '" title="' + t + '">' + l + '</button>';
+    return '<div class="cl-layout" role="group" aria-label="Affichage">' + b('cards', '🗂 Cartes', 'Une carte par plan') + b('table', '📋 Tableau', 'Tous les plans dans un tableau') + '</div>';
+  }
+  /** Vue tableau : une ligne par plan ; un clic sur un en-tête trie (mêmes tris que « Trier par »). */
+  function plansTableHtml(L, chosen) {
+    const th = (label, key, l) => '<th' + (l ? ' class="l"' : '') + ' scope="col">' + (key ? '<button type="button" class="cl-sortbtn' + (V.sort === key ? ' on' : '') + '" data-cl-sort="' + key + '">' + label + (V.sort === key ? ' ▾' : '') + '</button>' : label) + '</th>';
+    const cmp = plans.length > 1;
+    return '<div class="cl-table-wrap"><table class="cl-table cl-plans"><thead><tr>' + th('', '', true) + th('Plan', '', true) + th('Dès', 'min') + th('Durée', 'dur') +
+      th('En 1 an <small>le plus souvent</small>', 'gain') + th('En 1 an <small>année difficile</small>') + th('Risque', 'risk') + th('Confiance', 'conf') + th('Retraits') + (cmp ? th('Comparer') : '') + th('', '') + '</tr></thead><tbody>' +
+      L.map((p) => { const fav = V.favs.includes(p.fxId), mine = !PREVIEW && chosen.has(p.fxId);
+        return '<tr>' +
+          '<td class="l"><button type="button" class="pv-fav' + (fav ? ' on' : '') + '" data-pv-fav="' + PV.esc(p.fxId) + '" aria-pressed="' + fav + '" title="' + (fav ? 'Retirer des favoris' : 'Ajouter aux favoris') + '">' + (fav ? '★' : '☆') + '</button></td>' +
+          '<td class="l cl-pname"><button type="button" class="cl-link" data-pv-open="' + PV.esc(p.fxId) + '">' + PV.esc(p.title) + '</button>' + (mine ? '<small class="cl-mine">✓ Dans votre portefeuille</small>' : '') + '</td>' +
+          '<td>' + PV.money.format(p.minCapital) + '</td><td>' + PV.months(p.recoMonths) + '</td>' +
+          '<td class="cl-big ' + (p.oneYear.usual >= 0 ? 'pos' : 'neg') + '">' + PV.gainPct(p.oneYear.usual) + '</td>' +
+          '<td>' + (p.oneYear.bad != null ? PV.gainPct(p.oneYear.bad) : '—') + '</td>' +
+          '<td>' + p.risk.note + '/7</td><td>' + p.confidence.score + ' %</td>' +
+          '<td>' + (p.withdrawal && p.withdrawal.possible ? 'oui' : 'non') + '</td>' +
+          (cmp ? '<td><input type="checkbox" data-pv-cmp="' + PV.esc(p.fxId) + '"' + (V.cmp.includes(p.fxId) ? ' checked' : '') + ' aria-label="Comparer ' + PV.esc(p.title) + '"></td>' : '') +
+          '<td><div class="cl-acts"><button type="button" class="pv-btn ghost small" data-pv-open="' + PV.esc(p.fxId) + '">Détail</button><button type="button" class="pv-btn small" data-pv-choose="' + PV.esc(p.fxId) + '">Choisir</button></div></td></tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  $('clPlansBar').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-cl-layout]'); if (!b) return;
+    V.layout = b.dataset.clLayout; saveV(); renderPlans();
+  });
   function openCompare() {
     const L = V.cmp.map((id) => plans.find((p) => p.fxId === id)).filter(Boolean);
     if (L.length < 2) return;
@@ -417,6 +447,8 @@
   $('clDetailBody').addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.dataset && ev.target.dataset.pvAmount) ev.target.blur(); });
   $('clDetail').addEventListener('click', (ev) => { if (ev.target.closest('[data-close]')) closeDetail(); });
   function onChoose(ev) {
+    const so = ev.target.closest('[data-cl-sort]');
+    if (so) { V.sort = so.dataset.clSort; saveV(); return renderPlans(); }
     if (ev.target.id === 'clResetF') { Object.assign(V, { budget: '', dur: 'all', risk: 'all', favOnly: false }); saveV(); return renderPlans(); }
     const fv = ev.target.closest('[data-pv-fav]');
     if (fv) { const id = fv.dataset.pvFav; V.favs = V.favs.includes(id) ? V.favs.filter((x) => x !== id) : V.favs.concat(id); saveV(); return renderPlans(); }

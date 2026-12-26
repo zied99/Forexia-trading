@@ -4444,6 +4444,7 @@
       td(fxWhen(fx.createdAt) + '<small>' + fxByTxt(fx.by) + '</small>') +
       td('<span class="fxt-acts"><button type="button" class="ghost small" data-fx-open="' + esc(fx.id) + '" title="Ouvrir la carte">🗂</button>' +
         (fx.strategy.data ? '<button type="button" class="ghost small" data-fx-load="' + esc(fx.id) + '" title="Voir les simulations">📂</button><button type="button" class="ghost small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'EA (.mq5)">⬇</button>' : '') +
+        (fx.v === 2 ? '<button type="button" class="' + (fx.publicPlan ? 'primary' : 'ghost') + ' small" data-fx-pub="' + esc(fx.id) + '" title="' + (fx.publicPlan ? 'Publié sur la page client : modifier ou retirer' : 'Publier ce FX comme plan d\'investissement sur la page client') + '">⭐</button>' : '') +
         '<button type="button" class="ghost small" data-fx-arch="' + esc(fx.id) + '" title="' + (fx.archived ? 'Désarchiver' : 'Archiver') + '">' + (fx.archived ? '📤' : '🗄') + '</button>' +
         '<button type="button" class="ghost small" data-fx-del="' + esc(fx.id) + '" title="Supprimer ce FX" aria-label="Supprimer">🗑</button></span>') + '</tr>').join('') + '</tbody></table></div>';
   }

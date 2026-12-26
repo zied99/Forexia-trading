@@ -1317,10 +1317,12 @@ module.exports = function fxTools(ctx) {
     },
     {
       name: 'requalify_fx',
-      description: '« 🎯 Requalifier » un FX : retrouve ses simulations (son batch ou ses clés), refait sur la source de référence (serveur du compte réel, défaut FxPro-MT5, MT5 en lecture seule) celles faites ailleurs (adjust_batch), teste leur robustesse aux mèches de minuit (robustness), puis recalcule le FX avec sa mécanique de retrait. Le FX garde son id, son nom, sa mise en avant et son suiveur ; avant / après dans requal. Un FX publié n\'est pas renvoyé au client (l\'utilisateur republie depuis la page) ; relancer fx_tracker ensuite.',
-      inputSchema: obj({ id: { type: 'string' }, server: { type: 'string', description: 'serveur de référence (défaut FxPro-MT5)' } }, ['id']),
+      description: '« 🎯 Requalifier » un FX : retrouve ses simulations (son batch ou ses clés), refait sur la source de référence (serveur du compte réel, défaut FxPro-MT5, MT5 en lecture seule) celles faites ailleurs (adjust_batch), teste leur robustesse aux mèches de minuit (robustness), puis recalcule le FX avec sa mécanique de retrait. Le FX garde son id, son nom, sa mise en avant et son suiveur ; avant / après dans requal. Tout seul, de bout en bout : récupère d\'abord le FX dans la page s\'il n\'est pas chez l\'agent (forexia_sync pull), puis après le calcul lance le suiveur (fx_tracker, track=false pour ne pas le faire) et renvoie le FX à la page (forexia_sync push, sync=false pour ne pas le faire). Un FX publié n\'est pas renvoyé au client (l\'utilisateur republie depuis la page, « ⭐ »).',
+      inputSchema: obj({ id: { type: 'string' }, server: { type: 'string', description: 'serveur de référence (défaut FxPro-MT5)' }, track: { type: 'boolean', description: 'lancer le suiveur après (défaut oui)' }, sync: { type: 'boolean', description: 'renvoyer le FX à la page après (défaut oui)' } }, ['id']),
       handler: async (a) => {
-        const ref = a.server || 'FxPro-MT5', fx0 = getFx(a.id);
+        const ref = a.server || 'FxPro-MT5';
+        if (!fxs.get().some((x) => x.id === a.id || x.name === a.id)) { try { await callTool('forexia_sync', { direction: 'pull' }); } catch (e) { /* passerelle absente : getFx dira que le FX est introuvable */ } }
+        const fx0 = getFx(a.id);
         if (!fx0.strategy || !fx0.strategy.data) fail('Ce FX n\'a pas gardé sa stratégie.');
         let b = fx0.batch && batches.get().find((x) => x.id === fx0.batch);
         if (!b) {
@@ -1347,8 +1349,13 @@ module.exports = function fxTools(ctx) {
         nfx.requal = { at: now, server: ref, n: L.length, adjusted: adj.adjusted || 0, failed: (adj.failed || []).length, before: sum(fx0), after: sum(nfx), robust: { score: rob.score, level: lvl, n: rob.simulations, flips: rob.signFlips, medWorst: rob.medianWorstPct } };
         nfx.adjust = { at: now, server: ref };
         const l = fxs.get(), i = l.findIndex((x) => x.id === fx0.id); l[i] = nfx; fxs.set(l);
-        return { fx: nfx.name, id: nfx.id, server: ref, adjusted: adj.adjusted || 0, before: nfx.requal.before, after: nfx.requal.after, robustness: { score: rob.score, verdict: rob.verdict, signFlips: rob.signFlips, fragile: rob.fragile.slice(0, 5) },
-          published: !!fx0.publicPlan, hint: (fx0.publicPlan ? 'FX publié : sa fiche client garde les anciens chiffres tant que l\'utilisateur ne republie pas. ' : '') + 'Relancer fx_tracker sur ce FX. forexia_sync pour l\'envoyer à la page.' };
+        let tracker = null, synced = null;
+        if (a.track !== false) { try { const t = await callTool('fx_tracker', { ids: [nfx.id] }); tracker = (t && (t.results || t.fx || t)) || null; } catch (e) { tracker = { error: e.message || String(e) }; } }
+        if (a.sync !== false) { try { await callTool('forexia_sync', { direction: 'push' }); synced = true; } catch (e) { synced = 'non envoyé : ' + (e.message || String(e)); } }
+        const minR = robMin(), robOk = rob.score == null || rob.score >= minR;
+        return { fx: nfx.name, id: nfx.id, server: ref, adjusted: adj.adjusted || 0, before: nfx.requal.before, after: nfx.requal.after, robustness: { score: rob.score, verdict: rob.verdict, minRobust: minR, blocking: robBlock(), signFlips: rob.signFlips, fragile: rob.fragile.slice(0, 5) },
+          tracker: tracker, syncedToPage: synced, published: !!fx0.publicPlan,
+          hint: (robOk ? '' : 'Robustesse sous le seuil (' + minR + ' %) : robust_adjust sur le batch ' + b.id + ', puis requalifier à nouveau. ') + (fx0.publicPlan ? 'FX publié : sa fiche client garde les anciens chiffres tant que l\'utilisateur ne republie pas (« ⭐ » dans la page).' : '') };
       },
     },
     {
