@@ -62,6 +62,9 @@
     const A = T.atrSeries(bars, strategy), pause = T.makePause(strategy), news = T.makeNews(s.news);
     const commission = s.commissionPerLot || 0;
     const span = (i) => (i + 1 < n ? bars[i + 1].t - bars[i].t : i > 0 ? bars[i].t - bars[i - 1].t : 86400);
+    // Fin de la dernière bougie : début + durée d'une bougie (plus petit écart entre les dernières bougies, un week-end ne
+    // compte pas). Le détail fin (M1…) envoyé peut dépasser la période : il ne doit jamais être lu au-delà.
+    const lastEnd = (() => { let d = Infinity; for (let i = Math.max(1, n - 10); i < n; i++) d = Math.min(d, bars[i].t - bars[i - 1].t); return bars[n - 1].t + (Number.isFinite(d) && d > 0 ? d : 86400); })();
     const sub = broker.sub && broker.sub.length ? broker.sub : null;
     const notes = new Set();
     const diag = { signals: 0, paused: 0, newsBlocked: 0, spreadDelayed: 0, spreadMissed: 0, lotsTooSmall: 0, orderFailed: 0 };
@@ -175,7 +178,7 @@
 
     function halt(i) { if (!halted) { halted = { date: bars[i].date, value: balance + wd.taken() }; pending = null; } }
     for (let i = start; i < n; i++) {
-      const bar = bars[i], tNext = i + 1 < n ? bars[i + 1].t : Infinity;
+      const bar = bars[i], tNext = i + 1 < n ? bars[i + 1].t : lastEnd; // jamais de bougies fines après la période
       const subs = [];
       if (sub) {
         while (subIdx < sub.length && sub[subIdx].t < bar.t) subIdx++;

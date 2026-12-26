@@ -725,6 +725,17 @@ test('Courtier : bougies fines -> ordre stop / objectif selon le déroulé réel
   eq(BK.runBrokerBacktest(D1, strat, set, { spec, sub: H1 }).trades[0].reason, 'Take-profit');
 });
 
+test('Courtier : la dernière bougie ne lit pas les bougies fines après la période', () => {
+  const D1 = [0, 1, 2].map((i) => ({ date: '2024-01-0' + (i + 1), t: Date.UTC(2024, 0, 1 + i) / 1000, open: 1.1, high: 1.1, low: 1.1, close: 1.1, spread: 0 }));
+  const fin = (t, price) => ({ t: t, open: price, high: price, low: price, close: price, spread: 0 });
+  const end = D1[2].t + 86400, dans = [fin(D1[2].t, 1.1), fin(end - 3600, 1.1)];
+  const apres = [fin(end, 1.05), fin(end + 30 * 86400, 1.05)]; // la chute vient après la fin de la période
+  const spec = Object.assign({}, idealSpec, { volumeMin: 0.01, volumeStep: 0.01, swapMode: 1, swapLong: -10, swapShort: 2, swapRollover3days: 3 });
+  const set = { capital: 10000, leverage: 100, sizing: 'fixed', fixedLots: 1, maxLots: 5, maxSpreadPips: 0, startIndex: 1 };
+  const strat = { longEntry: 'CLOSE > 0', stopLossPips: 20 };
+  const a = BK.runBrokerBacktest(D1, strat, set, { spec, sub: dans }), b = BK.runBrokerBacktest(D1, strat, set, { spec, sub: dans.concat(apres) });
+  eq(b.trades[0].reason, 'Fin de période'); near(b.trades[0].swap, 0, 1e-12); near(b.trades[0].pnl, a.trades[0].pnl, 1e-12);
+});
 test('Courtier : spread trop large à minuit -> ordre reporté (comme l\'EA), ou non exécuté', () => {
   const D1 = [0, 1, 2].map((i) => ({ date: '2024-01-0' + (i + 1), t: Date.UTC(2024, 0, 1 + i) / 1000, open: 1.1, high: 1.1, low: 1.1, close: 1.1, spread: 10 }));
   const sub = (spreads) => spreads.map((x, k) => ({ t: D1[2].t + k * 900, open: 1.1 + k * 0.0001, high: 1.1 + k * 0.0001, low: 1.1 + k * 0.0001, close: 1.1 + k * 0.0001, spread: x }));
