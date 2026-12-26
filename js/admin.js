@@ -398,7 +398,16 @@
 /** Statut de survie (indice) : 🟢 vivante 70-100, 🟠 fragile 40-70, 🔴 en train de mourir sous 40. */
   const trkSurv = (k) => { const i = Number(k && k.index); return !Number.isFinite(i) ? null : i >= 70 ? { cls: 'alive', icon: '🟢', label: 'Vivante', txt: 'elle fait encore ce qu\'elle faisait dans son socle' } : i >= 40 ? { cls: 'fragile', icon: '🟠', label: 'Fragile', txt: 'elle s\'écarte de son socle : à surveiller' } : { cls: 'dying', icon: '🔴', label: 'En train de mourir', txt: 'elle ne fait plus ce qu\'elle faisait dans son socle' }; };
   const TRK_MEANING = { ok: 'La stratégie se comporte comme dans son socle : rien à faire.', watch: 'La stratégie commence à s\'écarter de son socle : à surveiller, pas encore d\'action.', alert: 'Écart net avec le socle : envisager de retirer la mise en avant.', stop: 'La stratégie ne marche plus comme dans son socle : arrêt conseillé.' };
+  /** Robustesse du plan (mèches de minuit, mesurée par « 🎯 Requalifier » dans Forexia) : statut du suiveur, sinon fiche publiée. */
+  function robBadge(r) {
+    const st = planStatus[r.id], d = r.data || {}, x = (st && st.robust) || d.robustness;
+    if (!x || x.score == null) return '<span class="ad-badge">⚪ non mesurée</span><small>Forexia : « 🎯 Requalifier » le FX</small>';
+    const min = Number(x.min) || 70, cls = x.score >= min ? 'ok' : x.score >= min - 20 ? 'warn' : 'bad';
+    return '<span class="ad-badge ' + cls + '" title="Part des simulations dont le résultat tient quand les mèches de minuit changent (démo / réel, courtiers). Seuil de publication : ' + min + ' %.">🧪 ' + x.score + ' %</span>' +
+      '<small>' + (x.score >= min ? 'au-dessus du seuil (' + min + ' %)' : 'sous le seuil (' + min + ' %) : plan sensible aux mèches de minuit') + (x.at ? ' · ' + fdate(x.at) : '') + '</small>';
+  }
   function trackerBadge(k) {
+    if (k && !k.at && !k.error) k = null; // seulement la robustesse envoyée : pas encore de contrôle du suiveur
     if (!k) return '<span class="ad-badge">⚪ Non contrôlé</span><small>État inconnu : bouton « 🩺 Contrôler » (exécuteur du PC de simulation, onglet 🩺 Suiveur) ou, dans Forexia, fenêtre FX « 🩺 Contrôler les FX mis en avant »</small>';
     if (k.error) return '<span class="ad-badge warn">contrôle impossible</span><small>' + esc(k.error) + '</small>';
     if (!k.ready) return '<span class="ad-badge">pas encore jugé</span>';
@@ -441,6 +450,10 @@
       'Décisions : <b>Retirer la mise en avant</b> (plus proposé aux clients, les plans en cours continuent), <b>Arrêter les plans en cours</b> (EA retiré, positions fermées), <b>Supprimer</b> (plan et EA effacés ; pour le remettre, republiez le FX avec ⭐).</p></div>';
     if (plansErr) h += '<p class="cl-warn">' + esc(plansErr) + '</p>';
     if (planStatusErr) h += '<p class="cl-warn">Suiveur : ' + esc(planStatusErr) + '</p>';
+    { const robOf = (r) => (planStatus[r.id] && planStatus[r.id].robust) || (r.data || {}).robustness;
+      const low = (myPlans || []).filter((r) => r.published && robOf(r) && robOf(r).score != null && robOf(r).score < (Number(robOf(r).min) || 70)), none = (myPlans || []).filter((r) => r.published && !(robOf(r) && robOf(r).score != null));
+      if (low.length) h += '<p class="cl-warn">🧪 ' + low.length + ' plan(s) mis en avant sous le seuil de robustesse : ' + low.map((r) => '« ' + esc((r.data || {}).title || r.id) + ' » (' + robOf(r).score + ' %)').join(', ') + '. Résultats sensibles aux mèches de minuit : à ajuster dans Forexia (« 🧪 Ajuster avec la robustesse », puis « 🎯 Requalifier » et republier).</p>';
+      if (none.length) h += '<p class="ad-note">⚪ ' + none.length + ' plan(s) mis en avant sans robustesse mesurée : « 🎯 Requalifier » dans Forexia (l\'info arrive ici après la requalification ou un contrôle du suiveur).</p>'; }
     if (!myPlans.length) return void ($('adPlans').innerHTML = h + '<p class="ad-empty">Aucun plan publié.</p>');
     const surv = (r) => { const k = planStatus[r.id]; if (!k || k.error || !k.ready) return 'none'; return Number(k.index) >= 70 ? 'alive' : Number(k.index) >= 40 ? 'fragile' : 'dying'; };
     const q = V.pq.trim().toLowerCase();
@@ -464,13 +477,13 @@
       '<label class="cl-field">Trier<select data-vp="psort">' + opt('date', V.psort, 'Publication récente') + opt('name', V.psort, 'Nom') + opt('active', V.psort, 'Plans activés') + opt('index', V.psort, 'Indice du suiveur (le plus bas d\'abord)') + '</select></label></div>';
     h += '<div class="ad-sub"><h3>' + (list.length === myPlans.length ? myPlans.length + ' plan(s)' : list.length + ' plan(s) sur ' + myPlans.length) + '</h3><div class="ad-ctl"><button type="button" class="cl-ghost small" id="trkRunPlans">🩺 Contrôler tous les plans mis en avant</button><button type="button" class="cl-ghost small ad-danger" id="adPlansAll">Tout retirer</button></div></div>';
     if (!list.length) return void ($('adPlans').innerHTML = h + '<p class="ad-empty">Aucun plan ne correspond aux filtres.</p>');
-    h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan</th><th>Publié le</th><th class="l">EA pour l\'agent</th><th>Dès</th><th>Plans activés</th><th class="l">État de la stratégie (suiveur)</th><th></th></tr></thead><tbody>' +
+    h += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Plan</th><th>Publié le</th><th class="l">EA pour l\'agent</th><th>Dès</th><th>Plans activés</th><th class="l">Robustesse</th><th class="l">État de la stratégie (suiveur)</th><th></th></tr></thead><tbody>' +
       list.map((r) => {
         const d = r.data || {}, ea = planEas.find((x) => x.plan_id === r.id), n = live(r.id).length;
         return '<tr><td class="l"><b>' + esc(d.title || r.id) + '</b><small>' + esc(r.id) + (r.published ? '' : ' · <b>plus mis en avant</b>') + '</small></td><td>' + fdate(r.updated_at) + '</td>' +
           '<td class="l">' + (ea ? '<span class="ad-badge ok">Présent</span><small>' + esc(ea.fileName || '') + ' · ' + fdate(ea.updated_at) + '</small>' : '<span class="ad-badge warn">Absent</span><small>publié avant l\'étape 2 : à republier</small>') + '</td>' +
           '<td>' + (d.minCapital ? cur(d.minCapital, 'EUR') : '—') + '</td><td>' + (n ? '<b>' + n + '</b>' : '0') + '</td>' +
-          '<td class="l">' + trackerBadge(planStatus[r.id]) + '</td><td>' + planActsHtml(r.id) + '</td></tr>';
+          '<td class="l">' + robBadge(r) + '</td><td class="l">' + trackerBadge(planStatus[r.id]) + '</td><td>' + planActsHtml(r.id) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     $('adPlans').innerHTML = h;
   }

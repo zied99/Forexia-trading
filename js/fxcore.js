@@ -442,6 +442,8 @@
       risk: { note: fx.riskNote, text: RISK_TXT[fx.riskNote] || '', worstEnd: r1(q('b', 0)), badEnd: r1(q('b', 0.1)), usualDip: r1(fx.drawdown ? fx.drawdown.med : null), worstDip: r1(fx.drawdown ? fx.drawdown.max : null) },
       confidence: { score: conf.score, periods: fx.n, won: sol.eraWin, of: sol.eras, unit: sol.unit || 'époque', years: fx.years, synthetic: !!sol.synthetic },
       reinvestMonths: reinvestOf(fx).months, reinvestFrom: reinvestOf(fx).from,
+      // robustesse aux mèches de minuit (mesurée à la requalification) : part des simulations qui tiennent
+      robustness: fx.requal && fx.requal.robust && fx.requal.robust.score != null ? { score: fx.requal.robust.score, n: fx.requal.robust.n || null, at: fx.requal.at || null } : null,
     };
   }
 

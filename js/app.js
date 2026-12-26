@@ -4203,6 +4203,14 @@
   /** Qui a fait le FX et quand : « par l'agent IA » (serveur MCP, fx.by = 'agent') ou par l'utilisateur dans la page. */
   const fxWhen = (d) => { const t = Date.parse(d); return Number.isFinite(t) ? new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—'; };
   const fxByTxt = (by) => (by === 'agent' ? '🤖 l\'agent IA' : '👤 vous');
+  /** Robustesse d'un FX (mèches de minuit, mesurée par « 🎯 Requalifier ») : { score, min, cls, txt }. */
+  function fxRob(fx) {
+    const r = fx && fx.requal && fx.requal.robust, min = robMin();
+    if (!r || r.score == null) return { score: null, min: min, cls: 'none', txt: 'Robustesse jamais mesurée : « 🎯 Requalifier » la mesure (passerelle MT5).' };
+    return { score: r.score, min: min, cls: r.score >= min ? 'ok' : r.score >= min - 20 ? 'warn' : 'bad',
+      txt: 'Robustesse ' + r.score + ' % (seuil ' + min + ' %) : part des simulations dont le résultat tient quand les mèches de minuit changent (démo / réel, courtiers). Mesurée le ' + (fx.requal.at ? new Date(fx.requal.at).toLocaleDateString('fr-FR') : '—') + (r.n ? ' sur ' + r.n + ' simulations' : '') + '.' };
+  }
+  const fxRobTag = (fx) => { const r = fxRob(fx); return '<span class="fx-robtag ' + r.cls + '" title="' + esc(r.txt) + '">🧪 Robustesse ' + (r.score == null ? 'non mesurée' : r.score + ' %') + '</span>'; };
   function fxOriginHtml(fx) {
     const pp = fx.publicPlan;
     return '<p class="fx-origin">🗓 Créé le <b>' + fxWhen(fx.createdAt) + '</b> par <b>' + fxByTxt(fx.by) + '</b>' +
@@ -4222,7 +4230,7 @@
     const tipSol = 'Solidité ' + sol.score + '/100 : simulations ' + Math.round(sol.parts.simulations) + '/30, années couvertes ' + Math.round(sol.parts.annees) + '/25, époques ' + Math.round(sol.parts.epoques) + '/20, régularité ' + Math.round(sol.parts.regularite) + '/15, données réelles ' + Math.round(sol.parts.donnees) + '/10.';
     return '<article class="fx-card fx2" data-fx="' + esc(fx.id) + '">' +
       '<header><textarea class="fx-name" rows="2" data-fx-name="' + esc(fx.id) + '" aria-label="Nom du FX" title="Cliquez pour modifier le nom" spellcheck="false">' + esc(fx.name) + '</textarea><span class="fx-badge">FX</span></header>' +
-      '<p class="fx-idline">' + (fxIsPub(fx) ? '<span class="fx-pubtag" title="Visible sur la page client (admin : Plans publiés)">⭐ Publié chez le client</span>' : fx.publicPlan ? '<span class="fx-pubtag off" title="Mis en avant ici, mais retiré ou plus proposé sur la page client">⭐ plus proposé au client</span>' : '') + '<small>id ' + esc(fx.id) + '</small></p>' + fxOriginHtml(fx) +
+      '<p class="fx-idline">' + (fxIsPub(fx) ? '<span class="fx-pubtag" title="Visible sur la page client (admin : Plans publiés)">⭐ Publié chez le client</span>' : fx.publicPlan ? '<span class="fx-pubtag off" title="Mis en avant ici, mais retiré ou plus proposé sur la page client">⭐ plus proposé au client</span>' : '') + fxRobTag(fx) + '<small>id ' + esc(fx.id) + '</small></p>' + fxOriginHtml(fx) +
       (sol.synthetic ? '<p class="fx-warn">⚠ Construit sur des données simulées : à refaire avec les cours réels (MT5) avant de le présenter à un client.</p>' : '') +
       '<p class="fx-principle"><b>Le principe :</b> ' + esc(fx.principle) + ' <small>(' + esc(fx.strategy.name) + ' · ' + esc(fx.strategy.pair) + ')</small></p>' + fxRqLine(fx) + fxTrackHtml(fx) +
       '<div class="fx-kfs">' + '<div class="fx-kf fx-invest"><span>Capital investi</span><label class="fx-inv"><input type="number" inputmode="numeric" data-fx-invest="' + esc(fx.id) + '" min="' + Math.ceil(fx.capital) + '" step="' + fxStep(fx.capital) + '" value="' + Math.round(FX_BASE) + '" aria-label="Capital investi (minimum ' + money0.format(fx.capital) + ')"><b>€</b></label><small>minimum ' + money0.format(fx.capital) + ' · modifiable</small></div>' + kf('Durée recommandée', durTxt2(fx.duration.reco), 'testé de ' + durTxt2(fx.duration.min) + ' à ' + durTxt2(fx.duration.max)) +
@@ -4306,7 +4314,7 @@
     if (!pubFx) return;
     { const r = pubRobust(fxList().find((x) => x.id === pubFx.id)); if (!r.ok) return toast('Publication bloquée. ' + r.txt, false); if (!r.good && !confirm(r.txt + '\n\nPublier quand même ?')) return; }
     const l = fxList(), fx = l.find((x) => x.id === pubFx.id), o = pubOpts();
-    fx.publishOpt = o; fx.publicPlan = Object.assign(F.fxcore.fxPublic(fx, o), { by: 'user' }); setFxList(l);
+    fx.publishOpt = o; fx.publicPlan = Object.assign(F.fxcore.fxPublic(fx, o), { by: 'user' }); if (fx.publicPlan.robustness) fx.publicPlan.robustness.min = robMin(); setFxList(l);
     let where = 'l\'aperçu de ce navigateur';
     let eaNote = '';
     if (cloudOn()) {
@@ -4422,10 +4430,10 @@
       wd: wdNone(w) ? 'Sans retrait' : v2 ? fxMethodLabel(w) : (fx.withdraw && fx.withdraw.desc) || '—',
       trk: sv ? sv.icon + ' ' + sv.label : fx.tracker ? (fx.tracker.error ? '⚠ erreur' : '⚪ pas jugée') : '⚪ non contrôlée', trkN: sv ? Number(fx.tracker.index) : -1,
       pub: fxIsPub(fx) ? 2 : fx.publicPlan ? 1 : 0, at: Date.parse(fx.createdAt) || 0, by: fx.by === 'agent' ? 'agent' : 'user',
-      pubAt: fx.publicPlan && Date.parse(fx.publicPlan.publishedAt) || 0,
+      pubAt: fx.publicPlan && Date.parse(fx.publicPlan.publishedAt) || 0, rob: fxRob(fx).score == null ? -1 : fxRob(fx).score,
     };
   }
-  const FXT_COLS = [['name', 'FX'], ['pair', 'Paire'], ['capital', 'Capital'], ['months', 'Durée'], ['win', 'Réussite'], ['back', 'Récupéré (médian)'], ['risk', 'Risque'], ['conf', 'Confiance'], ['wd', 'Retrait'], ['trkN', 'Suiveur'], ['pub', 'Client'], ['at', 'Créé le / par']];
+  const FXT_COLS = [['name', 'FX'], ['pair', 'Paire'], ['capital', 'Capital'], ['months', 'Durée'], ['win', 'Réussite'], ['back', 'Récupéré (médian)'], ['risk', 'Risque'], ['conf', 'Confiance'], ['rob', 'Robustesse'], ['wd', 'Retrait'], ['trkN', 'Suiveur'], ['pub', 'Client'], ['at', 'Créé le / par']];
   function fxTableHtml(L) {
     let R = L.map((fx) => ({ fx: fx, r: fxRow(fx) }));
     if (fxT.col) R.sort((a, b) => { const x = a.r[fxT.col], y = b.r[fxT.col]; return (typeof x === 'string' ? String(x).localeCompare(String(y), 'fr') : (Number.isFinite(x) ? x : -1e9) - (Number.isFinite(y) ? y : -1e9)) * fxT.dir; });
@@ -4438,7 +4446,7 @@
       td(money0.format(r.capital), 'num') + td(r.months ? r.months + ' mois' : '—', 'num') +
       td('<b class="' + (r.win >= 50 ? 'pos' : 'neg') + '">' + Math.round(r.win) + ' %</b>', 'num') +
       td(Number.isFinite(r.back) ? '<b class="' + (r.back >= 100 ? 'pos' : 'neg') + '">' + Math.round(r.back) + ' %</b><small>du capital</small>' : '—', 'num') +
-      td('<span class="fx-risk ' + (r.risk <= 3 ? 'low' : r.risk <= 5 ? 'mid' : 'high') + '">' + r.risk + '/7</span>', 'num') + td('<b>' + r.conf + '</b>/100', 'num') + td(esc(r.wd)) +
+      td('<span class="fx-risk ' + (r.risk <= 3 ? 'low' : r.risk <= 5 ? 'mid' : 'high') + '">' + r.risk + '/7</span>', 'num') + td('<b>' + r.conf + '</b>/100', 'num') + (() => { const rb = fxRob(fx); return td('<span class="fx-robtag ' + rb.cls + '" title="' + esc(rb.txt) + '">' + (rb.score == null ? '—' : rb.score + ' %') + '</span>', 'num'); })() + td(esc(r.wd)) +
       td(esc(r.trk) + (r.trkN >= 0 ? '<small>indice ' + r.trkN + '</small>' : ''), 'fxt-trk ' + (fxTrkKey(fx))) +
       td(r.pub === 2 ? '<span class="fx-pubtag">⭐ publié</span>' + (r.pubAt ? '<small>' + fxWhen(fx.publicPlan.publishedAt) + '</small>' : '') : r.pub ? '<span class="fx-pubtag off">plus proposé</span>' : '—') +
       td(fxWhen(fx.createdAt) + '<small>' + fxByTxt(fx.by) + '</small>') +
@@ -4539,10 +4547,11 @@
     let sent = {}; try { sent = JSON.parse(localStorage.getItem(TRK_SENT)) || {}; } catch (e) { /* ignoré */ }
     let ch = false;
     for (const fx of fxList()) {
-      if (!fxIsPub(fx) || !fx.tracker || !fx.tracker.at) continue; // contrôle impossible envoyé aussi : l'admin en voit la raison
-      const prev = sent[fx.id];
-      if (prev && prev.at >= fx.tracker.at) continue;
-      const memo = { at: fx.tracker.at, level: fx.tracker.level };
+      const rqAt = (fx.requal && fx.requal.robust && fx.requal.at) || '';
+      if (!fxIsPub(fx) || ((!fx.tracker || !fx.tracker.at) && !rqAt)) continue; // contrôle impossible envoyé aussi : l'admin en voit la raison
+      const prev = sent[fx.id], tAt = (fx.tracker && fx.tracker.at) || '';
+      if (prev && prev.at >= tAt && (prev.rob || '') === rqAt) continue;
+      const memo = { at: tAt, level: fx.tracker && fx.tracker.level, rob: rqAt };
       // mémorisé seulement si l'envoi a réussi (sinon renvoyé à la prochaine synchronisation, ex. après schema.sql)
       fxTrackToPlan(fx, prev).then(() => {
         let m = {}; try { m = JSON.parse(localStorage.getItem(TRK_SENT)) || {}; } catch (e) { /* ignoré */ }
@@ -4552,7 +4561,7 @@
   }
   function fxTrackToPlan(fx, before) {
     const k = fx.tracker;
-    const put = C.putPlanStatus(fx.id, k);
+    const rb = fxRob(fx), put = C.putPlanStatus(fx.id, Object.assign({}, k || {}, { robust: rb.score == null ? null : { score: rb.score, min: rb.min, at: fx.requal.at } }));
     if (k && k.ready && (k.level === 'alert' || k.level === 'stop') && !(before && before.level === k.level)) {
       C.addAlert({ key: 'tracker:' + fx.id + ':' + k.level + ':' + k.since, kind: 'tracker', level: k.level === 'stop' ? 'bad' : 'warn',
         title: k.icon + ' Suiveur : ' + k.label + ' sur le plan « ' + String((fx.publicPlan && fx.publicPlan.name) || fx.name).slice(0, 120) + ' »',
@@ -4711,7 +4720,7 @@
       merged.requal = { at: now, server: refServer(), n: T.length, adjusted: actx.done, failed: actx.failed.length, before: fxSum(old), after: fxSum(merged),
         robust: { score: rv.score, level: rv.level, n: rv.n, flips: rv.flips, medWorst: rv.medWorst } };
       merged.adjust = { at: now, server: refServer() };
-      l[i] = merged; setFxList(l);
+      l[i] = merged; setFxList(l); fxTrackSyncPlans();
       logEvent('fx.requal', 'FX « ' + merged.name + ' » requalifié sur ' + refServer() + ' : confiance ' + merged.requal.before.conf + ' → ' + merged.requal.after.conf + ', robustesse ' + (rv.score == null ? '—' : rv.score + ' %'), { id: merged.id });
       fxRq = Object.assign(fxRq, { status: 'done', res: Object.assign({ pub: fxIsPub(merged) }, merged.requal) });
       if (!$('fxModal').hidden) openFx();

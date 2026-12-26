@@ -1401,3 +1401,8 @@ button.primary.danger, button.primary.danger:hover { background: var(--down); bo
 .fxt-trk { white-space: nowrap; }
 .fxt-acts { display: inline-flex; gap: 2px; white-space: nowrap; }
 .fxt .fx-pubtag { font-size: 0.74rem; }
+.fx-robtag { font-size: 0.74rem; font-weight: 600; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--border); white-space: nowrap; }
+.fx-robtag.ok { background: var(--up-soft); color: var(--up); border-color: transparent; }
+.fx-robtag.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.fx-robtag.bad { background: var(--down-soft); color: var(--down); border-color: transparent; }
+.fx-robtag.none { color: var(--muted); }

@@ -1,4 +1,4 @@
-@import url("planview.css?v=1.2.176");
+@import url("planview.css?v=1.2.177");
 :root {
   --pv-bg: #f5f3ee; --pv-panel: #ffffff; --pv-soft: #f1efe9; --pv-text: #13231f; --pv-muted: #5f6b67; --pv-border: #e4e0d6;
   --pv-accent: #0f6e56; --pv-accent-ink: #ffffff; --pv-accent-ink2: #0f6e56; --pv-accent-soft: #d5ece4;
@@ -217,3 +217,6 @@ button { font: inherit; }
 .cl-plans th { white-space: normal; vertical-align: bottom; padding: 10px 8px; }
 .cl-plans td { padding: 10px 8px; }
 .cl-plans th small { display: block; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.cl-rob { font-weight: 700; padding: 2px 8px; border-radius: 99px; font-size: 13px; }
+.cl-rob.ok { background: #e3f4ea; color: #0f6e43; } .cl-rob.warn { background: #fdf1dc; color: #8a5a00; } .cl-rob.bad { background: #fbe4e2; color: #a52a1c; }
+.cl-muted { color: var(--pv-muted); }

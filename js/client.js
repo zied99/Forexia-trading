@@ -70,7 +70,7 @@
     const L = plans.filter((p) => (!b || p.minCapital <= b) && (V.risk === 'all' || p.risk.note <= Number(V.risk)) &&
       (V.dur === 'all' || (V.dur === 's' ? p.recoMonths <= 6 : V.dur === 'm' ? p.recoMonths > 6 && p.recoMonths <= 12 : p.recoMonths > 12)) && (!V.favOnly || V.favs.includes(p.fxId)));
     const by = { gain: (a, c) => c.oneYear.usual - a.oneYear.usual, risk: (a, c) => a.risk.note - c.risk.note, conf: (a, c) => c.confidence.score - a.confidence.score,
-      min: (a, c) => a.minCapital - c.minCapital, dur: (a, c) => a.recoMonths - c.recoMonths }[V.sort];
+      min: (a, c) => a.minCapital - c.minCapital, dur: (a, c) => a.recoMonths - c.recoMonths, rob: (a, c) => ((c.robustness && c.robustness.score) ?? -1) - ((a.robustness && a.robustness.score) ?? -1) }[V.sort];
     return by ? L.slice().sort(by) : L;
   }
   function renderPlans() {
@@ -80,7 +80,7 @@
       $('clPlansBar').innerHTML = '<label class="cl-field">Mon budget<span class="pv-input"><input type="number" min="0" step="50" data-cv="budget" value="' + PV.esc(V.budget) + '" placeholder="tous"><b>€</b></span></label>' +
         '<label class="cl-field">Durée<select data-cv="dur">' + opt('all', V.dur, 'Toutes') + opt('s', V.dur, '6 mois ou moins') + opt('m', V.dur, '6 mois à 1 an') + opt('l', V.dur, 'Plus d\'un an') + '</select></label>' +
         '<label class="cl-field">Risque<select data-cv="risk">' + opt('all', V.risk, 'Tous') + opt('2', V.risk, 'Faible (jusqu\'à 2/7)') + opt('4', V.risk, 'Modéré (jusqu\'à 4/7)') + opt('5', V.risk, 'Jusqu\'à 5/7') + '</select></label>' +
-        '<label class="cl-field">Trier par<select data-cv="sort">' + opt('gain', V.sort, 'Gain en un an') + opt('risk', V.sort, 'Risque le plus faible') + opt('conf', V.sort, 'Confiance') + opt('min', V.sort, 'Montant minimum') + opt('dur', V.sort, 'Durée la plus courte') + '</select></label>' +
+        '<label class="cl-field">Trier par<select data-cv="sort">' + opt('gain', V.sort, 'Gain en un an') + opt('risk', V.sort, 'Risque le plus faible') + opt('conf', V.sort, 'Confiance') + opt('min', V.sort, 'Montant minimum') + opt('dur', V.sort, 'Durée la plus courte') + opt('rob', V.sort, 'Robustesse') + '</select></label>' +
         '<label class="cl-check"><input type="checkbox" data-cv="favOnly"' + (V.favOnly ? ' checked' : '') + '> ★ Mes favoris</label>' + layoutHtml();
     } else $('clPlansBar').innerHTML = plans.length ? layoutHtml() : '';
     const L = shownPlans();
@@ -98,12 +98,15 @@
     const b = (v, l, t) => '<button type="button" class="cl-lay' + (V.layout === v ? ' on' : '') + '" data-cl-layout="' + v + '" aria-pressed="' + (V.layout === v) + '" title="' + t + '">' + l + '</button>';
     return '<div class="cl-layout" role="group" aria-label="Affichage">' + b('cards', '🗂 Cartes', 'Une carte par plan') + b('table', '📋 Tableau', 'Tous les plans dans un tableau') + '</div>';
   }
+  /** Robustesse : le résultat du plan tient-il quand les petites variations de prix de minuit changent (selon le courtier) ? */
+  const ROB_TIP = 'Robustesse : part des essais du plan dont le résultat reste le même quand les petites variations de prix autour de minuit changent (elles diffèrent d\'un courtier ou d\'un compte à l\'autre). Plus c\'est haut, plus le plan se comporte en réel comme dans les essais.';
+  const robCell = (p) => { const r = p.robustness; return '<td title="' + PV.esc(ROB_TIP) + '">' + (r && r.score != null ? '<span class="cl-rob ' + (r.score >= 70 ? 'ok' : r.score >= 50 ? 'warn' : 'bad') + '">' + r.score + ' %</span>' : '<span class="cl-muted">—</span>') + '</td>'; };
   /** Vue tableau : une ligne par plan ; un clic sur un en-tête trie (mêmes tris que « Trier par »). */
   function plansTableHtml(L, chosen) {
     const th = (label, key, l) => '<th' + (l ? ' class="l"' : '') + ' scope="col">' + (key ? '<button type="button" class="cl-sortbtn' + (V.sort === key ? ' on' : '') + '" data-cl-sort="' + key + '">' + label + (V.sort === key ? ' ▾' : '') + '</button>' : label) + '</th>';
     const cmp = plans.length > 1;
     return '<div class="cl-table-wrap"><table class="cl-table cl-plans"><thead><tr>' + th('', '', true) + th('Plan', '', true) + th('Dès', 'min') + th('Durée', 'dur') +
-      th('En 1 an <small>le plus souvent</small>', 'gain') + th('En 1 an <small>année difficile</small>') + th('Risque', 'risk') + th('Confiance', 'conf') + th('Retraits') + (cmp ? th('Comparer') : '') + th('', '') + '</tr></thead><tbody>' +
+      th('En 1 an <small>le plus souvent</small>', 'gain') + th('En 1 an <small>année difficile</small>') + th('Risque', 'risk') + th('Confiance', 'conf') + th('Robustesse', 'rob') + th('Retraits') + (cmp ? th('Comparer') : '') + th('', '') + '</tr></thead><tbody>' +
       L.map((p) => { const fav = V.favs.includes(p.fxId), mine = !PREVIEW && chosen.has(p.fxId);
         return '<tr>' +
           '<td class="l"><button type="button" class="pv-fav' + (fav ? ' on' : '') + '" data-pv-fav="' + PV.esc(p.fxId) + '" aria-pressed="' + fav + '" title="' + (fav ? 'Retirer des favoris' : 'Ajouter aux favoris') + '">' + (fav ? '★' : '☆') + '</button></td>' +
@@ -111,7 +114,7 @@
           '<td>' + PV.money.format(p.minCapital) + '</td><td>' + PV.months(p.recoMonths) + '</td>' +
           '<td class="cl-big ' + (p.oneYear.usual >= 0 ? 'pos' : 'neg') + '">' + PV.gainPct(p.oneYear.usual) + '</td>' +
           '<td>' + (p.oneYear.bad != null ? PV.gainPct(p.oneYear.bad) : '—') + '</td>' +
-          '<td>' + p.risk.note + '/7</td><td>' + p.confidence.score + ' %</td>' +
+          '<td>' + p.risk.note + '/7</td><td>' + p.confidence.score + ' %</td>' + robCell(p) +
           '<td>' + (p.withdrawal && p.withdrawal.possible ? 'oui' : 'non') + '</td>' +
           (cmp ? '<td><input type="checkbox" data-pv-cmp="' + PV.esc(p.fxId) + '"' + (V.cmp.includes(p.fxId) ? ' checked' : '') + ' aria-label="Comparer ' + PV.esc(p.title) + '"></td>' : '') +
           '<td><div class="cl-acts"><button type="button" class="pv-btn ghost small" data-pv-open="' + PV.esc(p.fxId) + '">Détail</button><button type="button" class="pv-btn small" data-pv-choose="' + PV.esc(p.fxId) + '">Choisir</button></div></td></tr>';
@@ -137,6 +140,7 @@
       row('Risque', (p) => p.risk.note, (v) => v + '/7', true) +
       row('Baisse habituelle en cours de route', (p) => (p.risk.usualDip != null ? Math.abs(p.risk.usualDip) : null), (v) => '−' + PV.num1.format(v) + ' %', true) +
       row('Confiance', (p) => p.confidence.score, (v) => v + ' %') +
+      row('Robustesse', (p) => (p.robustness && p.robustness.score != null ? p.robustness.score : null), (v) => v + ' %') +
       row('Retraits en cours de plan', (p) => (p.withdrawal && p.withdrawal.possible ? 1 : 0), (v) => (v ? 'oui' : 'non')) +
       '</tbody></table></div><p class="cl-hint">En vert : le meilleur de la ligne. Estimations issues de simulations sur des périodes passées, sans garantie pour l\'avenir.</p>';
     $('clCmp').hidden = false;
