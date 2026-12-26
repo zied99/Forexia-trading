@@ -476,7 +476,7 @@ module.exports = function fxTools(ctx) {
 
   // Ce que l'utilisateur a mis en place dans la page et attend aussi de l'agent (rappelé par fx_method)
   const NOTIONS = [
-    'Source de référence : les simulations se jugent sur le serveur MT5 du compte réel (défaut « FxPro-MT5 », MT5 connecté en lecture seule avec le mot de passe investisseur) : démo et autres courtiers n\'ont pas les mêmes mèches au changement de jour (mesuré : ADX 19,8 en réel contre 27–31 en démo sur la même bougie). Chaque simulation garde son serveur (server). Celles faites ailleurs sont « à ajuster » : adjust_batch avant un FX, requalify_fx pour un FX déjà fait. Avant un FX, robustness sur le batch : une stratégie fragile aux mèches de minuit est à signaler. Remède : rolloverNeutral = 1 sur la stratégie (modify_strategy, set) : en H4/H1… les indicateurs ignorent la mèche de la bougie de 00:00 (l\'EA fait le même calcul), puis resimuler. Publication chez les clients : robustesse au moins égale au seuil des ⚙ Paramètres de la page (70 % par défaut, réglable, bloquant ou non ; robustness et requalify_fx le donnent : minRobust, blocking). Remède automatique : robust_adjust (comme « 🧪 Ajuster avec la robustesse » de la page).',
+    'Source de référence : les simulations se jugent sur le serveur MT5 du compte réel (défaut « FxPro-MT5 », MT5 connecté en lecture seule avec le mot de passe investisseur) : démo et autres courtiers n\'ont pas les mêmes mèches au changement de jour (mesuré : ADX 19,8 en réel contre 27–31 en démo sur la même bougie). Chaque simulation garde son serveur (server). Celles faites ailleurs sont « à ajuster » : adjust_batch avant un FX, requalify_fx pour un FX déjà fait. Avant un FX, robustness sur le batch : une stratégie fragile aux mèches de minuit est à signaler. Remède : rolloverNeutral = 1 sur la stratégie (modify_strategy, set) : en H4/H1… les indicateurs ignorent la mèche de la bougie de 00:00 (l\'EA fait le même calcul), puis resimuler. Publication chez les clients : robustesse au moins égale au seuil des ⚙ Paramètres de la page (70 % par défaut, réglable, bloquant ou non ; robustness et requalify_fx le donnent : minRobust, blocking). Remède automatique : robust_adjust (comme « 🧪 Ajuster avec la robustesse » de la page). Stratégie presque toujours perdante : invert_strategy (miroir exact, comme « 🔄 Inverser »), sur son batch.',
     'Résultat actuel / d\'origine : une simulation modifiée (prolongée, raccourcie, capital changé, améliorée, resimulée) garde son résultat d\'origine (champ « extended », barre pleine dans la page) ; seul le RÉSULTAT ACTUEL compte partout (statistiques, FX, risque, confiance). Quand l\'utilisateur parle de « résultats », ce sont les résultats actuels.',
     'Versions de stratégie : chaque amélioration ajoutée crée une version (strategy_versions, journal partagé avec la page). Une amélioration se vérifie sur tout le batch (resimulate_batch) ; si elle n\'aide pas l\'ensemble : revert_strategy, et le noter.',
     'Avant un FX : si build_fx renvoie strategyOutdated (simulations faites avec une ancienne version), le dire à l\'utilisateur avec les changements, et ne mettre à jour (resimulate_batch replace=true) qu\'après son accord.',
@@ -535,7 +535,7 @@ module.exports = function fxTools(ctx) {
             'Levier au-delà de 1:30 : hors limite européenne pour les particuliers.',
           ],
           tools: ['modify_strategy', 'run_batch', 'vary_batch', 'improve_batch', 'subset_batch', 'list_batches', 'get_batch', 'compare_batches', 'time_analysis', 'get_eras', 'set_eras', 'auto_socle', 'fx_tracker', 'market_events', 'analyze_simulation', 'apply_proposal', 'era_analysis',
-            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'fx_tracker', 'archive_fx', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'adjust_batch', 'robustness', 'robust_adjust', 'transcribe_audio', 'requalify_fx', 'restore_batch', 'strategy_versions', 'revert_strategy'],
+            'simulate_withdrawal', 'compare_withdrawals', 'save_withdraw_mechanic', 'list_withdraw_mechanics', 'build_fx', 'fx_projection', 'list_fx', 'get_fx', 'save_fx', 'rename_fx', 'delete_fx', 'mine_fx', 'note_add', 'note_list', 'strategy_notes', 'strategy_note_add', 'strategy_tracker', 'fx_tracker', 'archive_fx', 'forexia_sync', 'import_ea', 'agent_guide', 'fx_simulations', 'fx_ea', 'fx_deep_eval', 'deep_eval_list', 'deep_eval_get', 'deep_eval_attach', 'deep_eval_delete', 'batches_by_era', 'resimulate_batch', 'adjust_batch', 'robustness', 'robust_adjust', 'invert_strategy', 'transcribe_audio', 'requalify_fx', 'restore_batch', 'strategy_versions', 'revert_strategy'],
           currentEras: erasNow(),
         };
       },
@@ -837,7 +837,7 @@ module.exports = function fxTools(ctx) {
     {
       name: 'list_fx', description: 'FX enregistrés : ceux de l\'utilisateur (page Forexia, récupérés automatiquement par la passerelle si FOREXIA_BRIDGE_TOKEN est configuré) et ceux de l\'agent (champ by). Sans passerelle : seulement ceux de l\'agent — le dire à l\'utilisateur.',
       inputSchema: obj({ archived: { type: 'boolean', description: 'true : les FX archivés (mis de côté par l\'utilisateur) ; défaut : les FX actifs' } }),
-      handler: async (a) => fxs.get().filter((f) => f.v === 2 && (a && a.archived ? !!f.archived : !f.archived)).map((f) => { const v = fxView(f); return { id: v.id, name: v.name, by: f.by || 'page', archived: !!f.archived, pair: v.pair, leverage: v.leverage, capital: v.minCapital, recommendedMonths: v.recommendedMonths, winRatePct: v.winRatePct, usualBackEur: v.backAtEndEur.usual, riskNote: v.riskNote, confidence: v.confidence.score, income: v.income.desc, published: !!f.publicPlan, tracker: f.tracker ? (f.tracker.error ? 'contrôle impossible : ' + f.tracker.error : (f.tracker.ready ? (f.tracker.index >= 70 ? '🟢 vivante' : f.tracker.index >= 40 ? '🟠 fragile' : '🔴 en train de mourir') + ' (indice ' + f.tracker.index + '/100) · avis ' + f.tracker.icon + ' ' + f.tracker.label + (f.tracker.level !== 'ok' ? ' depuis ' + f.tracker.since : '') : '⚪ pas encore jugé') + ' · contrôlé le ' + String(f.tracker.at).slice(0, 10)) : 'jamais contrôlé (fx_tracker)' }; }),
+      handler: async (a) => fxs.get().filter((f) => f.v === 2 && (a && a.archived ? !!f.archived : !f.archived)).map((f) => { const v = fxView(f); return { id: v.id, name: v.name, by: f.by || 'page', createdAt: f.createdAt, publishedAt: f.publicPlan ? f.publicPlan.publishedAt || null : null, publishedBy: f.publicPlan ? f.publicPlan.by || 'user' : null, archived: !!f.archived, pair: v.pair, leverage: v.leverage, capital: v.minCapital, recommendedMonths: v.recommendedMonths, winRatePct: v.winRatePct, usualBackEur: v.backAtEndEur.usual, riskNote: v.riskNote, confidence: v.confidence.score, income: v.income.desc, published: !!f.publicPlan, tracker: f.tracker ? (f.tracker.error ? 'contrôle impossible : ' + f.tracker.error : (f.tracker.ready ? (f.tracker.index >= 70 ? '🟢 vivante' : f.tracker.index >= 40 ? '🟠 fragile' : '🔴 en train de mourir') + ' (indice ' + f.tracker.index + '/100) · avis ' + f.tracker.icon + ' ' + f.tracker.label + (f.tracker.level !== 'ok' ? ' depuis ' + f.tracker.since : '') : '⚪ pas encore jugé') + ' · contrôlé le ' + String(f.tracker.at).slice(0, 10)) : 'jamais contrôlé (fx_tracker)' }; }),
     },
     {
       name: 'get_fx', description: 'Détail complet d\'un FX enregistré (scénarios, évolution, confiance, règles de la stratégie), pour un capital donné.',
@@ -1287,6 +1287,32 @@ module.exports = function fxTools(ctx) {
         const after = nid ? await callTool('robustness', { id: nid }) : null;
         return { batch: b.name, minRobust: min, blocking: robBlock(), before: before.score, after: after ? after.score : null, reachesThreshold: !!(after && after.score >= min), newBatch: nb, results: { before: rs.before, after: rs.after },
           fragileAfter: after ? after.fragile : null, note: 'Nouvelle version de « ' + e0.name + ' » : mèche de minuit neutralisée. L\'ancien batch reste (comparer, ou restore_batch / revert_strategy pour revenir).' };
+      },
+    },
+    {
+      name: 'invert_strategy',
+      description: '« 🔄 Inverser » (comme la page) : miroir exact d\'une stratégie, enregistré comme nouvelle version du même nom : achats ↔ ventes (entrées et sorties échangées), stop-loss ↔ objectif ; stop suiveur et seuil de rentabilité retirés (ils ne se retournent pas). Avec id (batch) : resimule ses simulations (mêmes dates) avec la version inversée et compare avant / après (replace=false par défaut : nouveau batch, l\'ancien reste ; revert_strategy pour revenir). Utile quand presque toutes les simulations perdent : si l\'inverse perd aussi, les pertes viennent des coûts (spread, swaps, payés dans les deux sens) ou de la perte max du compte, pas du sens des signaux.',
+      inputSchema: obj({ id: { type: 'string', description: 'batch à resimuler avec la version inversée (facultatif)' }, strategy: strategyArg, indexes: idx, replace: { type: 'boolean' } }, []),
+      handler: async (a) => {
+        let st, b = null, L = null;
+        if (a.id) { b = getBatch(a.id); L = pickEntries(b, a.indexes); }
+        if (a.strategy) st = resolveStrategy(a.strategy);
+        else if (L) { const e0 = L[0], saved = store.strategies().find((x) => x.name === e0.name); st = resolveStrategy(saved || Object.assign({}, e0.strategy, { name: e0.name })); }
+        else fail('Indiquez strategy ou id (batch).');
+        if (!st.longEntry && !st.shortEntry) fail('Stratégie sans règle d\'entrée.');
+        const r = E.invert(st), inv = Object.assign(r.strat, { name: st.name });
+        inv.frenchText = F.french.toFrench(inv) || '';
+        const view = strategyView(inv);
+        await callTool('save_strategy', { strategy: view });
+        logVersion(inv, 'Inversée (achats ↔ ventes, stop ↔ objectif)');
+        const out = { strategy: view, notes: r.notes, note: 'Nouvelle version de « ' + st.name + ' » : miroir exact (mêmes moments, sens opposé). revert_strategy pour revenir à la version d\'avant.' };
+        if (!b) return out;
+        const winsB = L.filter((e) => e.returnPct > 0).length, capped = L.filter((e) => e.returnPct <= -49.5).length;
+        const rs = await callTool('resimulate_batch', { id: b.id, indexes: a.indexes, strategy: view, replace: !!a.replace });
+        const nb = rs.newBatch || null, after = nb ? getBatch(nb.id).entries : getBatch(b.id).entries.filter((e) => L.some((x) => x.key === e.key));
+        const winsA = after.filter((e) => e.returnPct > 0).length;
+        return Object.assign(out, { batch: b.name, newBatch: nb, results: { before: rs.before, after: rs.after }, winners: { before: winsB, after: winsA, of: after.length },
+          diagnosis: winsA >= after.length / 2 ? 'L\'inverse gagne dans la plupart des simulations : le sens des signaux était à contre-courant.' : 'L\'inverse perd aussi : les pertes viennent surtout des coûts (spread, swaps) ou de la perte max du compte' + (capped ? ' (' + capped + ' simulation(s) de l\'original arrêtée(s) à −50 %)' : '') + ', pas du sens des signaux.' });
       },
     },
     {

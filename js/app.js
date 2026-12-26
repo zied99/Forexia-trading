@@ -4035,7 +4035,7 @@
         'dans 9 cas sur 10 (perte possible ' + money.format(r.atRisk) + ') · pire cas testé : ' + money.format((fx.capital * r.worst) / 100) + ' restitués', 'Capital à restituer au client dans un mauvais scénario : ce qu\'il récupère (compte + retraits) dans les 10 % de simulations les plus défavorables.') +
       row('Durée recommandée', '<b>' + durTxt(fx.duration.reco) + '</b>', 'testé de ' + durTxt(fx.duration.min) + ' à ' + durTxt(fx.duration.max)) +
       row('Retrait type', '<b>' + esc(fx.withdraw.desc) + '</b>', 'rente ≈ ' + num1.format(fx.withdraw.yearly) + ' % du capital par an · ≈ ' + money.format(fx.withdraw.perMonth) + ' / mois · meilleure que « ' + esc(fx.withdraw.other) + ' »') +
-      '<footer><span class="hint">' + fx.n + ' simulations · ' + fx.years[0] + '–' + fx.years[1] + ' · ' + esc(fx.strategy.dataLabel || '') + ' · créé le ' + new Date(fx.createdAt).toLocaleDateString('fr-FR') + '</span>' +
+      '<footer><span class="hint">' + fx.n + ' simulations · ' + fx.years[0] + '–' + fx.years[1] + ' · ' + esc(fx.strategy.dataLabel || '') + ' · créé le ' + fxWhen(fx.createdAt) + ' par ' + fxByTxt(fx.by) + '</span>' +
       '<span class="fx-acts">' + (fx.strategy.data ? '<button type="button" class="secondary small" data-fx-load="' + esc(fx.id) + '" title="Charger la stratégie et ouvrir les simulations de ce FX dans l\'évaluation (recalculées si besoin)">📂 Voir les simulations</button>' +
         '<button type="button" class="secondary small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'Expert Advisor MetaTrader 5 de ce FX (stratégie, paire, levier, capital)">⬇ EA (.mq5)</button>' +
         '<button type="button" class="secondary small fx-rq-btn" data-fx-rq="' + esc(fx.id) + '" title="Refaire les simulations de ce FX sur la source de référence (compte réel FxPro), tester leur robustesse, puis recalculer ses indices">🎯 Requalifier</button>' +
@@ -4200,6 +4200,14 @@
       (Number.isFinite(d.recoAvg) ? ' Après une perte, le gain reprend en ' + nn(d.recoAvg) + ' pas en moyenne (au plus ' + d.recoMax + ').' : '') + '</p>' +
       '<p class="fx-deep-acts"><button type="button" class="link" data-fx-deep="' + esc(d.id) + '">Ouvrir la deep évaluation</button> · <button type="button" class="link" data-fx-deep-off="' + esc(fx.id) + '">Retirer la référence</button></p></section>';
   }
+  /** Qui a fait le FX et quand : « par l'agent IA » (serveur MCP, fx.by = 'agent') ou par l'utilisateur dans la page. */
+  const fxWhen = (d) => { const t = Date.parse(d); return Number.isFinite(t) ? new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '—'; };
+  const fxByTxt = (by) => (by === 'agent' ? '🤖 l\'agent IA' : '👤 vous');
+  function fxOriginHtml(fx) {
+    const pp = fx.publicPlan;
+    return '<p class="fx-origin">🗓 Créé le <b>' + fxWhen(fx.createdAt) + '</b> par <b>' + fxByTxt(fx.by) + '</b>' +
+      (pp && pp.publishedAt ? ' · ⭐ publié chez le client le <b>' + fxWhen(pp.publishedAt) + '</b> par <b>' + fxByTxt(pp.by) + '</b>' : '') + '</p>';
+  }
   function fxCardHtml(fx) {
     if (fx.v !== 2) return fxCardHtmlV1(fx);
     FX_BASE = fxInvest(fx); // tous les montants de la carte sont pour le capital choisi (au moins le capital du plan)
@@ -4214,7 +4222,7 @@
     const tipSol = 'Solidité ' + sol.score + '/100 : simulations ' + Math.round(sol.parts.simulations) + '/30, années couvertes ' + Math.round(sol.parts.annees) + '/25, époques ' + Math.round(sol.parts.epoques) + '/20, régularité ' + Math.round(sol.parts.regularite) + '/15, données réelles ' + Math.round(sol.parts.donnees) + '/10.';
     return '<article class="fx-card fx2" data-fx="' + esc(fx.id) + '">' +
       '<header><textarea class="fx-name" rows="2" data-fx-name="' + esc(fx.id) + '" aria-label="Nom du FX" title="Cliquez pour modifier le nom" spellcheck="false">' + esc(fx.name) + '</textarea><span class="fx-badge">FX</span></header>' +
-      '<p class="fx-idline">' + (fxIsPub(fx) ? '<span class="fx-pubtag" title="Visible sur la page client (admin : Plans publiés)">⭐ Publié chez le client</span>' : fx.publicPlan ? '<span class="fx-pubtag off" title="Mis en avant ici, mais retiré ou plus proposé sur la page client">⭐ plus proposé au client</span>' : '') + '<small>id ' + esc(fx.id) + '</small></p>' +
+      '<p class="fx-idline">' + (fxIsPub(fx) ? '<span class="fx-pubtag" title="Visible sur la page client (admin : Plans publiés)">⭐ Publié chez le client</span>' : fx.publicPlan ? '<span class="fx-pubtag off" title="Mis en avant ici, mais retiré ou plus proposé sur la page client">⭐ plus proposé au client</span>' : '') + '<small>id ' + esc(fx.id) + '</small></p>' + fxOriginHtml(fx) +
       (sol.synthetic ? '<p class="fx-warn">⚠ Construit sur des données simulées : à refaire avec les cours réels (MT5) avant de le présenter à un client.</p>' : '') +
       '<p class="fx-principle"><b>Le principe :</b> ' + esc(fx.principle) + ' <small>(' + esc(fx.strategy.name) + ' · ' + esc(fx.strategy.pair) + ')</small></p>' + fxRqLine(fx) + fxTrackHtml(fx) +
       '<div class="fx-kfs">' + '<div class="fx-kf fx-invest"><span>Capital investi</span><label class="fx-inv"><input type="number" inputmode="numeric" data-fx-invest="' + esc(fx.id) + '" min="' + Math.ceil(fx.capital) + '" step="' + fxStep(fx.capital) + '" value="' + Math.round(FX_BASE) + '" aria-label="Capital investi (minimum ' + money0.format(fx.capital) + ')"><b>€</b></label><small>minimum ' + money0.format(fx.capital) + ' · modifiable</small></div>' + kf('Durée recommandée', durTxt2(fx.duration.reco), 'testé de ' + durTxt2(fx.duration.min) + ' à ' + durTxt2(fx.duration.max)) +
@@ -4298,7 +4306,7 @@
     if (!pubFx) return;
     { const r = pubRobust(fxList().find((x) => x.id === pubFx.id)); if (!r.ok) return toast('Publication bloquée. ' + r.txt, false); if (!r.good && !confirm(r.txt + '\n\nPublier quand même ?')) return; }
     const l = fxList(), fx = l.find((x) => x.id === pubFx.id), o = pubOpts();
-    fx.publishOpt = o; fx.publicPlan = F.fxcore.fxPublic(fx, o); setFxList(l);
+    fx.publishOpt = o; fx.publicPlan = Object.assign(F.fxcore.fxPublic(fx, o), { by: 'user' }); setFxList(l);
     let where = 'l\'aperçu de ce navigateur';
     let eaNote = '';
     if (cloudOn()) {
@@ -4354,12 +4362,15 @@
   /** Statut du suiveur d'un FX pour le filtre : alive / fragile / dying, none (jamais contrôlé ou contrôle impossible), wait (pas encore jugé). */
   const fxTrkKey = (fx) => { const k = fx.tracker; if (!k || k.error) return 'none'; if (!k.ready) return 'wait'; const sv = trkSurv(k); return sv ? sv.cls : 'wait'; };
   const fxF = { view: 'active', q: '', strat: '', pair: '', risk: '', conf: '', wd: '', trk: '', sort: 'new' };
+  const FXL_KEY = 'forexia.fxLayout';
+  let fxLayout = (() => { try { return localStorage.getItem(FXL_KEY) === 'table' ? 'table' : 'cards'; } catch (e) { return 'cards'; } })();
+  const fxT = { col: '', dir: 1 }; // tri du tableau (clic sur un en-tête), sinon « Trier par »
   const fxWd = (fx) => { const w = fx.v === 2 ? fx.income && fx.income.w : fx.withdraw && fx.withdraw.w; return wdNone(w) ? 'none' : (w.mode === 'periodic' ? w.type : 'threshold'); };
   const fxConfOf = (fx) => { try { return fx.v === 2 ? fxConfidence(fx).score : (fx.confidence && fx.confidence.score) || 0; } catch (e) { return 0; } };
   function fxShown() {
     const all = fxList(), q = fxF.q.trim().toLowerCase();
     let l = all.filter((fx) => fxF.view === 'pub' ? fxIsPub(fx) : (fxF.view === 'archived') === !!fx.archived)
-      .filter((fx) => (!q || (fx.name + ' ' + fx.strategy.name).toLowerCase().includes(q)) && (!fxF.strat || fx.strategy.name === fxF.strat) && (!fxF.pair || fx.strategy.pair === fxF.pair) &&
+      .filter((fx) => (!q || (fx.name + ' ' + fx.strategy.name + ' ' + fx.id).toLowerCase().includes(q)) && (!fxF.strat || fx.strategy.name === fxF.strat) && (!fxF.pair || fx.strategy.pair === fxF.pair) &&
         (!fxF.risk || (fx.riskNote || 7) <= +fxF.risk) && (!fxF.wd || fxWd(fx) === fxF.wd));
     if (fxF.conf) l = l.filter((fx) => fxConfOf(fx) >= +fxF.conf);
     if (fxF.trk) l = l.filter((fx) => fxTrkKey(fx) === fxF.trk);
@@ -4370,11 +4381,12 @@
     const all = fxList(), uniq = (f) => [...new Set(all.map(f).filter(Boolean))].sort((x, y) => String(x).localeCompare(String(y), 'fr'));
     const sel = (id, cur, opts) => '<select data-fxf="' + id + '">' + opts.map(([v, l]) => '<option value="' + esc(v) + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>';
     const nA = all.filter((x) => !x.archived).length, nR = all.length - nA;
-    return '<div class="fx-filters"><div class="eval-scope fx-views"><button type="button" class="scope-tab" data-fx-view="active" aria-selected="' + (fxF.view === 'active') + '">Actifs <span class="count">' + nA + '</span></button>' +
+    return '<div class="fx-filters"><div class="fx-topbar"><div class="eval-scope fx-views"><button type="button" class="scope-tab" data-fx-view="active" aria-selected="' + (fxF.view === 'active') + '">Actifs <span class="count">' + nA + '</span></button>' +
       '<button type="button" class="scope-tab" data-fx-view="archived" aria-selected="' + (fxF.view === 'archived') + '">🗄 Archivés <span class="count">' + nR + '</span></button>' +
-      '<button type="button" class="scope-tab" data-fx-view="pub" aria-selected="' + (fxF.view === 'pub') + '" title="Les FX publiés sur la page client (même liste que « Plans publiés » de l\'admin)">⭐ Publiés chez le client <span class="count">' + all.filter(fxIsPub).length + '</span></button></div>' + fxPubMissingHtml() +
+      '<button type="button" class="scope-tab" data-fx-view="pub" aria-selected="' + (fxF.view === 'pub') + '" title="Les FX publiés sur la page client (même liste que « Plans publiés » de l\'admin)">⭐ Publiés chez le client <span class="count">' + all.filter(fxIsPub).length + '</span></button></div>' +
+      '<div class="fx-layout" role="group" aria-label="Affichage"><button type="button" class="scope-tab" data-fx-layout="cards" aria-selected="' + (fxLayout === 'cards') + '" title="Une carte détaillée par FX">🗂 Cartes</button><button type="button" class="scope-tab" data-fx-layout="table" aria-selected="' + (fxLayout === 'table') + '" title="Tous les FX dans un tableau, triable par colonne">📋 Tableau</button></div></div>' + fxPubMissingHtml() +
       '<div class="fx-filter-row">' +
-      '<label class="field">Recherche<input type="search" data-fxf="q" value="' + esc(fxF.q) + '" placeholder="nom du FX ou de la stratégie" autocomplete="off"></label>' +
+      '<label class="field">Recherche<input type="search" data-fxf="q" value="' + esc(fxF.q) + '" placeholder="nom du FX, de la stratégie ou id" autocomplete="off"></label>' +
       '<label class="field">Stratégie' + sel('strat', fxF.strat, [['', 'Toutes']].concat(uniq((x) => x.strategy.name).map((v) => [v, v]))) + '</label>' +
       '<label class="field">Paire' + sel('pair', fxF.pair, [['', 'Toutes']].concat(uniq((x) => x.strategy.pair).map((v) => [v, v]))) + '</label>' +
       '<label class="field">Risque' + sel('risk', fxF.risk, [['', 'Tous'], ['2', '2/7 au plus'], ['3', '3/7 au plus'], ['4', '4/7 au plus'], ['5', '5/7 au plus']]) + '</label>' +
@@ -4398,10 +4410,47 @@
     const ids = new Set(fxList().map((x) => x.id)), miss = fxPubPlans.filter((p) => p.published !== false && !ids.has(p.id));
     return miss.length ? '<p class="fx-trk-due">⚠ ' + miss.length + ' plan(s) publiés chez le client sans FX dans Forexia : ' + miss.map((p) => esc(((p.data && p.data.title) || '') + ' (' + p.id + ')')).join(', ') + '. Retirez-les dans l\'admin (Plans publiés) ou republiez un FX.</p>' : '';
   }
+  /** Vue « 📋 Tableau » : une ligne par FX, colonnes triables (clic sur l'en-tête). */
+  function fxRow(fx) {
+    const v2 = fx.v === 2, sv = fx.tracker && !fx.tracker.error && fx.tracker.ready ? trkSurv(fx.tracker) : null;
+    const w = v2 ? fx.income && fx.income.w : fx.withdraw && fx.withdraw.w;
+    return {
+      name: fx.name || '', strat: fx.strategy.name || '', pair: fx.strategy.pair || '', capital: Number(fx.capital) || 0,
+      lev: Number((fx.conditions && fx.conditions.leverage) || fx.strategy.leverage) || 0,
+      months: Number((fx.duration && fx.duration.reco) || fx.recommendedMonths) || 0, win: Number(fx.winRate) || 0,
+      back: fx.scenarios && Number.isFinite(fx.scenarios.med) ? fx.scenarios.med : NaN, risk: fx.riskNote || 7, conf: fxConfOf(fx),
+      wd: wdNone(w) ? 'Sans retrait' : v2 ? fxMethodLabel(w) : (fx.withdraw && fx.withdraw.desc) || '—',
+      trk: sv ? sv.icon + ' ' + sv.label : fx.tracker ? (fx.tracker.error ? '⚠ erreur' : '⚪ pas jugée') : '⚪ non contrôlée', trkN: sv ? Number(fx.tracker.index) : -1,
+      pub: fxIsPub(fx) ? 2 : fx.publicPlan ? 1 : 0, at: Date.parse(fx.createdAt) || 0, by: fx.by === 'agent' ? 'agent' : 'user',
+      pubAt: fx.publicPlan && Date.parse(fx.publicPlan.publishedAt) || 0,
+    };
+  }
+  const FXT_COLS = [['name', 'FX'], ['pair', 'Paire'], ['capital', 'Capital'], ['months', 'Durée'], ['win', 'Réussite'], ['back', 'Récupéré (médian)'], ['risk', 'Risque'], ['conf', 'Confiance'], ['wd', 'Retrait'], ['trkN', 'Suiveur'], ['pub', 'Client'], ['at', 'Créé le / par']];
+  function fxTableHtml(L) {
+    let R = L.map((fx) => ({ fx: fx, r: fxRow(fx) }));
+    if (fxT.col) R.sort((a, b) => { const x = a.r[fxT.col], y = b.r[fxT.col]; return (typeof x === 'string' ? String(x).localeCompare(String(y), 'fr') : (Number.isFinite(x) ? x : -1e9) - (Number.isFinite(y) ? y : -1e9)) * fxT.dir; });
+    const th = ([k, l]) => '<th scope="col"><button type="button" class="fxt-sort' + (fxT.col === k ? ' on' : '') + '" data-fxt-sort="' + k + '" title="Trier par ' + esc(l.toLowerCase()) + '">' + esc(l) + (fxT.col === k ? (fxT.dir > 0 ? ' ▲' : ' ▼') : '') + '</button></th>';
+    const td = (h, c) => '<td' + (c ? ' class="' + c + '"' : '') + '>' + h + '</td>';
+    return '<div class="fxt-wrap"><table class="fxt"><thead><tr>' + FXT_COLS.map(th).join('') + '<th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody>' + R.map(({ fx, r }) =>
+      '<tr data-fx="' + esc(fx.id) + '">' +
+      td('<button type="button" class="fxt-name" data-fx-open="' + esc(fx.id) + '" title="Ouvrir la carte de ce FX">' + esc(r.name) + '</button><small>' + esc(r.strat) + ' · id ' + esc(fx.id) + '</small>') +
+      td(esc(r.pair) + (r.lev ? '<small>1:' + r.lev + '</small>' : '')) +
+      td(money0.format(r.capital), 'num') + td(r.months ? r.months + ' mois' : '—', 'num') +
+      td('<b class="' + (r.win >= 50 ? 'pos' : 'neg') + '">' + Math.round(r.win) + ' %</b>', 'num') +
+      td(Number.isFinite(r.back) ? '<b class="' + (r.back >= 100 ? 'pos' : 'neg') + '">' + Math.round(r.back) + ' %</b><small>du capital</small>' : '—', 'num') +
+      td('<span class="fx-risk ' + (r.risk <= 3 ? 'low' : r.risk <= 5 ? 'mid' : 'high') + '">' + r.risk + '/7</span>', 'num') + td('<b>' + r.conf + '</b>/100', 'num') + td(esc(r.wd)) +
+      td(esc(r.trk) + (r.trkN >= 0 ? '<small>indice ' + r.trkN + '</small>' : ''), 'fxt-trk ' + (fxTrkKey(fx))) +
+      td(r.pub === 2 ? '<span class="fx-pubtag">⭐ publié</span>' + (r.pubAt ? '<small>' + fxWhen(fx.publicPlan.publishedAt) + '</small>' : '') : r.pub ? '<span class="fx-pubtag off">plus proposé</span>' : '—') +
+      td(fxWhen(fx.createdAt) + '<small>' + fxByTxt(fx.by) + '</small>') +
+      td('<span class="fxt-acts"><button type="button" class="ghost small" data-fx-open="' + esc(fx.id) + '" title="Ouvrir la carte">🗂</button>' +
+        (fx.strategy.data ? '<button type="button" class="ghost small" data-fx-load="' + esc(fx.id) + '" title="Voir les simulations">📂</button><button type="button" class="ghost small" data-fx-ea="' + esc(fx.id) + '" title="Télécharger l\'EA (.mq5)">⬇</button>' : '') +
+        '<button type="button" class="ghost small" data-fx-arch="' + esc(fx.id) + '" title="' + (fx.archived ? 'Désarchiver' : 'Archiver') + '">' + (fx.archived ? '📤' : '🗄') + '</button>' +
+        '<button type="button" class="ghost small" data-fx-del="' + esc(fx.id) + '" title="Supprimer ce FX" aria-label="Supprimer">🗑</button></span>') + '</tr>').join('') + '</tbody></table></div>';
+  }
   function renderFxGrid() {
     const g = $('fxGrid'); if (!g) return;
     const all = fxList(), l = fxShown();
-    g.innerHTML = l.length ? '<p class="hint fx-count">' + l.length + ' FX' + (l.length < all.filter((x) => fxF.view === 'pub' ? fxIsPub(x) : (fxF.view === 'archived') === !!x.archived).length ? ' (filtres appliqués)' : '') + '</p><div class="fx-grid">' + l.map(fxCardHtml).join('') + '</div>' +
+    g.innerHTML = l.length ? '<p class="hint fx-count">' + l.length + ' FX' + (l.length < all.filter((x) => fxF.view === 'pub' ? fxIsPub(x) : (fxF.view === 'archived') === !!x.archived).length ? ' (filtres appliqués)' : '') + '</p>' + (fxLayout === 'table' ? fxTableHtml(l) + '<div hidden>' : '<div class="fx-grid">') + (fxLayout === 'table' ? '' : l.map(fxCardHtml).join('')) + '</div>' +
       '<p class="hint fx-note">Chiffres issus de simulations passées (backtests) : ils ne garantissent pas les résultats futurs. « Probabilité » et « Risque » comptent les retraits (compte final + sommes retirées).</p>'
       : fxF.view === 'pub' ? '<p class="eval-empty">' + (fxPubPlans ? 'Aucun FX publié chez le client.' : 'Liste de la page client pas encore lue : connectez-vous au compte en ligne.') + '</p>'
       : fxF.view === 'archived' && !all.some((x) => x.archived) ? '<p class="eval-empty">Aucun FX archivé. « 🗄 Archiver » sur un FX le met de côté ici, sans le supprimer.</p>'
@@ -4524,6 +4573,12 @@
   $('fxBody').addEventListener('click', (ev) => {
     const v = ev.target.closest('[data-fx-view]');
     if (v) { fxF.view = v.dataset.fxView; return openFx(); }
+    const ly = ev.target.closest('[data-fx-layout]');
+    if (ly) { fxLayout = ly.dataset.fxLayout; try { localStorage.setItem(FXL_KEY, fxLayout); } catch (e) { /* ignoré */ } return openFx(); }
+    const so = ev.target.closest('[data-fxt-sort]');
+    if (so) { const c = so.dataset.fxtSort; fxT.dir = fxT.col === c ? -fxT.dir : (['name', 'pair', 'wd', 'risk'].includes(c) ? 1 : -1); fxT.col = c; return renderFxGrid(); }
+    const op = ev.target.closest('[data-fx-open]');
+    if (op) { fxLayout = 'cards'; fxF.q = op.dataset.fxOpen; return openFx(); }
     if (ev.target.closest('[data-fx-freset]')) { Object.assign(fxF, { q: '', strat: '', pair: '', risk: '', conf: '', wd: '', trk: '' }); return openFx(); }
   });
   $('fxModal').addEventListener('click', (ev) => {

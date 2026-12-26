@@ -394,6 +394,17 @@ const SYN = { pair: 'EUR/USD', source: 'synthetic', dateFrom: '2019-01-01', date
     const r2 = await call('robustness', { id: b.id, runs: 2 });
     ok(r2.minRobust === 70 && r2.blocking === true, JSON.stringify(r2).slice(0, 200));
   });
+  await test('invert_strategy : miroir exact enregistré comme version, batch resimulé', async () => {
+    const b = await call('run_batch', { strategy: { name: 'Inv test', longEntry: 'RSI(14) < 30', longExit: 'RSI(14) > 60', shortEntry: 'RSI(14) > 70', shortExit: 'RSI(14) < 40', stopLossPips: 60, takeProfitPips: 0, trailPips: 20 }, market: MK, n: 4, months: 6, yearFrom: 2010, yearTo: 2016, seed: 3, name: 'inversion' });
+    const r = await call('invert_strategy', { id: b.batch.id });
+    ok(r.strategy.longEntry === 'RSI(14) > 70' && r.strategy.shortEntry === 'RSI(14) < 30' && r.strategy.longExit === 'RSI(14) < 40', JSON.stringify(r.strategy).slice(0, 300));
+    ok(Number(r.strategy.takeProfitPips) === 60 && !Number(r.strategy.stopLossPips) && !Number(r.strategy.trailPips), 'stop ↔ objectif : ' + JSON.stringify(r.strategy).slice(0, 300));
+    ok(r.newBatch && r.newBatch.id && r.winners && r.winners.of === 4 && typeof r.diagnosis === 'string', JSON.stringify(r).slice(0, 400));
+    const v = await call('strategy_versions', { name: 'Inv test' });
+    ok(/Invers/.test(JSON.stringify(v)), JSON.stringify(v).slice(0, 300));
+    const r2 = await call('invert_strategy', { strategy: r.strategy });
+    ok(r2.strategy.longEntry === 'RSI(14) < 30' && !r2.newBatch, 'double inversion : ' + JSON.stringify(r2.strategy).slice(0, 200));
+  });
   await test('transcribe_audio : fichier absent / transcription impossible, message clair', async () => {
     const r = await rpc('tools/call', { name: 'transcribe_audio', arguments: { path: path.join(dataDir, 'absent.oga') } });
     ok(r.result.isError && /introuvable/.test(r.result.content[0].text), r.result.content[0].text.slice(0, 200));
