@@ -76,6 +76,34 @@ Reste à faire (à la demande de l'utilisateur) : appliquer le même calcul aux 
 niveau et règles par plan dans l'admin, alerte (e-mail) au passage en « Alerte », et pause du plan par l'agent à
 « Arrêt conseillé » si l'utilisateur l'autorise. Le socle d'un plan réel = ses simulations / sa deep éval + ses premiers mois.
 
+## 4. Agent « gardien » du PC de trading (demandé le 29/12/2026, à faire au retour)
+
+Besoin : un agent qui surveille tout le PC de trading, prévient s'il y a un problème et remet les choses en ordre
+lui-même quand c'est sans risque.
+
+### Ce qu'il surveille
+- PC : allumé, internet, disque, mémoire, mises à jour Windows en attente (redémarrage surprise).
+- MT5 1 et MT5 2 : lancés, connectés au serveur, trading auto autorisé, EA attaché et actif sur le bon graphique.
+- Agents Forexia (forexia_agent.py) : vivants, version à jour, dernier contact avec Supabase.
+- Comptes : marge, niveau de marge, positions ouvertes cohérentes avec les plans (pas d'ordre orphelin ni de doublon).
+
+### Ce qu'il fait tout seul (sans risque)
+- Relancer MT5 ou un agent planté, mettre à jour l'agent (comme mettre-a-jour-agents.bat).
+- Redémarrage auto du PC après coupure de courant (réglage BIOS) + ouverture de session et lancement au démarrage.
+
+### Ce qu'il ne fait jamais sans ton go
+- Fermer une position, arrêter un plan, changer un levier ou un EA.
+
+### Comment il prévient
+- Rapport court sur Telegram (tout va bien / problème + action faite), alerte immédiate si quelque chose casse.
+- État visible dans l'admin (carte « PC de trading »), avec un battement de cœur : si plus de nouvelles depuis N min,
+  l'admin et Telegram signalent « PC injoignable » (détecté de l'extérieur, même PC éteint).
+
+### Points à décider au retour
+- Accès à distance fiable depuis le téléphone (outil de bureau à distance ou VPN).
+- Simple script de surveillance (léger, toujours actif) + Claude seulement pour diagnostiquer, ou Claude Code sur le
+  PC (plus puissant, mais ce PC n'a peut-être pas assez de mémoire).
+
 ## Annexe : plan de test avant le passage au réel (gardé à côté)
 Phase A (mécanismes, démo) : remontée des ordres ; cycle de vie d'un plan (attribution, pause avant/après 1er trade, arrêt,
 fermer les positions, demande d'arrêt, perte maximale, arrêt d'urgence) ; plusieurs plans sur un compte ; résistance
