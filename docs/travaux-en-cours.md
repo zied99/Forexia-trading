@@ -99,6 +99,18 @@ lui-même quand c'est sans risque.
 - État visible dans l'admin (carte « PC de trading »), avec un battement de cœur : si plus de nouvelles depuis N min,
   l'admin et Telegram signalent « PC injoignable » (détecté de l'extérieur, même PC éteint).
 
+### Préparé le 29/12/2026 (version 1.2.178, pas encore installé sur le PC)
+- `bridge/forexia_gardien.py` (gardien 1.0) + `bridge/installer-gardien.bat` ; `mettre-a-jour-agents.bat` le télécharge
+  et le relance. Tests : `python3 tests/gardien-check.py`.
+- Supabase (`schema.sql`, à relancer) : Telegram depuis la base (coffre `telegram_bot_token`, colonnes `tg_*` de
+  `admin_prefs`), alerte « PC injoignable » (gardien silencieux plus de 5 min).
+- Admin : onglet « 🖧 Cluster » (état des PC, comptes, journal, commandes, réglages Telegram).
+- Telegram : un bot à part pour le gardien, avec les commandes /etat /relancer /mt5 /maj /majgardien /pause /reprendre
+  /redemarrer oui.
+- Reste à faire : l'installer sur le PC de trading, le tester en vrai (Windows), régler le BIOS et l'ouverture de
+  session auto, l'installer aussi sur le PC de simulation (rôle simulation : il ne surveille pour l'instant que le PC
+  lui-même, pas la passerelle, l'exécuteur du suiveur ni l'agent Telegram).
+
 ### Points à décider au retour
 - Accès à distance fiable depuis le téléphone (outil de bureau à distance ou VPN).
 - Simple script de surveillance (léger, toujours actif) + Claude seulement pour diagnostiquer, ou Claude Code sur le

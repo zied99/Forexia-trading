@@ -554,3 +554,64 @@ create policy "Forexia : mes données" on public.user_kv for all to authenticate
   using (owner = auth.uid()) with check (owner = auth.uid());
 revoke all on public.user_kv from anon;
 grant select, insert, update, delete on public.user_kv to authenticated;
+
+-- ============================================================================
+-- Cluster : gardiens des PC (bridge/forexia_gardien.py) et alertes Telegram.
+-- Le gardien publie l'état de son PC dans user_kv (clé cluster.host.<PC>) et lit les commandes de l'admin
+-- (clé cluster.cmd.<PC>). La base remarque un PC qui ne donne plus de nouvelles (éteint, Internet coupé).
+-- ============================================================================
+alter table public.admin_prefs add column if not exists tg_on     boolean not null default false;
+alter table public.admin_prefs add column if not exists tg_chat   text check (char_length(tg_chat) <= 40);
+alter table public.admin_prefs add column if not exists tg_levels text[]  not null default '{bad,warn}';
+alter table public.alerts      add column if not exists tg_at     timestamptz;
+
+-- envoi Telegram : le jeton du bot du gardien est dans Supabase Vault sous le nom « telegram_bot_token ».
+-- Les alertes du gardien lui-même (kind = cluster) ne sont pas renvoyées : il les envoie déjà sur Telegram.
+create or replace function public.alert_telegram() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare p public.admin_prefs; k text; ic text;
+begin
+  if new.kind = 'cluster' then return new; end if;
+  select * into p from public.admin_prefs where owner = new.owner;
+  if p.owner is null or not p.tg_on or coalesce(p.tg_chat, '') = '' or not (new.level = any (p.tg_levels)) then return new; end if;
+  ic := case new.level when 'bad' then '🔴 ' when 'warn' then '🟠 ' else 'ℹ️ ' end;
+  begin
+    execute 'select decrypted_secret from vault.decrypted_secrets where name = ''telegram_bot_token'' limit 1' into k;
+    if k is null then return new; end if;
+    execute 'select net.http_post(url := $1, body := $2, headers := $3)' using
+      'https://api.telegram.org/bot' || k || '/sendMessage',
+      jsonb_build_object('chat_id', p.tg_chat, 'text', ic || new.title || E'\n' || coalesce(new.body, '') || E'\n\nAdmin : https://zied99.github.io/Forexia-trading/admin.html'),
+      jsonb_build_object('Content-Type', 'application/json');
+    update public.alerts set tg_at = now() where id = new.id;
+  exception when others then
+    null;  -- pas de Telegram possible (pg_net ou Vault absent) : l'alerte reste dans la page admin
+  end;
+  return new;
+end $$;
+drop trigger if exists alerts_telegram on public.alerts;
+create trigger alerts_telegram after insert on public.alerts for each row execute function public.alert_telegram();
+
+-- machines (agents MT5) et PC (gardiens) silencieux : contrôle toutes les 5 minutes par pg_cron
+create or replace function public.check_silent_machines() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.alerts (owner, machine_id, key, kind, level, title, body)
+  select m.owner, m.id, 'silent:' || m.id || ':' || coalesce(m.seen_at::text, 'jamais'), 'silence', 'bad',
+         'Machine silencieuse : ' || coalesce(m.name, m.id),
+         'Dernier relevé de l''agent : ' || coalesce(to_char(m.seen_at at time zone 'Europe/Paris', 'DD/MM HH24:MI'), 'jamais') ||
+         '. Le PC, Internet ou l''agent est arrêté : les plans de ce compte ne sont plus surveillés.'
+    from public.machines m
+   where m.owner is not null and m.seen_at < now() - interval '5 minutes'
+  on conflict (owner, key) do nothing;
+  insert into public.alerts (owner, key, kind, level, title, body)
+  select k.owner, 'pcsilent:' || k.key || ':' || k.updated_at::text, 'silence', 'bad',
+         'PC injoignable : ' || coalesce(k.data ->> 'name', substr(k.key, 14)),
+         'Le gardien de ce PC ne donne plus de nouvelles depuis ' || to_char(k.updated_at at time zone 'Europe/Paris', 'DD/MM HH24:MI') ||
+         '. Le PC est éteint, a redémarré ou n''a plus Internet. Les positions ouvertes restent chez le courtier avec leurs stops ; les EA ne tournent plus.'
+    from public.user_kv k
+   where k.key like 'cluster.host.%' and k.updated_at < now() - interval '5 minutes'
+     and coalesce((k.data ->> 'retired')::boolean, false) = false
+  on conflict (owner, key) do nothing;
+end $$;
+
+notify pgrst, 'reload schema';

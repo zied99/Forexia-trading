@@ -11,7 +11,8 @@
     "test:agent": "python3 tests/agent-check.py",
     "mcp": "node mcp/forexia-mcp.js",
     "mcp:http": "node mcp/forexia-mcp.js --http 3333",
-    "test:mcp": "node tests/mcp-check.js"
+    "test:mcp": "node tests/mcp-check.js",
+    "test:gardien": "python3 tests/gardien-check.py"
   },
   "bin": {
     "forexia-mcp": "mcp/forexia-mcp.js"

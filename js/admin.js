@@ -70,6 +70,7 @@
     $('adDoc').hidden = which !== 'doc';
     $('adAlerts').hidden = which !== 'alerts';
     $('adTracker').hidden = which !== 'tracker';
+    $('adCluster').hidden = which !== 'cluster';
     $('adNav').hidden = which === 'login';
     $('adUser').hidden = which === 'login';
     document.querySelectorAll('.cl-tab').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === which)));
@@ -649,7 +650,7 @@
       '<li>Supabase → SQL Editor : <code>select vault.create_secret(\'re_VOTRE_CLE\', \'resend_api_key\');</code> → Run (une seule fois ; la clé reste chiffrée dans Supabase, jamais dans la page).</li>' +
       '<li>Ici : votre adresse, cochez « Envoyer », choisissez les niveaux, Enregistrer, puis « Envoyer un test » (regardez aussi les indésirables).</li></ol></details>';
     const unread = alerts.filter((a) => !a.read_at).length;
-    const KIND = { tracker: '🩺 Suiveur', plan: '📈 Plans', machine: '🖥 Machines', request: '🙋 Demandes clients', test: 'Test' };
+    const KIND = { tracker: '🩺 Suiveur', plan: '📈 Plans', machine: '🖥 Machines', request: '🙋 Demandes clients', cluster: '🖧 Gardiens des PC', silence: '⚫ PC ou machine silencieux', test: 'Test' };
     const kinds = [...new Set(alerts.map((a) => a.kind).filter(Boolean))].sort();
     const q = V.aq.trim().toLowerCase();
     const shown = alerts.filter((a) => (V.alv === 'all' || a.level === V.alv) && (V.akind === 'all' || a.kind === V.akind) && (!V.aunread || !a.read_at) &&
@@ -707,7 +708,115 @@
     }
   });
 
-  function render() { if (view === 'doc') return; if (view === 'alerts') return renderAlerts(); if (view === 'tracker') return renderTracker(); if (view === 'ops') renderOps(); else if (view === 'plans') renderPlans(); else renderOverview(); }
+
+  // ---------- cluster (gardiens des PC : bridge/forexia_gardien.py) ----------
+  let hosts = [], hostsErr = '', clSent = {};
+  const HOST_ONLINE_S = 120, HOST_LOST_S = 300;
+  const hostAge = (h) => (Date.now() - new Date(h.updated_at).getTime()) / 1000;
+  const hostState = (h) => hostAge(h) > HOST_LOST_S ? 'lost' : hostAge(h) > HOST_ONLINE_S ? 'late' : (h.data && h.data.state) || 'ok';
+  const ST = { ok: ['ok', '🟢 Tout va bien'], warn: ['warn', '🟠 À surveiller'], bad: ['bad', '🔴 Problème'], late: ['warn', '⏳ En retard'], lost: ['bad', '⚫ Injoignable'] };
+  const ROLE = { trading: '📈 Trading', simulation: '🧪 Simulation', dev: '🧠 Développement' };
+  const fdur = (s) => { s = Math.round(s || 0); return s < 3600 ? Math.floor(s / 60) + ' min' : s < 86400 ? Math.floor(s / 3600) + ' h ' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') : Math.floor(s / 86400) + ' j ' + Math.floor(s % 86400 / 3600) + ' h'; };
+  async function loadHosts() {
+    try { hosts = (await C.listKvPrefix('cluster.host.')).filter((h) => h.data); hostsErr = ''; } catch (e) { if (e.code === 'auth') throw e; hosts = []; hostsErr = e.message; }
+    hosts.sort((a, b) => String(a.data.name).localeCompare(String(b.data.name)));
+    const n = hosts.filter((h) => ['bad', 'lost'].includes(hostState(h))).length;
+    $('adClCount').textContent = n; $('adClCount').hidden = !n;
+  }
+  async function hostCmd(id, cmd, arg) {
+    const c = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), cmd: cmd, arg: arg || null, at: new Date().toISOString() };
+    await C.putKv('cluster.cmd.' + id, c);
+    clSent[id] = c;
+    toast('Commande envoyée : le gardien l\'exécute dans les 30 secondes.');
+    renderCluster();
+  }
+  const CMD_TXT = { etat: 'État', relancer: 'Relancer les agents', mt5: 'Rouvrir MT5', maj: 'Mettre à jour les agents', majgardien: 'Mettre à jour le gardien', pause: 'Pause des réparations', reprendre: 'Reprise des réparations', redemarrer: 'Redémarrer le PC' };
+  function hostCard(h) {
+    const d = h.data, id = d.id || h.key.slice(13), s = hostState(h), [cls, txt] = ST[s] || ST.ok, sy = d.system || {};
+    const online = s !== 'lost' && s !== 'late';
+    let x = '<article class="ad-card ad-host ' + cls + '"><div class="ad-host-head"><h2>🖥 ' + esc(d.name || id) + '</h2><span class="ad-badge">' + esc(ROLE[d.role] || d.role || '') + '</span><span class="ad-badge ' + cls + '">' + txt + '</span>' +
+      (d.paused ? '<span class="ad-badge warn">⏸ réparations en pause</span>' : '') + '<span class="ad-muted">vu ' + ago(h.updated_at) + ' · gardien ' + esc(d.version || '?') + (d.telegram ? ' · ✈️ Telegram' : '') + '</span></div>';
+    if (s === 'lost') x += '<p class="cl-warn">Le gardien ne donne plus de nouvelles depuis ' + ago(h.updated_at) + ' : PC éteint, redémarré ou sans Internet. Les positions restent chez le courtier avec leurs stops, mais les EA ne tournent plus. Une alerte a été créée (e-mail / Telegram si activés).</p>';
+    const kpi = [];
+    if (sy.uptimeS != null) kpi.push(['Allumé depuis', fdur(sy.uptimeS), sy.uptimeS < 600 ? 'warn' : '']);
+    if (sy.memPct != null) kpi.push(['Mémoire', sy.memPct + ' %' + (sy.memTotalGb ? ' de ' + Math.round(sy.memTotalGb) + ' Go' : ''), sy.memPct > 92 ? 'bad' : sy.memPct > 80 ? 'warn' : '']);
+    if (sy.diskFreeGb != null) kpi.push(['Disque libre', Math.round(sy.diskFreeGb) + ' Go', sy.diskFreeGb < 5 ? 'bad' : sy.diskFreeGb < 20 ? 'warn' : '']);
+    kpi.push(['Mise à jour Windows', sy.rebootPending ? 'redémarrage en attente' : 'rien en attente', sy.rebootPending ? 'warn' : '']);
+    x += '<div class="ad-host-kpi">' + kpi.map((k) => '<div class="' + k[2] + '"><small>' + k[0] + '</small><b>' + esc(k[1]) + '</b></div>').join('') + '</div>';
+    const comps = d.components || [];
+    if (comps.length) {
+      const yn = (v, a, b) => v == null ? '<span class="ad-muted">—</span>' : v ? '<span class="ad-ok">' + a + '</span>' : '<span class="ad-ko">' + b + '</span>';
+      x += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Compte</th><th class="l">État</th><th>Agent</th><th>MT5</th><th>Courtier</th><th>Algo Trading</th><th>Nouvelles</th><th>Positions</th><th></th></tr></thead><tbody>' +
+        comps.map((c) => { const [cc] = ST[c.state] || ST.ok; return '<tr><td class="l"><b>' + esc(c.name) + '</b>' + (c.tradeMode ? '<small>' + esc(c.tradeMode) + (c.agentVersion ? ' · agent ' + esc(c.agentVersion) : '') + '</small>' : '') + '</td>' +
+          '<td class="l"><span class="ad-badge ' + cc + '">' + (ST[c.state] || ST.ok)[1].split(' ')[0] + '</span> ' + esc(c.detail) + '</td>' +
+          '<td>' + yn(c.agentRunning, 'en marche', 'arrêté') + '</td><td>' + yn(c.mt5Running, 'ouvert', 'fermé') + '</td><td>' + yn(c.connected, 'connecté', 'déconnecté') + '</td><td>' + yn(c.algoTrading, 'autorisé', 'coupé') + '</td>' +
+          '<td>' + (c.ageS != null ? (c.ageS < 90 ? c.ageS + ' s' : fdur(c.ageS)) : '—') + '</td><td>' + (c.positions != null ? c.positions : '—') + '</td>' +
+          '<td class="ad-host-acts">' + (online ? '<button type="button" class="cl-ghost small" data-hc="' + esc(id) + '|relancer|' + esc(c.instance || 'principal') + '">♻ Agent</button>' + (c.mt5Running ? '' : '<button type="button" class="cl-ghost small" data-hc="' + esc(id) + '|mt5|' + esc(c.instance || 'principal') + '">▶ MT5</button>') : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    } else if (d.role === 'trading') x += '<p class="ad-muted">Aucun agent MT5 trouvé sur ce PC (fichiers %APPDATA%\\Forexia\\agent*.json).</p>';
+    if ((d.checks || []).length) x += '<ul class="ad-host-checks">' + d.checks.map((c) => '<li class="' + c[0] + '">' + (c[0] === 'bad' ? '🔴 ' : '🟠 ') + esc(c[1]) + '</li>').join('') + '</ul>';
+    // commandes
+    const sent = clSent[id], lc = d.lastCmd, pend = sent && (!lc || lc.id !== sent.id);
+    if (pend) x += '<p><b>⏳ « ' + esc(CMD_TXT[sent.cmd] || sent.cmd) + ' » envoyé ' + ago(sent.at) + '</b> : en attente du gardien' + (online ? ' (moins de 30 s)' : ' — il est injoignable, la commande sera ignorée si elle a plus de 10 minutes à son retour') + '.</p>';
+    else if (lc) x += '<p class="ad-host-last ' + (lc.ok ? 'ok' : 'bad') + '"><b>Dernière commande :</b> ' + esc(CMD_TXT[lc.cmd] || lc.cmd) + ' · ' + fdate(lc.at) + ' · ' + (lc.ok ? '✔ ' : '✖ ') + esc(String(lc.msg || '').split('\n')[0]) + '</p>';
+    const b = (cmd, label, extra) => '<button type="button" class="' + (extra || 'cl-ghost') + ' small" data-hc="' + esc(id) + '|' + cmd + '"' + (online ? '' : ' disabled') + '>' + label + '</button>';
+    x += '<div class="ad-ctl ad-ctl-left">' + b('etat', '🔄 Relevé maintenant') + b('relancer', '♻ Relancer tous les agents') + b('maj', '⬆ Mettre à jour les agents') + b('majgardien', '⬆ Mettre à jour le gardien') +
+      (d.paused ? b('reprendre', '▶ Reprendre les réparations') : b('pause', '⏸ Pause des réparations')) + b('redemarrer', '🔁 Redémarrer le PC', 'cl-ghost ad-danger') +
+      (s === 'lost' ? '<button type="button" class="cl-ghost small ad-danger" data-hforget="' + esc(h.key) + '">🗑 Oublier ce PC</button>' : '') + '</div>';
+    const A = d.actions || [];
+    if (A.length) x += '<details class="ad-host-log"><summary>Journal du gardien (' + A.length + ')</summary><ul>' + A.map((a) => '<li class="' + (a.ok ? '' : 'bad') + '"><span class="ad-muted">' + fdate(a.at) + '</span> ' + esc(a.txt) + '</li>').join('') + '</ul></details>';
+    return x + '</article>';
+  }
+  function renderCluster() {
+    const p = prefs || {}, lv = (k) => (p.tg_levels || ['bad', 'warn']).includes(k);
+    let h = '<div class="cl-intro"><h1>🖧 Cluster</h1><p>Les PC de Forexia, chacun surveillé par son <b>gardien</b> : il vérifie toutes les 30 secondes le PC, MT5 et les agents, répare tout seul ce qui est sans risque (agent arrêté ou figé, MT5 fermé) et prévient ici, par e-mail et sur Telegram. Il ne ferme jamais une position, n\'arrête jamais un plan et ne change ni levier ni EA. Si un PC s\'éteint, c\'est la base qui le remarque (contrôle toutes les 5 minutes).</p></div>';
+    if (hostsErr) h += '<p class="cl-warn">' + esc(hostsErr) + '</p>';
+    if (!hosts.length) h += '<article class="ad-card"><h2>Aucun PC relié pour l\'instant</h2><ol class="ad-mail-help"><li>Sur le PC de trading, dans <code>C:\\ForexiaAgent</code> : double-clic sur <code>mettre-a-jour-agents.bat</code> (il télécharge le gardien), puis double-clic sur <code>installer-gardien.bat</code>.</li>' +
+      '<li>Il demande l\'identifiant et le mot de passe de <b>ce compte admin</b> (une seule fois), le nom du PC, puis propose Telegram.</li><li>Le PC apparaît ici en moins d\'une minute. Le gardien redémarre tout seul (tâche planifiée toutes les 5 minutes).</li></ol></article>';
+    h += hosts.map(hostCard).join('');
+    // Telegram
+    h += '<details class="ad-card ad-mail"' + (p.tg_on ? '' : ' open') + '><summary><b>✈️ Telegram</b> ' + (p.tg_on ? '<span class="ad-badge ok">activé</span>' : '<span class="ad-badge">la base n\'envoie rien</span>') + '</summary>' +
+      '<p class="ad-muted">Deux sources : le <b>gardien</b> envoie ses messages lui-même (réparations, changements d\'état, rapport du matin, réponses aux commandes /etat, /relancer…) ; la <b>base</b> envoie les autres alertes, dont « PC injoignable » quand le gardien ne peut plus rien dire.</p>' +
+      '<div class="ad-mail-row"><label class="cl-field">Identifiant de la conversation<input id="adTgChat" inputmode="numeric" value="' + esc(p.tg_chat || '') + '" placeholder="donné par installer-gardien.bat"></label>' +
+      '<label class="ad-gen-check"><input type="checkbox" id="adTgOn"' + (p.tg_on ? ' checked' : '') + '> Envoyer</label>' +
+      '<span class="ad-mail-lv">Niveaux : <label><input type="checkbox" data-tlv="bad"' + (lv('bad') ? ' checked' : '') + '> Critiques</label><label><input type="checkbox" data-tlv="warn"' + (lv('warn') ? ' checked' : '') + '> Avertissements</label><label><input type="checkbox" data-tlv="info"' + (lv('info') ? ' checked' : '') + '> Infos</label></span>' +
+      '<button type="button" class="cl-primary small" id="adTgSave">Enregistrer</button><button type="button" class="cl-ghost small" id="adTgTest">Envoyer un test</button></div>' +
+      '<ol class="ad-mail-help"><li>Telegram → <b>@BotFather</b> → <code>/newbot</code> → nom « Forexia Gardien » : il donne un <b>jeton</b>. Un bot <b>à part</b>, pas celui de l\'agent Claude (deux programmes ne peuvent pas lire le même bot).</li>' +
+      '<li><code>installer-gardien.bat</code> demande ce jeton, puis d\'envoyer <code>/start</code> au bot : il affiche l\'identifiant de la conversation. Collez-le ci-dessus.</li>' +
+      '<li>Supabase → SQL Editor : <code>select vault.create_secret(\'LE_JETON_DU_BOT\', \'telegram_bot_token\');</code> → Run (une seule fois ; le jeton reste chiffré dans Supabase).</li>' +
+      '<li>Cochez « Envoyer », Enregistrer, puis « Envoyer un test ».</li></ol>' +
+      '<p class="ad-muted">Commandes sur Telegram : ' + ['/etat', '/relancer', '/relancer compte2', '/mt5', '/maj', '/majgardien', '/pause', '/reprendre', '/redemarrer oui', '/aide'].map((c) => '<code>' + c + '</code>').join(' ') + '</p></details>';
+    $('adCluster').innerHTML = h;
+  }
+  $('adCluster').addEventListener('click', async (ev) => {
+    const t = ev.target, hc = t.closest('[data-hc]');
+    try {
+      if (hc) {
+        const [id, cmd, arg] = hc.dataset.hc.split('|'), h = hosts.find((x) => (x.data.id || x.key.slice(13)) === id), name = h ? h.data.name : id;
+        if (cmd === 'redemarrer' && !confirm('Redémarrer le PC « ' + name + ' » ?\n\nLes MT5 et les agents seront coupés une à deux minutes. Les positions restent chez le courtier avec leurs stops ; le gardien et les agents repartent seuls au retour (si l\'ouverture de session de Windows est automatique).')) return;
+        if (cmd === 'maj' && !confirm('Mettre à jour et relancer tous les agents de « ' + name + ' » ?')) return;
+        if (cmd === 'pause' && !confirm('Suspendre les réparations automatiques sur « ' + name + ' » ? Le gardien continue de surveiller et de prévenir.')) return;
+        return await hostCmd(id, cmd, cmd === 'redemarrer' ? 'oui' : arg === 'principal' ? '' : arg);
+      }
+      const fg = t.closest('[data-hforget]');
+      if (fg) { if (!confirm('Oublier ce PC ? Il disparaît de la liste (il reviendra si son gardien redonne des nouvelles).')) return; await C.deleteKv(fg.dataset.hforget); await loadHosts(); return renderCluster(); }
+      if (t.id === 'adTgSave' || t.id === 'adTgTest') {
+        const chat = $('adTgChat').value.trim(), levels = Array.from(document.querySelectorAll('[data-tlv]:checked')).map((x) => x.dataset.tlv);
+        if ($('adTgOn').checked && !/^-?\d{3,20}$/.test(chat)) return toast('Identifiant de conversation : un nombre (donné par installer-gardien.bat).');
+        const np = { tg_chat: chat || null, tg_on: $('adTgOn').checked, tg_levels: levels.length ? levels : ['bad'] };
+        await C.putAdminPrefs(np); prefs = Object.assign({}, prefs || {}, np);
+        if (t.id === 'adTgTest') {
+          if (!np.tg_on) return toast('Cochez « Envoyer » puis réessayez.');
+          await C.addAlert({ key: 'test:tg:' + Date.now(), kind: 'test', level: np.tg_levels[0], title: 'Test des alertes Forexia', body: 'Si vous lisez ce message sur Telegram, la base sait vous prévenir (même PC éteint).' });
+          await loadAlerts();
+          const a = alerts.find((x) => x.kind === 'test');
+          toast(a && a.tg_at ? 'Test envoyé sur Telegram.' : 'Alerte de test créée mais pas de Telegram : jeton absent du coffre Supabase, ou script SQL à relancer.');
+        } else toast('Préférences Telegram enregistrées.');
+        renderCluster();
+      }
+    } catch (e) { toast(/tg_|admin_prefs|schema/.test(e.message) ? 'Exécutez à nouveau supabase/schema.sql dans Supabase.' : e.message); }
+  });
+
+  function render() { if (view === 'doc') return; if (view === 'cluster') return renderCluster(); if (view === 'alerts') return renderAlerts(); if (view === 'tracker') return renderTracker(); if (view === 'ops') renderOps(); else if (view === 'plans') renderPlans(); else renderOverview(); }
 
   // ---------- données ----------
   async function refresh(full) {
@@ -715,6 +824,7 @@
     try {
       [machines, acts, settings] = await Promise.all([C.listMachines(), C.listActivations(), C.listSettings().catch(() => [])]);
       await loadAlerts().catch(() => {});
+      await loadHosts().catch(() => {});
       await loadPlanStatus();
       if (trackerBad().length && !myPlans) await loadPlans().catch(() => {});
       if (pending().length) { try { eaMeta = Object.fromEntries((await C.listPlanEas()).map((e) => [e.plan_id, e])); } catch (e) { /* sans levier du FX */ } }
@@ -730,7 +840,7 @@
       if (needSnaps) snapAt = Date.now();
       $('adLive').classList.remove('err'); $('adLive').title = 'Actualisé à ' + new Date().toLocaleTimeString('fr-FR') + ' (toutes les ' + REFRESH_S + ' s)';
       if (view === 'tracker') await loadTracker().catch(() => {});
-      if (!document.querySelector('#adOps input:focus, #adOverview input:focus, #adOverview select:focus, #adAlerts input:focus, #adAlerts select:focus, #adPlans input:focus, #adPlans select:focus, #adTracker input:focus, #adTracker select:focus') && $('adLink').hidden) render();
+      if (!document.querySelector('#adOps input:focus, #adOverview input:focus, #adOverview select:focus, #adAlerts input:focus, #adAlerts select:focus, #adPlans input:focus, #adPlans select:focus, #adTracker input:focus, #adTracker select:focus, #adCluster input:focus') && $('adLink').hidden) render();
     } catch (e) {
       if (e.code === 'auth') { stop(); show('login'); return; }
       $('adLive').classList.add('err'); $('adLive').title = e.message;
@@ -798,6 +908,7 @@
     view = b.dataset.view; show(view); render();
     if (view === 'plans') { try { await loadPlans(); } catch (e) { return show('login'); } if (view === 'plans') renderPlans(); }
     if (view === 'tracker') { await loadTracker(); if (!myPlans) await loadPlans().catch(() => {}); if (view === 'tracker') renderTracker(); }
+    if (view === 'cluster') { try { await loadHosts(); if (!prefs) prefs = await C.getAdminPrefs().catch(() => null); } catch (e) { return show('login'); } if (view === 'cluster') renderCluster(); }
     if (view === 'alerts') {
       try { await loadAlerts(); if (!prefs) prefs = await C.getAdminPrefs().catch(() => null); } catch (e) { return show('login'); }
       if (view !== 'alerts') return;
