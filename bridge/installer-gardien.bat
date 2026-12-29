@@ -23,14 +23,16 @@ if not defined PY (
   exit /b 2
 )
 
+rem  certificats du magasin Windows (antivirus ou reseau qui inspecte le HTTPS)
+%PY% -c "import truststore" >nul 2>nul || %PY% -m pip install --user --quiet truststore
+
+rem  toujours la derniere version du gardien (en cas d'echec, on garde celle qui est la)
+curl.exe -fsSL -o forexia_gardien.py.new "%BASE%/forexia_gardien.py" && %PY% -m py_compile forexia_gardien.py.new && move /y forexia_gardien.py.new forexia_gardien.py >nul
+if exist forexia_gardien.py.new del forexia_gardien.py.new
 if not exist forexia_gardien.py (
-  echo Telechargement du gardien...
-  curl.exe -fsSL -o forexia_gardien.py "%BASE%/forexia_gardien.py"
-  if errorlevel 1 (
-    echo ECHEC du telechargement : verifiez Internet puis relancez.
-    pause
-    exit /b 2
-  )
+  echo ECHEC du telechargement du gardien : verifiez Internet puis relancez.
+  pause
+  exit /b 2
 )
 
 if exist "%APPDATA%\Forexia\gardien.json" (

@@ -42,6 +42,7 @@ for %%V in (3.12 3.13 3.11 3.10 3) do (
   )
 )
 if not defined PY (echo   ERREUR : Python introuvable ^(py install 3.12^). & goto :fin)
+py -%PY% -c "import truststore" >nul 2>nul || py -%PY% -m pip install --user --quiet truststore
 powershell -NoProfile -Command "$j = @{ mcpServers = @{ gardien = @{ command = 'py'; args = @('-%PY%', (Join-Path '%DIR%' 'gardien_mcp.py')) } } } | ConvertTo-Json -Depth 5; [IO.File]::WriteAllText((Join-Path '%WS%' '.mcp.json'), $j)"
 echo [2/6] Python %PY% : outils du gardien branches.
 

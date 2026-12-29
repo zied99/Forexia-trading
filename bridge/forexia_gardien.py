@@ -34,7 +34,16 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.1"
+VERSION = "1.2"
+
+# Certificats : passer par le magasin de Windows (antivirus ou réseau qui inspecte le HTTPS, certificats d'entreprise).
+# Sans le module truststore (installé par installer-gardien.bat), Python utilise sa propre liste.
+try:
+    import truststore  # type: ignore
+    truststore.inject_into_ssl()
+    TRUSTSTORE = True
+except Exception:  # noqa: BLE001
+    TRUSTSTORE = False
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -967,7 +976,13 @@ def setup_telegram(cfg):
     try:
         me = tg.call("getMe", {})
     except (urllib.error.URLError, OSError, ValueError) as e:
-        print("Jeton refusé par Telegram (%s). Relancez : python forexia_gardien.py --telegram" % e)
+        if "CERTIFICATE_VERIFY_FAILED" in str(e):
+            print("Connexion à Telegram bloquée par un certificat inconnu (%s).\n"
+                  "Un antivirus ou le réseau inspecte les connexions sécurisées. Correctif : %s -m pip install --user truststore\n"
+                  "puis relancez installer-gardien.bat. Diagnostic : ouvrez https://api.telegram.org dans le navigateur, cadenas → certificat → émetteur."
+                  % ("module truststore actif" if TRUSTSTORE else "module truststore absent", os.path.basename(sys.executable)))
+        else:
+            print("Jeton refusé par Telegram (%s). Relancez installer-gardien.bat" % e)
         cfg.pop("telegram", None)
         return
     name = (me.get("result") or {}).get("username")

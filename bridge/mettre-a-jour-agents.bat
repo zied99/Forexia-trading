@@ -53,6 +53,7 @@ move /y ajouter-compte.bat.new ajouter-compte.bat >nul
 if exist __pycache__ rmdir /s /q __pycache__
 if exist installer-gardien.bat.new move /y installer-gardien.bat.new installer-gardien.bat >nul
 if exist agent-trading.bat.new move /y agent-trading.bat.new agent-trading.bat >nul
+%PY% -c "import truststore" >nul 2>nul || %PY% -m pip install --user --quiet truststore >nul 2>nul
 if exist gardien_mcp.py.new (
   %PY% -m py_compile gardien_mcp.py.new >nul 2>nul && move /y gardien_mcp.py.new gardien_mcp.py >nul
   if exist gardien_mcp.py.new del gardien_mcp.py.new
