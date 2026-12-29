@@ -123,6 +123,7 @@ G.sysinfo = lambda: {"uptimeS": 7200, "memPct": 40, "diskFreeGb": 200}
 G.start_mt5 = lambda path: started.append(("mt5", path))
 G.start_agent = lambda inst: started.append(("agent", inst))
 G.kill = lambda pids: started.append(("kill", tuple(pids or [])))
+G.start_claude = lambda bat: started.append(("claude", bat))
 cl, tg = FakeCloud(), FakeTg()
 g = G.Gardien({"name": "PC trading", "host_id": "pc-trading"}, cl, tg)
 g.loop(once=True)
@@ -172,6 +173,60 @@ t("reprise : agent relancé", ("agent", "compte2") in started, started)
 rep = G.fmt_report(cl.kv["cluster.host.pc-trading"])
 t("rapport lisible", "PC trading" in rep and "Compte 111" in rep and "mémoire 40 %" in rep, rep)
 t("aide", "/redemarrer" in g.run_command("aide", None, "t"))
+
+
+# --- photo locale et ordres de l'agent Claude (gardien_mcp.py)
+import threading  # noqa: E402
+import gardien_mcp as MCP  # noqa: E402
+cl.recent_alerts = lambda n=40: [{"at": "2026-12-29T10:00:00Z", "level": "warn", "title": "Marge basse", "body": "136 %"}]
+cl.activations = lambda mids: [{"machine_id": "m-1", "label": "Plan EURUSD", "magic": 7, "status": "en cours", "desired": "run", "reason": "OK", "capital": 100, "data": {"maxLossPct": 50}}]
+g.extra_at = 0
+g.loop(once=True)
+snap, warn = MCP.snapshot()
+t("photo locale écrite", snap and snap["id"] == "pc-trading" and "m-1" in snap["machines"] and warn is None, warn)
+r = MCP.handle({"id": 1, "method": "tools/list"})
+names = [x["name"] for x in r["tools"]]
+t("outils MCP", {"etat_pc", "comptes", "plans", "alertes", "journal_agent", "journal_mt5", "relancer_agent", "redemarrer_pc"} <= set(names), names)
+t("initialize", MCP.handle({"id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})["protocolVersion"] == "2025-06-18")
+call = lambda n, a=None: MCP.handle({"id": 2, "method": "tools/call", "params": {"name": n, "arguments": a or {}}})["content"][0]["text"]
+t("etat_pc", "PC trading" in call("etat_pc") and "Compte 111" in call("etat_pc"))
+t("comptes : un compte précis", '"Compte 222' in call("comptes", {"compte": "222"}) and "Compte 111" not in call("comptes", {"compte": "222"}))
+t("compte inconnu", "inconnu" in call("comptes", {"compte": "999"}))
+t("plans", "Plan EURUSD" in call("plans") and "Compte 111" in call("plans"))
+t("alertes", "Marge basse" in call("alertes"))
+with open(os.path.join(TMP, "Forexia", "agent-compte2.log"), "w", encoding="utf-8") as f:
+    f.write("ligne 1\n✖ erreur MT5\nligne 3\n")
+t("journal de l'agent (filtre)", call("journal_agent", {"compte": "compte2", "filtre": "erreur"}).strip() == "✖ erreur MT5")
+t("redémarrage refusé sans confirmation", "Refusé" in call("redemarrer_pc"))
+stop = threading.Event()
+
+
+def fake_gardien():
+    while not stop.is_set():
+        g.local_commands()
+        time.sleep(0.2)
+
+
+th = threading.Thread(target=fake_gardien)
+th.start()
+del started[:]
+r = call("relancer_agent", {"compte": "compte2"})
+t("ordre passé au gardien et exécuté", r.startswith("✔") and ("agent", "compte2") in started, r)
+t("noté dans le journal du gardien", "agent Claude" in g.actions[0]["txt"], g.actions[0])
+stop.set()
+th.join()
+with open(os.path.join(TMP, "Forexia", "gardien-cmd.json"), "w") as f:
+    json.dump({"id": "z", "cmd": "claude", "at": G.utc_now_iso()}, f)
+g.local_commands()
+with open(os.path.join(TMP, "Forexia", "gardien-cmd-result.json")) as f:
+    t("l'agent Claude ne peut pas se relancer lui-même", json.load(f)["ok"] is False)
+t("agent Claude détecté", G.claude_pids([{"pid": 5, "name": "node.exe", "cmd": "node claude-code/cli.js --channels plugin:telegram@claude-plugins-official"}]) == [5])
+t("agent Claude arrêté → relance", G.judge_claude([], 3600, None)["repair"] == "start_claude" and G.judge_claude([5], 3600, None)["state"] == "ok")
+with open(os.path.join(TMP, "Forexia", "agent-claude.json"), "w") as f:
+    json.dump({"bat": "/x/agent-trading.bat"}, f)
+g.loop(once=True)
+cs = [c for c in cl.kv["cluster.host.pc-trading"]["components"] if c["kind"] == "claude"]
+t("agent Claude surveillé et relancé", cs and ("claude" in str(started) or any("Claude" in a["txt"] for a in g.actions)), (cs, g.actions[:2]))
 
 print("%d réussis, %d échoués" % (ok, bad))
 sys.exit(1 if bad else 0)

@@ -730,7 +730,7 @@
     toast('Commande envoyée : le gardien l\'exécute dans les 30 secondes.');
     renderCluster();
   }
-  const CMD_TXT = { etat: 'État', relancer: 'Relancer les agents', mt5: 'Rouvrir MT5', maj: 'Mettre à jour les agents', majgardien: 'Mettre à jour le gardien', pause: 'Pause des réparations', reprendre: 'Reprise des réparations', redemarrer: 'Redémarrer le PC' };
+  const CMD_TXT = { etat: 'État', relancer: 'Relancer les agents', mt5: 'Rouvrir MT5', maj: 'Mettre à jour les agents', majgardien: 'Mettre à jour le gardien', pause: 'Pause des réparations', reprendre: 'Reprise des réparations', redemarrer: 'Redémarrer le PC', claude: 'Relancer l\'agent Claude' };
   function hostCard(h) {
     const d = h.data, id = d.id || h.key.slice(13), s = hostState(h), [cls, txt] = ST[s] || ST.ok, sy = d.system || {};
     const online = s !== 'lost' && s !== 'late';
@@ -751,7 +751,7 @@
           '<td class="l"><span class="ad-badge ' + cc + '">' + (ST[c.state] || ST.ok)[1].split(' ')[0] + '</span> ' + esc(c.detail) + '</td>' +
           '<td>' + yn(c.agentRunning, 'en marche', 'arrêté') + '</td><td>' + yn(c.mt5Running, 'ouvert', 'fermé') + '</td><td>' + yn(c.connected, 'connecté', 'déconnecté') + '</td><td>' + yn(c.algoTrading, 'autorisé', 'coupé') + '</td>' +
           '<td>' + (c.ageS != null ? (c.ageS < 90 ? c.ageS + ' s' : fdur(c.ageS)) : '—') + '</td><td>' + (c.positions != null ? c.positions : '—') + '</td>' +
-          '<td class="ad-host-acts">' + (online ? '<button type="button" class="cl-ghost small" data-hc="' + esc(id) + '|relancer|' + esc(c.instance || 'principal') + '">♻ Agent</button>' + (c.mt5Running ? '' : '<button type="button" class="cl-ghost small" data-hc="' + esc(id) + '|mt5|' + esc(c.instance || 'principal') + '">▶ MT5</button>') : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+          '<td class="ad-host-acts">' + (online && c.kind === 'claude' ? '<button type="button" class="cl-ghost small" data-hc="' + esc(id) + '|claude">♻ Relancer</button>' : online ? '<button type="button" class="cl-ghost small" data-hc="' + esc(id) + '|relancer|' + esc(c.instance || 'principal') + '">♻ Agent</button>' + (c.mt5Running ? '' : '<button type="button" class="cl-ghost small" data-hc="' + esc(id) + '|mt5|' + esc(c.instance || 'principal') + '">▶ MT5</button>') : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
     } else if (d.role === 'trading') x += '<p class="ad-muted">Aucun agent MT5 trouvé sur ce PC (fichiers %APPDATA%\\Forexia\\agent*.json).</p>';
     if ((d.checks || []).length) x += '<ul class="ad-host-checks">' + d.checks.map((c) => '<li class="' + c[0] + '">' + (c[0] === 'bad' ? '🔴 ' : '🟠 ') + esc(c[1]) + '</li>').join('') + '</ul>';
     // commandes

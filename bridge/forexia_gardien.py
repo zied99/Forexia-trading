@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.0"
+VERSION = "1.1"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -203,6 +203,36 @@ def judge(comp, machine, now, boot_s, rules):
     return res
 
 
+def claude_cfg(folder=None):
+    """Agent Claude du PC (installé par agent-trading.bat) : {"bat": chemin du lanceur} ou None."""
+    try:
+        with open(os.path.join(folder or os.path.join(appdata(), "Forexia"), "agent-claude.json"), "r", encoding="utf-8") as f:
+            c = json.load(f)
+        return c if c.get("bat") else None
+    except (OSError, ValueError):
+        return None
+
+
+def claude_pids(procs):
+    """Processus de l'agent Claude Code relié à Telegram (claude --channels …telegram) ou son lanceur en cours."""
+    out = []
+    for p in procs:
+        cmd = (p.get("cmd") or "").lower()
+        if ("--channels" in cmd and "telegram" in cmd and "claude" in cmd) or ("agent-trading.bat" in cmd and (p.get("name") or "").lower() == "cmd.exe"):
+            out.append(p["pid"])
+    return out
+
+
+def judge_claude(pids, boot_s, rules):
+    R = dict(DEFAULT_RULES, **(rules or {}))
+    grace = boot_s is not None and boot_s < R["bootGraceMin"] * 60
+    res = {"kind": "claude", "instance": "@claude", "name": "Agent Claude (Telegram)", "agentRunning": bool(pids),
+           "state": "ok", "detail": "En ligne : vous pouvez lui écrire sur Telegram", "repair": None}
+    if not pids:
+        res.update(state="bad", detail="Agent Claude arrêté : il ne répond plus sur Telegram", repair=None if grace else "start_claude")
+    return res
+
+
 def allow_repair(history, key, now, max_per_hour):
     """Limite les réparations : au plus max_per_hour par élément et par heure."""
     recent = [t for t in history.get(key, []) if now - t < 3600]
@@ -275,6 +305,7 @@ COMMANDS = {
     "relancer": "relancer les agents (ou : /relancer compte2)",
     "mt5": "rouvrir MT5 (ou : /mt5 compte2)",
     "maj": "mettre à jour et relancer les agents",
+    "claude": "relancer l'agent Claude (s'il ne répond plus)",
     "majgardien": "mettre à jour le gardien",
     "pause": "suspendre les réparations automatiques",
     "reprendre": "reprendre les réparations automatiques",
@@ -391,6 +422,12 @@ def start_mt5(terminal):
     subprocess.Popen([terminal], cwd=os.path.dirname(terminal))
 
 
+def start_claude(bat):
+    if not bat or not os.path.exists(bat):
+        raise GardienError("lanceur de l'agent Claude introuvable : %s" % bat)
+    subprocess.Popen('start "Agent Claude Forexia" /min cmd /c ""%s" auto"' % bat, shell=True, cwd=os.path.dirname(bat))
+
+
 def update_agents():
     bat = os.path.join(HERE, "mettre-a-jour-agents.bat")
     if not os.path.exists(bat):
@@ -480,6 +517,15 @@ class Cloud:
         rows = self.rest("GET", "machines?select=id,name,seen_at,info,positions&id=in.(" + ",".join(ids) + ")") or []
         return {r["id"]: r for r in rows}
 
+    def recent_alerts(self, n=40):
+        return self.rest("GET", "alerts?select=at,level,kind,title,body,machine_id&order=at.desc&limit=%d" % n) or []
+
+    def activations(self, mids):
+        mids = [m for m in mids if m]
+        if not mids:
+            return []
+        return self.rest("GET", "activations?select=id,machine_id,plan_id,label,status,desired,reason,capital,magic,mode,updated_at,data&machine_id=in.(" + ",".join(mids) + ")") or []
+
     def alert(self, key, level, title, body=""):
         self.rest("POST", "alerts?on_conflict=owner,key", [{"key": key[:300], "kind": "cluster", "level": level,
                                                             "title": title[:200], "body": (body or "")[:1990]}],
@@ -512,9 +558,25 @@ class Telegram:
             except (urllib.error.URLError, socket.timeout, OSError, ValueError) as e:
                 log("Telegram : envoi impossible (%s)" % e)
 
+    @property
+    def listen(self):
+        """Le gardien lit-il les messages du bot ? Non si l'agent Claude utilise ce bot (un seul lecteur possible)."""
+        t = self.cfg.get("telegram") or {}
+        if t.get("listen") is False:
+            return False
+        try:
+            with open(os.path.join(os.path.expanduser("~"), ".claude", "channels", "telegram", ".env"), "r", encoding="utf-8") as f:
+                for line in f:
+                    k, _, v = line.strip().partition("=")
+                    if k == "TELEGRAM_BOT_TOKEN" and v.strip() and v.strip() == t.get("token"):
+                        return False
+        except OSError:
+            pass
+        return True
+
     def updates(self):
         """Messages reçus depuis le dernier appel : [(chat_id, texte)]. Seuls les chats autorisés sont gardés."""
-        if not self.on:
+        if not self.on or not self.listen:
             return []
         p = {"timeout": 0, "allowed_updates": json.dumps(["message"])}
         if self.offset is not None:
@@ -547,6 +609,9 @@ class Gardien:
         self.status = {}
         self.report_day = cfg.get("report_day")
         self.restart_me = False
+        self.machines_rows = {}
+        self.extra = {}        # alertes et plans récents (photo locale pour l'agent Claude)
+        self.extra_at = 0
 
     @property
     def rules(self):
@@ -583,6 +648,13 @@ class Gardien:
         for c, j in zip(comps, judged):
             if j["repair"] and not self.paused:
                 self.repair(c, j, now)
+        cc = claude_cfg()
+        if cc:
+            jc = judge_claude(claude_pids(procs), sy.get("uptimeS"), self.rules)
+            if jc["repair"] and not self.paused:
+                self.repair({"instance": "@claude", "bat": cc["bat"]}, jc, now)
+            judged.append(jc)
+        self.machines_rows = ms
         checks = system_checks(sy, self.rules)
         st = overall(judged, checks)
         self.status = {"id": self.id, "name": self.cfg.get("name") or socket.gethostname(), "role": self.cfg.get("role") or "trading",
@@ -613,6 +685,9 @@ class Gardien:
                 time.sleep(2)
                 start_agent(comp["instance"])
                 txt = "%s : %s → agent relancé" % (j["name"], j["detail"].lower())
+            elif j["repair"] == "start_claude":
+                start_claude(comp.get("bat"))
+                txt = "Agent Claude arrêté → relancé"
             elif j["repair"] == "start_mt5":
                 start_mt5(comp.get("terminal"))
                 txt = "%s : MT5 fermé → rouvert" % j["name"]
@@ -688,6 +763,15 @@ class Gardien:
                 names.append(c["name"])
             self.act("MT5 rouvert (%s) : %s" % (source, ", ".join(names)))
             return "MT5 : " + ", ".join(names)
+        if cmd == "claude":
+            cc = claude_cfg()
+            if not cc:
+                raise GardienError("pas d'agent Claude installé sur ce PC (agent-trading.bat)")
+            kill(claude_pids(list_procs()))
+            time.sleep(2)
+            start_claude(cc["bat"])
+            self.act("Agent Claude relancé (%s)" % source)
+            return "Agent Claude relancé : il répond de nouveau sur Telegram d'ici une minute."
         if cmd == "maj":
             update_agents()
             self.act("Mise à jour des agents lancée (%s)" % source)
@@ -760,8 +844,54 @@ class Gardien:
         save_cfg(self.cfg)
         self.tg.send("☀️ Rapport du jour\n" + fmt_report(self.status))
 
+    def local_snapshot(self):
+        """Photo complète pour l'agent Claude du PC (gardien_mcp.py) : état, comptes, plans, alertes récentes."""
+        if time.time() - self.extra_at > 150:
+            try:
+                mids = [c.get("machineId") for c in self.status.get("components") or [] if c.get("machineId")]
+                self.extra = {"alerts": self.cloud.recent_alerts(40), "plans": self.cloud.activations(mids), "cloudAt": utc_now_iso()}
+                self.extra_at = time.time()
+            except (GardienError, AttributeError) as e:
+                self.extra["cloudError"] = str(e)
+        snap = dict(self.status, machines=self.machines_rows, **self.extra)
+        try:
+            p = os.path.join(os.path.dirname(cfg_path()), "gardien-etat.json")
+            with open(p + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(snap, f, ensure_ascii=False, default=str)
+            os.replace(p + ".tmp", p)
+        except OSError as e:
+            log("Photo locale impossible : %s" % e)
+
+    def local_commands(self):
+        """Ordres de l'agent Claude du PC (fichier gardien-cmd.json) : exécutés comme ceux de l'admin, résultat dans gardien-cmd-result.json."""
+        d = os.path.dirname(cfg_path())
+        p = os.path.join(d, "gardien-cmd.json")
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                c = json.load(f)
+            os.remove(p)
+        except (OSError, ValueError):
+            return
+        res = {"id": c.get("id"), "cmd": c.get("cmd"), "arg": c.get("arg"), "at": utc_now_iso()}
+        cmd = CMD_ALIAS.get(c.get("cmd"), c.get("cmd"))
+        if time.time() - (parse_iso(c.get("at")) or 0) > 300:
+            res.update(ok=False, msg="Ordre trop ancien : ignoré.")
+        elif cmd == "claude":
+            res.update(ok=False, msg="L'agent Claude ne peut pas se relancer lui-même : /claude sur Telegram ou le bouton de l'admin.")
+        else:
+            try:
+                res.update(ok=True, msg=self.run_command(cmd, c.get("arg"), "agent Claude"))
+            except (GardienError, OSError, urllib.error.URLError) as e:
+                res.update(ok=False, msg=str(e))
+        try:
+            with open(os.path.join(d, "gardien-cmd-result.json"), "w", encoding="utf-8") as f:
+                json.dump(res, f, ensure_ascii=False)
+        except OSError:
+            pass
+
     def publish(self):
         self.status.update(lastCmd=self.last_cmd, actions=self.actions, paused=self.paused)
+        self.local_snapshot()
         try:
             self.cloud.put_kv("cluster.host." + self.id, self.status)
         except GardienError as e:
@@ -775,6 +905,7 @@ class Gardien:
             t0 = time.time()
             try:
                 self.check()
+                self.local_commands()
                 self.admin_commands()
                 self.telegram_commands()
                 self.daily_report()
@@ -787,7 +918,11 @@ class Gardien:
                 return "restart"
             while time.time() - t0 < TICK_S:
                 time.sleep(3)
-                if self.tg.on:
+                try:
+                    self.local_commands()
+                except Exception as e:  # noqa: BLE001
+                    log("Ordre local : %r" % e)
+                if self.tg.on and self.tg.listen:
                     try:
                         self.telegram_commands()
                     except Exception as e:  # noqa: BLE001

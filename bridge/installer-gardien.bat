@@ -61,6 +61,8 @@ echo.
 echo Gardien en marche. Verification : page admin, onglet Cluster (le PC apparait en moins d'une minute),
 echo ou sur Telegram : /etat
 echo.
+echo ETAPE SUIVANTE : double-clic sur agent-trading.bat pour installer l'agent Claude a qui parler sur Telegram.
+echo.
 echo CONSEIL apres une coupure de courant : regler le BIOS sur "Restore on AC power loss = Power On"
 echo et l'ouverture de session automatique de Windows (netplwiz), pour que tout redemarre seul.
 pause

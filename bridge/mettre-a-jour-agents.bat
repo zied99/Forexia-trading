@@ -31,6 +31,8 @@ if errorlevel 1 goto :echec
 rem  gardien du PC (facultatif : un echec ici ne bloque pas la mise a jour des agents)
 curl.exe -fsSL -o forexia_gardien.py.new "%BASE%/forexia_gardien.py" 2>nul
 curl.exe -fsSL -o installer-gardien.bat.new "%BASE%/installer-gardien.bat" 2>nul
+curl.exe -fsSL -o gardien_mcp.py.new "%BASE%/gardien_mcp.py" 2>nul
+curl.exe -fsSL -o agent-trading.bat.new "%BASE%/agent-trading.bat" 2>nul
 
 rem verifie que le fichier telecharge est un programme Python valide
 set "PY=python"
@@ -50,6 +52,11 @@ move /y demarrer-agent.bat.new demarrer-agent.bat >nul
 move /y ajouter-compte.bat.new ajouter-compte.bat >nul
 if exist __pycache__ rmdir /s /q __pycache__
 if exist installer-gardien.bat.new move /y installer-gardien.bat.new installer-gardien.bat >nul
+if exist agent-trading.bat.new move /y agent-trading.bat.new agent-trading.bat >nul
+if exist gardien_mcp.py.new (
+  %PY% -m py_compile gardien_mcp.py.new >nul 2>nul && move /y gardien_mcp.py.new gardien_mcp.py >nul
+  if exist gardien_mcp.py.new del gardien_mcp.py.new
+)
 if exist forexia_gardien.py.new (
   %PY% -m py_compile forexia_gardien.py.new >nul 2>nul && move /y forexia_gardien.py.new forexia_gardien.py >nul
   if exist forexia_gardien.py.new del forexia_gardien.py.new

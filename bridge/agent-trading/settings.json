@@ -1,0 +1,36 @@
+{
+  "enableAllProjectMcpServers": true,
+  "permissions": {
+    "allow": [
+      "mcp__gardien__etat_pc",
+      "mcp__gardien__comptes",
+      "mcp__gardien__plans",
+      "mcp__gardien__alertes",
+      "mcp__gardien__journal_agent",
+      "mcp__gardien__journal_mt5",
+      "mcp__gardien__journal_gardien",
+      "mcp__gardien__relancer_agent",
+      "mcp__gardien__rouvrir_mt5",
+      "mcp__gardien__relancer_gardien",
+      "mcp__gardien__maj_agents",
+      "mcp__gardien__reparations_auto",
+      "mcp__gardien__redemarrer_pc",
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(tasklist:*)",
+      "Bash(ping:*)",
+      "Bash(ipconfig:*)",
+      "Bash(systeminfo:*)"
+    ],
+    "deny": [
+      "Edit",
+      "Write",
+      "NotebookEdit",
+      "Bash(del:*)",
+      "Bash(rm:*)",
+      "Bash(taskkill:*)",
+      "Bash(shutdown:*)"
+    ]
+  }
+}

@@ -107,6 +107,12 @@ lui-même quand c'est sans risque.
 - Admin : onglet « 🖧 Cluster » (état des PC, comptes, journal, commandes, réglages Telegram).
 - Telegram : un bot à part pour le gardien, avec les commandes /etat /relancer /mt5 /maj /majgardien /pause /reprendre
   /redemarrer oui.
+- Agent Claude du PC de trading (préparé le 29/12/2026, gardien 1.1) : `bridge/agent-trading.bat` (installe Node, Git,
+  Claude Code, Bun, l'extension Telegram ; lance `claude --channels … --remote-control "Forexia trading"` dans
+  `C:\ForexiaAgent\agent-trading`), consignes `bridge/agent-trading/CLAUDE.md`, permissions
+  `bridge/agent-trading/settings.json`, outils MCP `bridge/gardien_mcp.py` (lecture locale de la photo du gardien
+  `gardien-etat.json`, ordres passés au gardien par `gardien-cmd.json`). Même bot Telegram que le gardien : l'agent lit
+  les messages, le gardien n'envoie plus que ses alertes. Le gardien surveille et relance l'agent Claude.
 - Reste à faire : l'installer sur le PC de trading, le tester en vrai (Windows), régler le BIOS et l'ouverture de
   session auto, l'installer aussi sur le PC de simulation (rôle simulation : il ne surveille pour l'instant que le PC
   lui-même, pas la passerelle, l'exécuteur du suiveur ni l'agent Telegram).
