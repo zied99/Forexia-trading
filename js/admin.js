@@ -51,10 +51,14 @@
     return STATUS[a.status] || ['', a.status || '—'];
   }
   const ops = {}, lastAt = {}, snaps = {};
-  const opsF = { machine: '', magic: '', q: '' };
+  const opsF = { machine: '', magic: '', q: '', acc: 'all' };
+  /** Compte réel ou non (démo, concours, ou pas encore lu) ; filtre « Comptes » : all | real | demo. */
+  const isReal = (m) => ((m && m.info) || {}).tradeMode === 'réel';
+  const accOk = (m, f) => f === 'real' ? isReal(m) : f === 'demo' ? !isReal(m) : true;
+  const accSel = (attr, cur) => machines.some(isReal) && machines.some((m) => !isReal(m)) ? '<label class="cl-field">Comptes<select ' + attr + '>' + opt('all', cur, 'Tous (' + machines.length + ')') + opt('real', cur, '💶 Réels (' + machines.filter(isReal).length + ')') + opt('demo', cur, '🧪 Démo et autres (' + machines.filter((m) => !isReal(m)).length + ')') + '</select></label>' : '';
   // réglages d'affichage de l'admin (gardés sur cet appareil)
   const VKEY = 'forexia.adminView';
-  const V = Object.assign({ mid: '', state: 'all', hideStopped: true, sort: 'magic', collapsed: {}, pq: '', ptrk: 'all', ppub: 'all', psort: 'date', alv: 'all', akind: 'all', aq: '', aunread: false },
+  const V = Object.assign({ mid: '', state: 'all', hideStopped: true, sort: 'magic', collapsed: {}, pq: '', ptrk: 'all', ppub: 'all', psort: 'date', alv: 'all', akind: 'all', aq: '', aunread: false, acc: 'all' },
     (() => { try { return JSON.parse(localStorage.getItem(VKEY)) || {}; } catch (e) { return {}; } })());
   const saveV = () => { try { localStorage.setItem(VKEY, JSON.stringify(V)); } catch (e) { /* ignoré */ } };
   const opt = (v, cur, label) => '<option value="' + esc(v) + '"' + (String(cur) === String(v) ? ' selected' : '') + '>' + label + '</option>';
@@ -323,12 +327,15 @@
     else if (machines.length) h += '<p class="ad-allgood">✓ Tout fonctionne : machines en ligne, MT5 connecté.</p>';
     h += requestsHtml();
     h += summaryHtml();
-    h += '<div class="ad-filters ad-ovf">' + (machines.length > 1 ? '<label class="cl-field">Machine<select data-vf="mid">' + opt('', V.mid, 'Toutes') + machines.map((m) => opt(m.id, V.mid, esc(m.name || m.id))).join('') + '</select></label>' : '') +
+    const accM = machines.filter((m) => accOk(m, V.acc));
+    h += '<div class="ad-filters ad-ovf">' + accSel('data-vf="acc"', V.acc) + (machines.length > 1 ? '<label class="cl-field">Machine<select data-vf="mid">' + opt('', V.mid, 'Toutes') + accM.map((m) => opt(m.id, V.mid, esc(m.name || m.id))).join('') + '</select></label>' : '') +
       '<label class="cl-field">Plans<select data-vf="state">' + opt('all', V.state, 'Tous') + opt('run', V.state, 'En cours') + opt('open', V.state, 'Avec positions ouvertes') + opt('issue', V.state, 'En erreur / en attente / à valider') + opt('paused', V.state, 'En pause') + opt('stopped', V.state, 'Arrêtés') + opt('loose', V.state, 'Non rattachés') + '</select></label>' +
       '<label class="cl-field">Trier<select data-vf="sort">' + opt('magic', V.sort, 'Numéro magique') + opt('gain', V.sort, 'Meilleur résultat') + opt('loss', V.sort, 'Pire résultat') + opt('recent', V.sort, 'Dernière opération') + '</select></label>' +
       '<label class="ad-gen-check"><input type="checkbox" data-vf="hideStopped"' + (V.hideStopped ? ' checked' : '') + '> Masquer les plans arrêtés</label>' +
       (machines.length > 1 ? '<button type="button" class="cl-ghost small" id="adFoldAll">' + (machines.every((m) => V.collapsed[m.id]) ? 'Tout déplier' : 'Tout replier') + '</button>' : '') + '</div>';
-    h += machines.filter((m) => !V.mid || m.id === V.mid).map(machineHtml).join('');
+    const shownM = accM.filter((m) => !V.mid || m.id === V.mid);
+    h += shownM.map(machineHtml).join('');
+    if (machines.length && !shownM.length) h += '<p class="ad-empty">Aucun compte ' + (V.acc === 'real' ? 'réel' : 'démo') + ' pour ce filtre.</p>';
     h += addMachineHtml(!machines.length);
     const open = Array.from(document.querySelectorAll('#adOverview details[open]')).map((d) => d.closest('[data-mid]') && d.closest('[data-mid]').dataset.mid);
     const chosen = Array.from(document.querySelectorAll('#adOverview [data-acc]')).map((x) => [x.dataset.acc, x.value]);
@@ -340,7 +347,7 @@
 
   // ---------- opérations ----------
   function filteredOps() {
-    const mids = opsF.machine ? [opsF.machine] : machines.map((m) => m.id), q = opsF.q.trim().toLowerCase();
+    const mids = opsF.machine ? [opsF.machine] : machines.filter((m) => accOk(m, opsF.acc)).map((m) => m.id), q = opsF.q.trim().toLowerCase();
     let L = [];
     mids.forEach((mid) => { if (ops[mid]) L = L.concat(Array.from(ops[mid].values())); });
     if (opsF.magic !== '') L = L.filter((o) => String(o.magic || 0) === opsF.magic);
@@ -349,12 +356,12 @@
   }
   function renderOps() {
     const byId = new Map(machines.map((m) => [m.id, m])), L = filteredOps(), shown = L.slice(0, 500);
-    const magics = new Set(); machines.forEach((m) => { if (!opsF.machine || opsF.machine === m.id) (ops[m.id] ? Array.from(ops[m.id].values()) : []).forEach((o) => magics.add(String(o.magic || 0))); });
+    const magics = new Set(); machines.forEach((m) => { if ((!opsF.machine && accOk(m, opsF.acc)) || opsF.machine === m.id) (ops[m.id] ? Array.from(ops[m.id].values()) : []).forEach((o) => magics.add(String(o.magic || 0))); });
     const label = (mid, k) => { const a = Number(k) ? actOf(mid, k) : null; return a ? esc(a.label || a.plan_id) : Number(k) ? '' : 'manuel / compte'; };
     let net = 0; L.forEach((o) => { if (o.kind !== 'solde') net += opNet(o); });
     const cy = (machines[0] && machines[0].info && machines[0].info.currency) || 'EUR';
     let h = '<div class="cl-intro"><h1>Opérations</h1><p>Chaque transaction relevée dans MT5, avec son numéro magique (le plan qui l\'a passée). Le ticket MT5 empêche tout doublon.</p></div>' +
-      '<div class="ad-filters">' + (machines.length > 1 ? '<label class="cl-field">Machine<select data-of="machine"><option value="">Toutes</option>' + machines.map((m) => '<option value="' + esc(m.id) + '"' + (opsF.machine === m.id ? ' selected' : '') + '>' + esc(m.name || m.id) + '</option>').join('') + '</select></label>' : '') +
+      '<div class="ad-filters">' + accSel('data-of="acc"', opsF.acc) + (machines.length > 1 ? '<label class="cl-field">Machine<select data-of="machine"><option value="">Toutes</option>' + machines.filter((m) => accOk(m, opsF.acc)).map((m) => '<option value="' + esc(m.id) + '"' + (opsF.machine === m.id ? ' selected' : '') + '>' + esc(m.name || m.id) + '</option>').join('') + '</select></label>' : '') +
       '<label class="cl-field">Numéro magique<select data-of="magic"><option value="">Tous</option>' + Array.from(magics).sort((a, b) => a - b).map((k) => '<option value="' + k + '"' + (opsF.magic === k ? ' selected' : '') + '>' + k + (machines.length === 1 && label(machines[0].id, k) ? ' · ' + label(machines[0].id, k) : '') + '</option>').join('') + '</select></label>' +
       '<label class="cl-field">Recherche<input type="search" data-of="q" value="' + esc(opsF.q) + '" placeholder="symbole, ticket, commentaire"></label>' +
       '<button type="button" class="cl-ghost" id="adCsv"' + (L.length ? '' : ' disabled') + '>Exporter (CSV)</button></div>' +
@@ -1030,7 +1037,7 @@
   $('adOverview').addEventListener('change', (ev) => {
     const f = ev.target.closest && ev.target.closest('[data-vf]');
     if (!f) return;
-    V[f.dataset.vf] = f.type === 'checkbox' ? f.checked : f.value; saveV(); renderOverview();
+    V[f.dataset.vf] = f.type === 'checkbox' ? f.checked : f.value; if (f.dataset.vf === 'acc') V.mid = ''; saveV(); renderOverview();
   });
   document.addEventListener('click', (ev) => {
     const g = ev.target.closest && ev.target.closest('[data-go]');
@@ -1058,7 +1065,7 @@
     try { await C.putSettings2(mid, { [key]: on }); toast('Réglage enregistré.'); await refresh(); }
     catch (e) { ev.target.checked = !on; toast(/machine_settings|schema/.test(e.message) ? 'Exécutez à nouveau supabase/schema.sql dans Supabase.' : e.message); }
   });
-  $('adOps').addEventListener('change', (ev) => { const k = ev.target.dataset.of; if (!k || k === 'q') return; opsF[k] = ev.target.value; if (k === 'machine') opsF.magic = ''; renderOps(); });
+  $('adOps').addEventListener('change', (ev) => { const k = ev.target.dataset.of; if (!k || k === 'q') return; opsF[k] = ev.target.value; if (k === 'machine') opsF.magic = ''; if (k === 'acc') { opsF.machine = ''; opsF.magic = ''; } renderOps(); });
   $('adOps').addEventListener('input', (ev) => {
     if (ev.target.dataset.of !== 'q') return;
     opsF.q = ev.target.value; clearTimeout(renderOps.t);
