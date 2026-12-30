@@ -122,6 +122,21 @@ lui-même quand c'est sans risque.
 - Simple script de surveillance (léger, toujours actif) + Claude seulement pour diagnostiquer, ou Claude Code sur le
   PC (plus puissant, mais ce PC n'a peut-être pas assez de mémoire).
 
+## 5. Idée : agent « de bout en bout » à partir de l'argent sur FxPro (30/12/2026, pas commencé)
+
+L'utilisateur dépose de l'argent sur FxPro ; l'agent fait tout le reste. Chaîne et faisabilité :
+1. Repérer l'argent disponible (portefeuille FxPro) → robot RPA sur FxPro Direct, ou saisie par l'utilisateur.
+2. Choisir les plans et la répartition (FX publiés, robustesse, suiveur, capital minimum, levier) → faisable (outils existants).
+3. Ouvrir un compte MT5 par plan (hedging, levier) dans FxPro Direct → RPA seulement.
+4. Y transférer le capital depuis le portefeuille → RPA, avec confirmation Telegram et plafonds.
+5. Installer un MT5 de plus et s'y connecter → automatisable : copie du dossier MT5 en mode portable + fichier de
+   démarrage (login, serveur ; mot de passe dans le coffre Windows), puis ajouter-compte en mode non interactif.
+6. Créer l'activation, l'attribuer, autoriser le réel → faisable (base), mais garder le go de l'utilisateur pour le réel.
+7. Surveiller, arrêter à la fin ou à la perte maximale → déjà fait (agent, suiveur, gardien).
+8. Faire remonter les gains (retrait ou transfert vers le portefeuille) → RPA, avec confirmation.
+Prérequis à vérifier : CGU FxPro (accès automatisé), type de double authentification, réglementation si argent de clients.
+Les étapes 1, 3, 4 et 8 passent par le robot RPA (à construire sur le PC avec l'utilisateur).
+
 ## Annexe : plan de test avant le passage au réel (gardé à côté)
 Phase A (mécanismes, démo) : remontée des ordres ; cycle de vie d'un plan (attribution, pause avant/après 1er trade, arrêt,
 fermer les positions, demande d'arrêt, perte maximale, arrêt d'urgence) ; plusieurs plans sur un compte ; résistance

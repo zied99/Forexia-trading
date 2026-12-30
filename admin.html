@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="fr" data-version="1.2.179">
+<html lang="fr" data-version="1.2.180">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Forexia — Administration</title>
   <meta name="description" content="Suivi des machines de trading Forexia (agent MT5).">
   <meta name="robots" content="noindex">
-  <link rel="stylesheet" href="css/client.css?v=1.2.179">
-  <link rel="stylesheet" href="css/admin.css?v=1.2.179">
+  <link rel="stylesheet" href="css/client.css?v=1.2.180">
+  <link rel="stylesheet" href="css/admin.css?v=1.2.180">
 </head>
 <body class="ad">
   <header class="cl-top">
@@ -53,9 +53,44 @@
       <div class="cl-intro"><h1>Documentation</h1><p>Brancher un PC de trading, ajouter un compte MT5, régler et dépanner. Chaque compte MT5 = un MT5 installé + un agent + un Pilote, et apparaît comme une machine dans la vue d'ensemble.</p></div>
 
       <nav class="ad-toc">
+        <a href="#doc-invest">★ Investir dans un plan réel</a><a href="#doc-cluster">★ Gardien et agent Claude</a>
         <a href="#doc-schema">1. Principe</a><a href="#doc-pc">2. Préparer le PC</a><a href="#doc-first">3. Premier compte</a><a href="#doc-new">4. Ajouter un compte</a>
         <a href="#doc-plans">5. Lancer des plans</a><a href="#doc-settings">6. Réglages</a><a href="#doc-update">7. Mettre à jour</a><a href="#doc-help">8. Dépannage</a><a href="#doc-files">9. Fichiers</a>
       </nav>
+
+      <article class="ad-card" id="doc-invest">
+        <h2>★ Investir dans un plan réel : la démarche complète</h2>
+        <div class="ad-simple"><b>En bref :</b> un compte MT5 dédié chez FxPro, approvisionné → un MT5 installé + son agent (<b>ajouter-compte.bat</b>) → le client active le plan → vous l'attribuez à ce compte → l'agent lance l'EA.</div>
+        <h3>A. Préparer le compte (une fois par plan, conseillé)</h3>
+        <ol>
+          <li><b>FxPro Direct → « Ouvrir un compte »</b> : un nouveau compte de trading dans votre espace existant (pas de nouveau compte client ni de nouvelle vérification d'identité). Plateforme <b>MT5</b>, mode <b>hedging</b> (obligatoire : l'agent refuse le mode netting), le <b>levier</b> voulu (ex. 1:50), devise EUR.</li>
+          <li><b>Approvisionner</b> ce compte (dépôt ou transfert depuis le portefeuille FxPro) : au moins le capital minimum du FX, plus une petite marge selon le levier.</li>
+          <li><b>Installer un nouveau MT5</b> dans son propre dossier (installateur → « Paramètres » → ex. <code>C:\Program Files\MetaTrader 5-3</code>). S'y connecter au nouveau compte en cochant <b>« Enregistrer le mot de passe »</b>, activer <b>Algo Trading</b>, laisser MT5 ouvert.</li>
+          <li><b>Double-clic sur <code>C:\ForexiaAgent\ajouter-compte.bat</code></b> : choisir le nouveau MT5 (marqué « libre »), un nom court (ex. <code>compte3</code>). L'agent est créé, rattaché à cet admin et lancé ; <b>mettre-a-jour-agents.bat</b> le relancera aussi ensuite.</li>
+          <li><b>Vue d'ensemble</b> : la nouvelle machine apparaît en moins d'une minute → cocher <b>« Autoriser le compte réel »</b>.</li>
+          <li><b>Onglet Cluster</b> : le compte doit être vert (agent en marche, MT5 ouvert, courtier connecté, Algo Trading autorisé). Le gardien le surveille tout seul.</li>
+        </ol>
+        <h3>B. Investir dans le plan</h3>
+        <ol>
+          <li>Le plan est <b>publié</b> (⭐ dans Forexia, robustesse au-dessus du seuil).</li>
+          <li><b>Page client</b> → Catalogue → le plan → <b>« Choisir ce plan »</b> → <b>Mon portefeuille</b> → <b>« Activer »</b> : capital confié (au moins le minimum), arrêt automatique si la perte dépasse (50 % par défaut) → Valider. État : « Demande transmise ».</li>
+          <li>Alerte <b>« Nouvelle demande »</b> (Alertes, e-mail, Telegram). <b>Vue d'ensemble</b> → la demande → choisir le compte (ceux sans assez de capital disponible sont grisés ; le message dit si le levier convient au FX) → <b>« Attribuer »</b>. Si « Validation manuelle » est active sur ce compte : valider aussi.</li>
+          <li>L'agent lance l'EA au relevé suivant : « Démarrage » puis <b>« En cours »</b> (alerte « Plan lancé »). S'il manque une condition (MT5 déconnecté, Algo Trading coupé, compte réel non autorisé, pas en hedging…), le plan reste « En attente » avec la raison, et une alerte « Plan bloqué » part au bout de 30 minutes.</li>
+          <li>Suivi : le client voit sa barre d'avancement ; vous, les onglets Opérations, Plans publiés, Suiveur, Cluster, et l'agent Claude sur Telegram (« où en est le plan USD/JPY ? »).</li>
+        </ol>
+        <p class="ad-note">Un compte par plan : marge non partagée, perte maximale de chaque plan indépendante, suivi plus clair. Plusieurs plans sur un même compte fonctionnent aussi (un numéro magique par plan). Premier essai : faire tout le circuit sur un compte <b>démo</b> avec un client de test, puis en réel avec un petit capital.</p>
+      </article>
+
+      <article class="ad-card" id="doc-cluster">
+        <h2>★ Gardien et agent Claude (onglet Cluster)</h2>
+        <ul>
+          <li><b>Gardien</b> (<code>forexia_gardien.py</code>, installé par <code>installer-gardien.bat</code>, un par PC) : vérifie toutes les 30 s le PC, chaque MT5 et chaque agent, répare seul ce qui est sans risque (agent arrêté ou figé, MT5 fermé, agent Claude arrêté), publie l'état dans l'onglet <b>Cluster</b>, exécute les boutons de l'onglet, prévient sur Telegram (un bot par PC). Jamais d'ordre, d'arrêt de plan ni de changement de levier ou d'EA.</li>
+          <li><b>Agent Claude du PC de trading</b> (<code>agent-trading.bat</code>) : on lui parle normalement sur le bot Telegram « Forexia Trading » (ou l'appli Claude, session « Forexia trading »). Il lit l'état, les comptes, les plans, les alertes et les journaux, relance un agent ou un MT5 ; mise à jour, pause des réparations et redémarrage du PC seulement après votre go.</li>
+          <li><b>PC injoignable</b> : si un gardien se tait plus de 5 minutes, la base envoie une alerte (e-mail, Telegram par le bot dont le jeton est dans le coffre Supabase <code>telegram_bot_token</code>).</li>
+          <li>Commandes Telegram du gardien : <code>/etat</code> <code>/relancer</code> <code>/mt5</code> <code>/maj</code> <code>/majgardien</code> <code>/claude</code> <code>/pause</code> <code>/reprendre</code> <code>/redemarrer oui</code> <code>/aide</code>.</li>
+          <li>Redémarrage seul après coupure : BIOS « After Power Loss = Power On », ouverture de session automatique (<code>netplwiz</code>), heures d'activité Windows Update sur la journée. Journaux : <code>%APPDATA%\Forexia\gardien.log</code>.</li>
+        </ul>
+      </article>
 
       <article class="ad-card" id="doc-schema">
         <h2>1. Principe</h2>
@@ -226,7 +261,7 @@ PC de trading :   Agent Forexia (un par MT5)  ─►  Pilote (EA ForexiaPilote) 
   </div>
   <div class="cl-toast" id="adToast" hidden></div>
 
-  <script src="js/cloud.js?v=1.2.179"></script>
-  <script src="js/admin.js?v=1.2.179"></script>
+  <script src="js/cloud.js?v=1.2.180"></script>
+  <script src="js/admin.js?v=1.2.180"></script>
 </body>
 </html>
