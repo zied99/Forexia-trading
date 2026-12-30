@@ -51,10 +51,13 @@
     return STATUS[a.status] || ['', a.status || '—'];
   }
   const ops = {}, lastAt = {}, snaps = {};
-  const opsF = { machine: '', magic: '', q: '', acc: 'all' };
+  const opsF = { machine: '', magic: '', q: '' };
   /** Compte réel ou non (démo, concours, ou pas encore lu) ; filtre « Comptes » : all | real | demo. */
   const isReal = (m) => ((m && m.info) || {}).tradeMode === 'réel';
   const accOk = (m, f) => f === 'real' ? isReal(m) : f === 'demo' ? !isReal(m) : true;
+  const machOf = (id) => machines.find((m) => m.id === id);
+  /** Plan (activation) dans le filtre de comptes : sans compte attribué = seulement avec « Tous ». */
+  const actInAcc = (a) => V.acc === 'all' || (a.machine_id && accOk(machOf(a.machine_id), V.acc));
   const accSel = (attr, cur) => machines.some(isReal) && machines.some((m) => !isReal(m)) ? '<label class="cl-field">Comptes<select ' + attr + '>' + opt('all', cur, 'Tous (' + machines.length + ')') + opt('real', cur, '💶 Réels (' + machines.filter(isReal).length + ')') + opt('demo', cur, '🧪 Démo et autres (' + machines.filter((m) => !isReal(m)).length + ')') + '</select></label>' : '';
   // réglages d'affichage de l'admin (gardés sur cet appareil)
   const VKEY = 'forexia.adminView';
@@ -296,21 +299,23 @@
   }
 
   /** Synthèse en haut de la vue d'ensemble. */
-  function summaryHtml() {
-    if (!machines.length) return '';
-    const on = machines.filter((m) => !silent(m) && (m.info || {}).mt5 !== false).length;
-    const auto = acts.filter((a) => a.mode === 'auto' && a.machine_id);
+  function summaryHtml(list) {
+    const M = list || machines, ids = new Set(M.map((m) => m.id)), scoped = M.length !== machines.length;
+    if (!M.length) return '';
+    const on = M.filter((m) => !silent(m) && (m.info || {}).mt5 !== false).length;
+    const auto = acts.filter((a) => a.mode === 'auto' && a.machine_id && ids.has(a.machine_id));
     const run = auto.filter((a) => a.desired === 'run' && /en cours|démarrage/.test(a.status || ''));
     const issues = auto.filter((a) => !isStopped(a) && (a.status === 'erreur' || a.status === 'à valider' || (a.status === 'attente' && a.desired === 'run')));
-    const cy = (machines[0].info || {}).currency || 'EUR';
+    const cy = (M[0].info || {}).currency || 'EUR';
     let cap = 0, real = 0, flo = 0;
     run.forEach((a) => { cap += Number(a.capital) || 0; });
-    machines.forEach((m) => byMagic(m).rows.forEach((r) => { if (r.magic && actOf(m.id, r.magic)) { real += r.realized; flo += r.floating; } }));
+    M.forEach((m) => byMagic(m).rows.forEach((r) => { if (r.magic && actOf(m.id, r.magic)) { real += r.realized; flo += r.floating; } }));
+    const scope = !scoped ? '' : V.mid && M.length === 1 ? ' · ' + esc(M[0].name || M[0].id) : V.acc === 'real' ? ' · comptes réels' : V.acc === 'demo' ? ' · comptes démo' : '';
     const unread = alerts.filter((a) => !a.read_at).length, bad = trackerBad().length, req = pending().length + stopRequests().length;
     const t = (l, v, cls, sub, view) => '<div class="ad-kpi' + (view ? ' ad-go" data-go="' + view : '') + '"><span>' + l + '</span><b class="' + (cls || '') + '">' + v + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>';
-    return '<div class="ad-kpis ad-summary">' + t('Machines en ligne', on + ' / ' + machines.length, on < machines.length ? 'down' : '') +
+    return '<div class="ad-kpis ad-summary">' + t('Machines en ligne', on + ' / ' + M.length, on < M.length ? 'down' : '', scope ? scope.slice(3) : '') +
       t('Plans en cours', run.length, '', cap ? 'capital engagé ' + cur(cap, cy) : '') + t('À traiter', issues.length + req, issues.length + req ? 'down' : '', (req ? req + ' demande(s) client · ' : '') + issues.length + ' plan(s) bloqué(s)') +
-      t('Résultat des plans', signed(real + flo, cy), tone(real + flo), 'réalisé ' + signed(real, cy) + ' · latent ' + signed(flo, cy)) +
+      t('Résultat des plans' + scope, signed(real + flo, cy), tone(real + flo), 'réalisé ' + signed(real, cy) + ' · latent ' + signed(flo, cy)) +
       t('Suiveur', bad ? bad + ' en alerte' : 'RAS', bad ? 'down' : 'up', 'plans mis en avant', 'tracker') + t('Alertes non lues', unread, unread ? 'down' : '', '', 'alerts') + '</div>';
   }
   function renderOverview() {
@@ -326,7 +331,6 @@
     if (all.length) h += '<ul class="ad-alerts">' + all.map(([k, t]) => '<li class="' + k + '">' + t + '</li>').join('') + '</ul>';
     else if (machines.length) h += '<p class="ad-allgood">✓ Tout fonctionne : machines en ligne, MT5 connecté.</p>';
     h += requestsHtml();
-    h += summaryHtml();
     const accM = machines.filter((m) => accOk(m, V.acc));
     h += '<div class="ad-filters ad-ovf">' + accSel('data-vf="acc"', V.acc) + (machines.length > 1 ? '<label class="cl-field">Machine<select data-vf="mid">' + opt('', V.mid, 'Toutes') + accM.map((m) => opt(m.id, V.mid, esc(m.name || m.id))).join('') + '</select></label>' : '') +
       '<label class="cl-field">Plans<select data-vf="state">' + opt('all', V.state, 'Tous') + opt('run', V.state, 'En cours') + opt('open', V.state, 'Avec positions ouvertes') + opt('issue', V.state, 'En erreur / en attente / à valider') + opt('paused', V.state, 'En pause') + opt('stopped', V.state, 'Arrêtés') + opt('loose', V.state, 'Non rattachés') + '</select></label>' +
@@ -334,6 +338,7 @@
       '<label class="ad-gen-check"><input type="checkbox" data-vf="hideStopped"' + (V.hideStopped ? ' checked' : '') + '> Masquer les plans arrêtés</label>' +
       (machines.length > 1 ? '<button type="button" class="cl-ghost small" id="adFoldAll">' + (machines.every((m) => V.collapsed[m.id]) ? 'Tout déplier' : 'Tout replier') + '</button>' : '') + '</div>';
     const shownM = accM.filter((m) => !V.mid || m.id === V.mid);
+    h += summaryHtml(shownM);
     h += shownM.map(machineHtml).join('');
     if (machines.length && !shownM.length) h += '<p class="ad-empty">Aucun compte ' + (V.acc === 'real' ? 'réel' : 'démo') + ' pour ce filtre.</p>';
     h += addMachineHtml(!machines.length);
@@ -347,7 +352,7 @@
 
   // ---------- opérations ----------
   function filteredOps() {
-    const mids = opsF.machine ? [opsF.machine] : machines.filter((m) => accOk(m, opsF.acc)).map((m) => m.id), q = opsF.q.trim().toLowerCase();
+    const mids = opsF.machine ? [opsF.machine] : machines.filter((m) => accOk(m, V.acc)).map((m) => m.id), q = opsF.q.trim().toLowerCase();
     let L = [];
     mids.forEach((mid) => { if (ops[mid]) L = L.concat(Array.from(ops[mid].values())); });
     if (opsF.magic !== '') L = L.filter((o) => String(o.magic || 0) === opsF.magic);
@@ -356,12 +361,12 @@
   }
   function renderOps() {
     const byId = new Map(machines.map((m) => [m.id, m])), L = filteredOps(), shown = L.slice(0, 500);
-    const magics = new Set(); machines.forEach((m) => { if ((!opsF.machine && accOk(m, opsF.acc)) || opsF.machine === m.id) (ops[m.id] ? Array.from(ops[m.id].values()) : []).forEach((o) => magics.add(String(o.magic || 0))); });
+    const magics = new Set(); machines.forEach((m) => { if ((!opsF.machine && accOk(m, V.acc)) || opsF.machine === m.id) (ops[m.id] ? Array.from(ops[m.id].values()) : []).forEach((o) => magics.add(String(o.magic || 0))); });
     const label = (mid, k) => { const a = Number(k) ? actOf(mid, k) : null; return a ? esc(a.label || a.plan_id) : Number(k) ? '' : 'manuel / compte'; };
     let net = 0; L.forEach((o) => { if (o.kind !== 'solde') net += opNet(o); });
     const cy = (machines[0] && machines[0].info && machines[0].info.currency) || 'EUR';
     let h = '<div class="cl-intro"><h1>Opérations</h1><p>Chaque transaction relevée dans MT5, avec son numéro magique (le plan qui l\'a passée). Le ticket MT5 empêche tout doublon.</p></div>' +
-      '<div class="ad-filters">' + accSel('data-of="acc"', opsF.acc) + (machines.length > 1 ? '<label class="cl-field">Machine<select data-of="machine"><option value="">Toutes</option>' + machines.filter((m) => accOk(m, opsF.acc)).map((m) => '<option value="' + esc(m.id) + '"' + (opsF.machine === m.id ? ' selected' : '') + '>' + esc(m.name || m.id) + '</option>').join('') + '</select></label>' : '') +
+      '<div class="ad-filters">' + accSel('data-of="acc"', V.acc) + (machines.length > 1 ? '<label class="cl-field">Machine<select data-of="machine"><option value="">Toutes</option>' + machines.filter((m) => accOk(m, V.acc)).map((m) => '<option value="' + esc(m.id) + '"' + (opsF.machine === m.id ? ' selected' : '') + '>' + esc(m.name || m.id) + '</option>').join('') + '</select></label>' : '') +
       '<label class="cl-field">Numéro magique<select data-of="magic"><option value="">Tous</option>' + Array.from(magics).sort((a, b) => a - b).map((k) => '<option value="' + k + '"' + (opsF.magic === k ? ' selected' : '') + '>' + k + (machines.length === 1 && label(machines[0].id, k) ? ' · ' + label(machines[0].id, k) : '') + '</option>').join('') + '</select></label>' +
       '<label class="cl-field">Recherche<input type="search" data-of="q" value="' + esc(opsF.q) + '" placeholder="symbole, ticket, commentaire"></label>' +
       '<button type="button" class="cl-ghost" id="adCsv"' + (L.length ? '' : ' disabled') + '>Exporter (CSV)</button></div>' +
@@ -453,7 +458,7 @@
   }
   function renderPlans() {
     if (!myPlans) { $('adPlans').innerHTML = '<div class="cl-empty">Chargement…</div>'; return; }
-    const live = liveOf;
+    const live = (id) => liveOf(id).filter(actInAcc);
     let h = '<div class="cl-intro"><h1>Plans publiés</h1><p>Les FX mis en avant (⭐) dans Forexia et visibles sur la page client. Colonne <b>Suiveur</b> : la stratégie du plan est-elle encore vivante (contrôle « 🩺 » du FX dans Forexia, ou par l\'agent) ? ' +
       'Décisions : <b>Retirer la mise en avant</b> (plus proposé aux clients, les plans en cours continuent), <b>Arrêter les plans en cours</b> (EA retiré, positions fermées), <b>Supprimer</b> (plan et EA effacés ; pour le remettre, republiez le FX avec ⭐).</p></div>';
     if (plansErr) h += '<p class="cl-warn">' + esc(plansErr) + '</p>';
@@ -480,7 +485,7 @@
     else if (V.psort === 'index') list.sort((a, b) => idx(a) - idx(b));
     else list.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
     h += '<div class="ad-filters"><label class="cl-field">Recherche<input type="search" data-vp="pq" value="' + esc(V.pq) + '" placeholder="nom du plan"></label>' +
-      '<label class="cl-field">Stratégie (suiveur)<select data-vp="ptrk">' + opt('all', V.ptrk, 'Toutes') + opt('alive', V.ptrk, '🟢 Vivante') + opt('fragile', V.ptrk, '🟠 Fragile') + opt('dying', V.ptrk, '🔴 En train de mourir') + opt('bad', V.ptrk, '🚨 Alerte ou arrêt conseillé') + opt('none', V.ptrk, '⚪ Non contrôlée') + '</select></label>' +
+      accSel('data-vp="acc"', V.acc) + '<label class="cl-field">Stratégie (suiveur)<select data-vp="ptrk">' + opt('all', V.ptrk, 'Toutes') + opt('alive', V.ptrk, '🟢 Vivante') + opt('fragile', V.ptrk, '🟠 Fragile') + opt('dying', V.ptrk, '🔴 En train de mourir') + opt('bad', V.ptrk, '🚨 Alerte ou arrêt conseillé') + opt('none', V.ptrk, '⚪ Non contrôlée') + '</select></label>' +
       '<label class="cl-field">Mise en avant<select data-vp="ppub">' + opt('all', V.ppub, 'Tous') + opt('yes', V.ppub, 'Mis en avant') + opt('no', V.ppub, 'Retirés de la mise en avant') + '</select></label>' +
       '<label class="cl-field">Trier<select data-vp="psort">' + opt('date', V.psort, 'Publication récente') + opt('name', V.psort, 'Nom') + opt('active', V.psort, 'Plans activés') + opt('index', V.psort, 'Indice du suiveur (le plus bas d\'abord)') + '</select></label></div>';
     h += '<div class="ad-sub"><h3>' + (list.length === myPlans.length ? myPlans.length + ' plan(s)' : list.length + ' plan(s) sur ' + myPlans.length) + '</h3><div class="ad-ctl"><button type="button" class="cl-ghost small" id="trkRunPlans">🩺 Contrôler tous les plans mis en avant</button><button type="button" class="cl-ghost small ad-danger" id="adPlansAll">Tout retirer</button></div></div>';
@@ -517,7 +522,7 @@
   });
   $('adPlans').addEventListener('change', (ev) => {
     const f = ev.target.closest('[data-vp]'); if (!f || f.dataset.vp === 'pq') return;
-    V[f.dataset.vp] = f.value; saveV(); renderPlans();
+    V[f.dataset.vp] = f.value; if (f.dataset.vp === 'acc') V.mid = ''; saveV(); renderPlans();
   });
   $('adPlans').addEventListener('input', (ev) => {
     const f = ev.target.closest('[data-vp="pq"]'); if (!f) return;
@@ -642,6 +647,9 @@
     document.title = (n ? '(' + n + ') ' : '') + 'Forexia — Administration';
   }
   const LEVEL = { bad: ['bad', 'Critique'], warn: ['warn', 'Avertissement'], info: ['info', 'Info'] };
+  /** Alerte dans les filtres : celles d'un compte suivent le filtre de comptes, les autres (demandes, suiveur…) restent. */
+  const alertOk = (a, q) => (V.alv === 'all' || a.level === V.alv) && (V.akind === 'all' || a.kind === V.akind) && (!V.aunread || !a.read_at) &&
+    (!a.machine_id || !machOf(a.machine_id) || accOk(machOf(a.machine_id), V.acc)) && (!q || [a.title, a.body].some((x) => String(x || '').toLowerCase().includes(q)));
   function renderAlerts() {
     const p = prefs || { email: '', email_on: false, email_levels: ['bad', 'warn'] }, lv = (k) => (p.email_levels || []).includes(k);
     const byM = new Map(machines.map((m) => [m.id, m.name || m.id]));
@@ -660,10 +668,9 @@
     const KIND = { tracker: '🩺 Suiveur', plan: '📈 Plans', machine: '🖥 Machines', request: '🙋 Demandes clients', cluster: '🖧 Gardiens des PC', silence: '⚫ PC ou machine silencieux', test: 'Test' };
     const kinds = [...new Set(alerts.map((a) => a.kind).filter(Boolean))].sort();
     const q = V.aq.trim().toLowerCase();
-    const shown = alerts.filter((a) => (V.alv === 'all' || a.level === V.alv) && (V.akind === 'all' || a.kind === V.akind) && (!V.aunread || !a.read_at) &&
-      (!q || [a.title, a.body].some((x) => String(x || '').toLowerCase().includes(q))));
+    const shown = alerts.filter((a) => alertOk(a, q));
     const old = alerts.filter((a) => a.read_at && Date.now() - new Date(a.at).getTime() > 7 * 86400e3);
-    h += '<div class="ad-filters"><label class="cl-field">Niveau<select data-va="alv">' + opt('all', V.alv, 'Tous') + opt('bad', V.alv, 'Critiques') + opt('warn', V.alv, 'Avertissements') + opt('info', V.alv, 'Infos') + '</select></label>' +
+    h += '<div class="ad-filters">' + accSel('data-va="acc"', V.acc) + '<label class="cl-field">Niveau<select data-va="alv">' + opt('all', V.alv, 'Tous') + opt('bad', V.alv, 'Critiques') + opt('warn', V.alv, 'Avertissements') + opt('info', V.alv, 'Infos') + '</select></label>' +
       '<label class="cl-field">Type<select data-va="akind">' + opt('all', V.akind, 'Tous') + kinds.map((k) => opt(k, V.akind, esc(KIND[k] || k))).join('') + '</select></label>' +
       '<label class="cl-field">Recherche<input type="search" data-va="aq" value="' + esc(V.aq) + '" placeholder="plan, machine, mot…"></label>' +
       '<label class="ad-gen-check"><input type="checkbox" data-va="aunread"' + (V.aunread ? ' checked' : '') + '> Non lues seulement</label></div>';
@@ -692,7 +699,7 @@
     if (id === 'adAlOld' || id === 'adAlShown') {
       const q = V.aq.trim().toLowerCase();
       const L = id === 'adAlOld' ? alerts.filter((a) => a.read_at && Date.now() - new Date(a.at).getTime() > 7 * 86400e3)
-        : alerts.filter((a) => (V.alv === 'all' || a.level === V.alv) && (V.akind === 'all' || a.kind === V.akind) && (!V.aunread || !a.read_at) && (!q || [a.title, a.body].some((x) => String(x || '').toLowerCase().includes(q))));
+        : alerts.filter((a) => alertOk(a, q));
       if (!L.length || !confirm('Effacer ' + L.length + ' alerte(s) ? (définitif)')) return;
       try { await C.deleteAlerts(L.map((a) => a.id)); await loadAlerts(); renderAlerts(); toast(L.length + ' alerte(s) effacée(s).'); } catch (e) { toast(e.message); }
       return;
@@ -750,7 +757,7 @@
     if (sy.diskFreeGb != null) kpi.push(['Disque libre', Math.round(sy.diskFreeGb) + ' Go', sy.diskFreeGb < 5 ? 'bad' : sy.diskFreeGb < 20 ? 'warn' : '']);
     kpi.push(['Mise à jour Windows', sy.rebootPending ? 'redémarrage en attente' : 'rien en attente', sy.rebootPending ? 'warn' : '']);
     x += '<div class="ad-host-kpi">' + kpi.map((k) => '<div class="' + k[2] + '"><small>' + k[0] + '</small><b>' + esc(k[1]) + '</b></div>').join('') + '</div>';
-    const comps = d.components || [];
+    const comps = (d.components || []).filter((c) => c.kind !== 'agent' || V.acc === 'all' || (V.acc === 'real') === (c.tradeMode === 'réel'));
     if (comps.length) {
       const yn = (v, a, b) => v == null ? '<span class="ad-muted">—</span>' : v ? '<span class="ad-ok">' + a + '</span>' : '<span class="ad-ko">' + b + '</span>';
       x += '<div class="cl-table-wrap"><table class="cl-table ad-table"><thead><tr><th class="l">Compte</th><th class="l">État</th><th>Agent</th><th>MT5</th><th>Courtier</th><th>Algo Trading</th><th>Nouvelles</th><th>Positions</th><th></th></tr></thead><tbody>' +
@@ -759,7 +766,8 @@
           '<td>' + yn(c.agentRunning, 'en marche', 'arrêté') + '</td><td>' + yn(c.mt5Running, 'ouvert', 'fermé') + '</td><td>' + yn(c.connected, 'connecté', 'déconnecté') + '</td><td>' + yn(c.algoTrading, 'autorisé', 'coupé') + '</td>' +
           '<td>' + (c.ageS != null ? (c.ageS < 90 ? c.ageS + ' s' : fdur(c.ageS)) : '—') + '</td><td>' + (c.positions != null ? c.positions : '—') + '</td>' +
           '<td class="ad-host-acts">' + (online && c.kind === 'claude' ? '<button type="button" class="cl-ghost small" data-hc="' + esc(id) + '|claude">♻ Relancer</button>' : online ? '<button type="button" class="cl-ghost small" data-hc="' + esc(id) + '|relancer|' + esc(c.instance || 'principal') + '">♻ Agent</button>' + (c.mt5Running ? '' : '<button type="button" class="cl-ghost small" data-hc="' + esc(id) + '|mt5|' + esc(c.instance || 'principal') + '">▶ MT5</button>') : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
-    } else if (d.role === 'trading') x += '<p class="ad-muted">Aucun agent MT5 trouvé sur ce PC (fichiers %APPDATA%\\Forexia\\agent*.json).</p>';
+    } else if ((d.components || []).some((c) => c.kind === 'agent')) x += '<p class="ad-muted">Aucun compte de ce type sur ce PC (filtre « Comptes »).</p>';
+    else if (d.role === 'trading') x += '<p class="ad-muted">Aucun agent MT5 trouvé sur ce PC (fichiers %APPDATA%\\Forexia\\agent*.json).</p>';
     if ((d.checks || []).length) x += '<ul class="ad-host-checks">' + d.checks.map((c) => '<li class="' + c[0] + '">' + (c[0] === 'bad' ? '🔴 ' : '🟠 ') + esc(c[1]) + '</li>').join('') + '</ul>';
     // commandes
     const sent = clSent[id], lc = d.lastCmd, pend = sent && (!lc || lc.id !== sent.id);
@@ -779,6 +787,7 @@
     if (hostsErr) h += '<p class="cl-warn">' + esc(hostsErr) + '</p>';
     if (!hosts.length) h += '<article class="ad-card"><h2>Aucun PC relié pour l\'instant</h2><ol class="ad-mail-help"><li>Sur le PC de trading, dans <code>C:\\ForexiaAgent</code> : double-clic sur <code>mettre-a-jour-agents.bat</code> (il télécharge le gardien), puis double-clic sur <code>installer-gardien.bat</code>.</li>' +
       '<li>Il demande l\'identifiant et le mot de passe de <b>ce compte admin</b> (une seule fois), le nom du PC, puis propose Telegram.</li><li>Le PC apparaît ici en moins d\'une minute. Le gardien redémarre tout seul (tâche planifiée toutes les 5 minutes).</li></ol></article>';
+    if (hosts.length) h += '<div class="ad-filters">' + accSel('data-vc="acc"', V.acc) + '</div>';
     h += hosts.map(hostCard).join('');
     // Telegram
     h += '<details class="ad-card ad-mail"' + (p.tg_on ? '' : ' open') + '><summary><b>✈️ Telegram</b> ' + (p.tg_on ? '<span class="ad-badge ok">activé</span>' : '<span class="ad-badge">la base n\'envoie rien</span>') + '</summary>' +
@@ -794,6 +803,7 @@
       '<p class="ad-muted">Commandes sur Telegram : ' + ['/etat', '/relancer', '/relancer compte2', '/mt5', '/maj', '/majgardien', '/pause', '/reprendre', '/redemarrer oui', '/aide'].map((c) => '<code>' + c + '</code>').join(' ') + '</p></details>';
     $('adCluster').innerHTML = h;
   }
+  $('adCluster').addEventListener('change', (ev) => { if (ev.target.dataset.vc === 'acc') { V.acc = ev.target.value; V.mid = ''; saveV(); renderCluster(); } });
   $('adCluster').addEventListener('click', async (ev) => {
     const t = ev.target, hc = t.closest('[data-hc]');
     try {
@@ -1065,7 +1075,7 @@
     try { await C.putSettings2(mid, { [key]: on }); toast('Réglage enregistré.'); await refresh(); }
     catch (e) { ev.target.checked = !on; toast(/machine_settings|schema/.test(e.message) ? 'Exécutez à nouveau supabase/schema.sql dans Supabase.' : e.message); }
   });
-  $('adOps').addEventListener('change', (ev) => { const k = ev.target.dataset.of; if (!k || k === 'q') return; opsF[k] = ev.target.value; if (k === 'machine') opsF.magic = ''; if (k === 'acc') { opsF.machine = ''; opsF.magic = ''; } renderOps(); });
+  $('adOps').addEventListener('change', (ev) => { const k = ev.target.dataset.of; if (!k || k === 'q') return; if (k !== 'acc') opsF[k] = ev.target.value; if (k === 'machine') opsF.magic = ''; if (k === 'acc') { V.acc = ev.target.value; V.mid = ''; saveV(); opsF.machine = ''; opsF.magic = ''; } renderOps(); });
   $('adOps').addEventListener('input', (ev) => {
     if (ev.target.dataset.of !== 'q') return;
     opsF.q = ev.target.value; clearTimeout(renderOps.t);
