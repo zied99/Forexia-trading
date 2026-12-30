@@ -35,7 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.7"
+VERSION = "2.8"
 SUPABASE_URL = os.environ.get("FOREXIA_SUPABASE_URL", "https://bzrvzulyxkmozvxaedek.supabase.co")
 SUPABASE_KEY = os.environ.get("FOREXIA_SUPABASE_KEY", "sb_publishable_69_wCXvwU1cVFerYyS-s0A_CDQ2Yt9C")  # clé publique
 LOGIN_DOMAIN = "forexia.app"
@@ -811,6 +811,27 @@ fixed_height=-1
                 continue
         return out[-limit:]
 
+    def mt5_lines_since(self, since, limit=14):
+        """Toutes les lignes des onglets Journal et Experts de MT5 écrites depuis since (heure du PC), celles du Pilote en dernier."""
+        p, own, other = self.paths(), [], []
+        day = time.strftime("%Y%m%d", time.localtime(since))
+        lt = time.localtime(since)
+        t0 = lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec - 2
+        for folder in (os.path.join(p["data"], "logs"), os.path.join(p["data"], "MQL5", "Logs")):
+            f = os.path.join(folder, day + ".log")
+            try:
+                if not os.path.exists(f):
+                    continue
+                for line in read_text_file(f).splitlines()[-600:]:
+                    m = re.search(r"\b(\d\d):(\d\d):(\d\d)\.\d+\s", line)
+                    if not m or int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) < t0:
+                        continue
+                    txt = re.sub(r"\s+", " ", line.strip())[:240]
+                    (own if "ForexiaPilote" in line else other).append(txt)
+            except OSError:
+                continue
+        return (other[-limit:] + own[-4:])[:limit]
+
     def ea_file(self, expert):
         return os.path.join(self.paths()["experts"], expert + ".ex5")
 
@@ -1168,9 +1189,10 @@ class PlanManager:
             st["errorAt"] = time.time()
             ex5 = tr.ea_file(expert)
             detail = [] if os.path.exists(ex5) else ["fichier %s absent" % ex5]
-            detail += tr.mt5_logs([expert, "template", "modèle", "expert", "cannot", "failed", "error"], t0)
+            detail += tr.mt5_lines_since(t0) or tr.mt5_logs([expert, "template", "modèle", "expert", "cannot", "failed", "error"], t0)
             for d in detail:
                 log("   MT5 : " + d)
+            st["launchLog"] = detail[:14]
             return self.report(a, "erreur", ("Lancement par le pilote : " + r["msg"] + (" | Journal MT5 : " + " / ".join(detail) if detail else ""))[:900], st)
         starts.append(time.time())  # seuls les lancements réussis comptent (EA disparu ensuite = arrêt)
         self.agent.cfg.setdefault("opened", []).append(str(r["chart"]))
