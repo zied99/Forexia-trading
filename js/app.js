@@ -4862,8 +4862,8 @@
     {
       const ea = F.mql5.generate(Object.assign({}, strat, { name: fx.strategy.name }), {
         pair: fx.strategy.pair || c.pair || 'EUR/USD', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, capital: fx.capital, maxLossPct: Number(c.maxLossPct) || 0,
-        periodLabel: 'FX « ' + fx.name + ' »', stats: null, timeframe: 'PERIOD_' + (br.tf || 'D1'), sizing: 'backtest', fixedLots: Number(br.lots) || 0.01, riskPct: Number(br.risk) || 1,
-        maxLots: Number(br.maxLots) || 10, maxSpreadPips: br.maxSpread != null && br.maxSpread !== '' ? Number(br.maxSpread) : 5,
+        periodLabel: 'FX « ' + fx.name + ' »', stats: null, timeframe: 'PERIOD_' + (br.tf || 'D1'),
+        ...F.mql5.sizingOf(c), maxSpreadPips: br.maxSpread != null && br.maxSpread !== '' ? Number(br.maxSpread) : 5,
         news: { enabled: !!(c.news && c.news.on), mode: (c.news && c.news.mode) || 'block', before: (c.news && c.news.before) || 0, after: (c.news && c.news.after) || 0, impact: (c.news && c.news.impact) || 'high' },
       });
       // empreinte sans la date de génération : le même EA regénéré un autre jour garde la même empreinte

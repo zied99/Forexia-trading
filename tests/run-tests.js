@@ -895,6 +895,16 @@ test('Événements de marché : base, filtre par paire, détection et apprentiss
   st.edits[id].hidden = true;
   if (Ev.list(st, 'GBP/USD').some((e) => e.id === id)) throw new Error('masquage ignoré');
 });
+test('EA d\'un FX : même taille de position que ses simulations (lot fixe, risque, capital x levier)', () => {
+  const s = { name: 'T', longEntry: 'CROSS_UP(SMA(10), SMA(30))', longExit: 'CROSS_DOWN(SMA(10), SMA(30))', shortEntry: '', shortExit: '' };
+  const inp = (config) => { const c = MQ.generate(s, Object.assign({ pair: 'EUR/AUD', leverage: 50, capital: 200 }, MQ.sizingOf(config))).code, g = (k) => new RegExp('input \\w+ ' + k + ' = ([^;]*);').exec(c)[1]; return [g('InpSizing'), g('InpFixedLots'), g('InpRiskPct'), g('InpMaxLots')].join(' '); };
+  eq(inp({ source: 'broker', broker: { sizing: 'fixed', lots: 0.01 } }), 'FX_SIZING_FIXED 0.01 1 1');
+  eq(inp({ source: 'broker', broker: { sizing: 'fixed', lots: '0.02', maxLots: '5', risk: '' } }), 'FX_SIZING_FIXED 0.02 1 5');
+  eq(inp({ source: 'broker', broker: { sizing: 'risk', risk: '2' } }), 'FX_SIZING_RISK 0.01 2 1');
+  eq(inp({ source: 'broker', broker: { sizing: 'backtest', maxLots: 3 } }), 'FX_SIZING_BACKTEST 0.01 1 3');
+  eq(inp({ source: 'online', broker: { sizing: 'fixed', lots: 0.01 } }), 'FX_SIZING_BACKTEST 0.01 1 10');
+  eq(inp(undefined), 'FX_SIZING_BACKTEST 0.01 1 10');
+});
 test('Époques définies par l\'utilisateur (plages de dates)', () => {
   const Ad = globalThis.Forexia.advisor, L = [];
   for (const y of [1998, 1999, 2000, 2018, 2019, 2021, 2022]) L.push({ from: y + '-01-01', to: y + '-12-31', returnPct: y < 2010 ? -10 : 20, maxDrawdownPct: 10 });

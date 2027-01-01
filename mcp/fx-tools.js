@@ -1096,14 +1096,15 @@ module.exports = function fxTools(ctx) {
       handler: async (a) => {
         const fx = getFx(a.id);
         if (!fx.strategy.data) fail('Ce FX n\'a pas gardé sa stratégie.');
-        const c = fx.strategy.config || {}, br = c.broker || {};
+        const c = fx.strategy.config || {}, br = c.broker || {}, sz = F.mql5.sizingOf(c);
         // l'EA suit la dernière version enregistrée de la stratégie (latest=false : version du FX)
         const savedS = store.strategies().find((x) => x.name === fx.strategy.name), newer = savedS && verSig(savedS) !== verSig(fx.strategy.data);
         const useS = newer && a.latest !== false ? savedS : fx.strategy.data;
         const r = await callTool('generate_ea', { strategy: Object.assign(strategyView(useS), { name: fx.strategy.name }), pair: fx.strategy.pair || c.pair || 'EUR/USD',
-          timeframe: a.timeframe || br.tf || 'D1', sizing: 'backtest', leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, maxLossPct: Number(c.maxLossPct) || 0, maxLots: a.maxLots || Number(br.maxLots) || 10,
+          timeframe: a.timeframe || br.tf || 'D1', sizing: sz.sizing, fixedLots: sz.fixedLots, riskPct: sz.riskPct, maxLots: a.maxLots || sz.maxLots,
+          maxSpreadPips: br.maxSpread != null && br.maxSpread !== '' ? Number(br.maxSpread) : undefined, leverage: Number(fx.strategy.leverage || c.leverage) || 10, exposurePct: Number(c.exposurePct) || 100, maxLossPct: Number(c.maxLossPct) || 0,
           outputPath: a.outputPath, includeCode: a.includeCode });
-        return Object.assign({ fx: fx.name, capital: Math.round(fx.capital), withdrawal: fx.income.desc + ' (à faire à la main)',
+        return Object.assign({ fx: fx.name, capital: Math.round(fx.capital), sizing: sz.sizing === 'fixed' ? sz.fixedLots + ' lot fixe' : sz.sizing === 'risk' ? sz.riskPct + ' % risqué par trade' : 'capital × exposition × levier', withdrawal: fx.income.desc + ' (à faire à la main)',
           strategyVersion: newer ? (a.latest !== false ? 'version actuelle (plus récente que le FX : à signaler à l\'utilisateur, et refaire le FX pour qu\'il corresponde)' : 'version du FX (une version plus récente existe)') : 'version du FX (à jour)',
           changesSinceFx: newer ? versionDiff(fx.strategy.data, savedS).map((d) => d.t + ' ' + d.txt) : undefined }, r);
       },

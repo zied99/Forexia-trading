@@ -1993,5 +1993,16 @@ ${labels.map((l, i) => '   FileWriteString(fh, "#cond;c' + (i + 1) + ';" + ' + m
     return { code: code, fileName: 'ForexiaComparer_' + asciiName(name) + '.mq5', labels: labels };
   }
 
-  F.mql5 = { generate, signalsFunction, generateComparer, CALC_LIB, TIMEFRAMES, parseEA };
+  /**
+   * Taille des positions de l'EA d'un FX : celle de ses simulations (config enregistrée avec le FX).
+   * Données courtier : lots fixes, risque ou capital x levier, selon le FX ; plafond de lots par défaut comme js/broker.js.
+   * Autres données : le backtest calcule toujours capital x exposition x levier.
+   */
+  function sizingOf(config) {
+    const c = config || {}, br = c.broker || {};
+    if (c.source !== 'broker') return { sizing: 'backtest', fixedLots: Number(br.lots) || 0.01, riskPct: Number(br.risk) || 1, maxLots: Number(br.maxLots) || 10 };
+    return { sizing: SIZING[br.sizing] ? br.sizing : 'backtest', fixedLots: Number(br.lots) || 0.01, riskPct: Number(br.risk) || 1, maxLots: Number(br.maxLots) || 1 };
+  }
+
+  F.mql5 = { generate, sizingOf, signalsFunction, generateComparer, CALC_LIB, TIMEFRAMES, parseEA };
 })(typeof window !== 'undefined' ? window : globalThis);
